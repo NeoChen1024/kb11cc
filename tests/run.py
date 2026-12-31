@@ -40,6 +40,7 @@ SOURCES = {
     "k2": "ir read calls text flow ssa simple opt loop inline piece write".split(),
     "k3": ["k3", "tails", "text"],
     "k4": "ir read text flow fold sel ra emit".split(),
+    "kld": ["kld", "ldfile", "ldout"],
     "kb11cc": ["kb11cc"],
 }
 
@@ -357,6 +358,55 @@ def random_programs(options):
         shutil.rmtree(where)
 
     return one, range(options.first, options.first + options.count)
+
+
+# ---- The linker ----
+
+# Three files that call each other, with all kinds of objects, and arguments of ld. The output must be the same, byte for byte.
+FILES = {
+    "a": """extern int two(), three(); extern int shared, table[], value; int common; static int own = 5; char *text = "abc";
+int only; int helper(n) { return n + own; } int (*pointers[])() = { two, helper, three };
+main() { common = two(3) + three(4); shared++; printf("%d %d %s %d\\n", common, table[1] + value, text, (*pointers[2])(1)); return 0; }""",
+    "b": "int shared, value = 7; extern int common; int two(n) { return n * 2 + common + three(n); }\nint table[4] = { 1, 2 };",
+    "c": "int common; static int own; extern etext, end; int three(n) { own += n; return own + (&end > &etext); } int unused() { return two(1); }",
+}
+LINKS = """-X -i crt0 a b c -lc|-i crt0 a b c -lc|-n crt0 a b c -lc|crt0 a b c -lc|-s -i crt0 a b c -lc|-x -i crt0 a b c -lc
+-S -i crt0 a b c -lc|-r a b c|-r -d a b|-r -d -x a b c|-q -r -X a c|crt0 a b -lc|-u _printf -e start -i crt0 a b c -lc
+-D 9000 -i crt0 a b c -lc|-i crt0 a b c -lnope -lc|-i crt0 a b c b -lc|-M -i crt0 a b c -lc|-i crt0 a b c -lcurses -ltermcap -lm -lc
+-X -i crt0 a -Z b -Z c -Y -lc|-X -n crt0 a -Z b c -Y -lc|-i crt0 a -Z b -Z c -Y -lc|crt0 a -Z b -Z c -Y -lc|-O crt0 a b c -lc
+-i crt0 a b c|-K a|-i nofile|-i -o|-i -u|-i -D|-i -D 2 crt0 a b c -lc|-Y a|-e nowhere -i crt0 a b c -lc|-u nowhere -i crt0 a b c -lc|-i crt0 a b c -L/usr/lib -lm -lc""".replace(
+    "\n", "|"
+).split(
+    "|"
+)
+
+
+@Part("linker")
+def linker(options):
+    """The program, the messages and the exit code are those of ld."""
+
+    def one(line):
+        where = place(f"ld{LINKS.index(line)}")
+        for n, text in FILES.items():
+            (where / f"{n}.c").write_text(text)
+            r = kb11cc(where, "-O", "-trad", "-c", f"{n}.c")
+            if r.returncode:
+                return f"{n}.c: {(r.stdout + r.stderr).decode()[:500]}"
+        names = {"crt0": "/lib/crt0.o", "a": "a.o", "b": "b.o", "c": "c.o"}
+        old = [names.get(w, w) for w in line.split()]
+        new = [str(Path(ROOT) / w[1:]) if w.startswith("/lib") else f"-L{ROOT}{w[2:]}" if w.startswith("-L") else w for w in old]
+        out = []
+        for command in lambda: guest(["ld", *old], where), lambda: run([BUILD / "kld", *new], where):
+            (where / "a.out").unlink(missing_ok=True)
+            r = command()
+            program = where / "a.out"
+            text = (r.stdout + r.stderr).replace(str(ROOT).encode(), b"")
+            out.append((r.returncode, text, program.read_bytes() if program.exists() else None, os.access(program, os.X_OK)))
+        if out[0] != out[1]:
+            same = [a == b for a, b in zip(*out)]
+            return f"{line}: the exit code, the messages, the program, its mode: {same}; {out[0][:2]} and {out[1][:2]}"
+
+    return one, LINKS
 
 
 # ---- The compiler on 2.11BSD ----

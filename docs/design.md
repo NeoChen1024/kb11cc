@@ -25,7 +25,8 @@ different optimizations, and each one needs a measurement on real programs.
 2. **Passes with files between them:** the front end (`k1`), the optimizer (`k2`), the code generator (`k4`), and a simple
    code generator (`k3`). Each one works on one function at a time. The files are text ([`ir.md`](ir.md)), so a test can read
    and write them.
-3. **`cpp`, `as` and `ld` are those of the system.**
+3. **`cpp` and `as` are those of the system.** The linker is an own one, `kld` ([`linker.md`](linker.md)). With the same
+   objects, it writes the same program as `ld`.
 4. **The ABI is that of `cc`** ("The ABI"), so that objects, libraries, overlays and debuggers work together.
 5. **The option `-priv` gives a part of the ABI up** ("Functions without a frame").
 6. **The language is C89,** with definitions in the old style, and from C99: comments with `//`, declarations between
@@ -122,13 +123,14 @@ A loop gets a second copy of its test before the loop only if the test is small.
 
 | File | Contents |
 |---|---|
-| `src/kb11cc.c` | The command. On another computer it runs `as` and `ld` with `KB11_EXEC` |
+| `src/kb11cc.c` | The command. On another computer it runs `as` with `KB11_EXEC` |
 | `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
 | `src/dfloat.c` | Numbers in the D format for the front end |
 | `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `text.c` | For `k2` and `k4`: the tables of a function, the reader, the flow graph with dominators and loops |
 | `src/k2.h`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
 | `src/k4.h`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
 | `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
+| `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | The linker: the options with the first pass and the addresses, the files that it reads, and the second pass with the output |
 | `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones |
 
 The tests compare the output of random programs with that of the host compiler for each level. The compiler also compiles
@@ -174,10 +176,9 @@ The geometric mean is 1.22, and 1.28 with `-priv`. `expand` is slower than with 
 **[measured]** 2026-12-31, the sum of all programs of `/usr/src`: `kb11cc -O` gives 1.006 times the text of `cc -O`, and 1.03
 times the data.
 
-**Not planned at first:** optimization of more than one file at a time, because functions of one file can be sufficient; and
-an order of the instructions for two units, because the core finds it itself. The
-[list of open work](https://github.com/NeoChen1024/NeoPDP/blob/master/docs/pdp11/todo.md) of NeoPDP has a proposal for the
-time after stage 4: a preprocessor, a linker, and an optimization of the complete program that also removes unused code.
+**Not planned:** an order of the instructions for two units, because the core finds it itself.
+
+The next work is the optimization of complete programs and an own preprocessor ([`linker.md`](linker.md)).
 
 ## Optimizations
 

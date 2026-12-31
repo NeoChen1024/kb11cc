@@ -1,6 +1,6 @@
 /*
- * The command. On 2.11BSD, cpp, as and ld are those of the system. On another computer, KB11_EXEC and KB11_ROOT (README.md)
- * run as and ld of 2.11BSD, and the cpp of that computer reads the headers of 2.11BSD.
+ * The command. On 2.11BSD, cpp and as are those of the system. On another computer, KB11_EXEC and KB11_ROOT (README.md) run as
+ * of 2.11BSD, the cpp of that computer reads the headers of 2.11BSD, and kld reads its libraries.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +10,6 @@
 #define PASSES "/usr/local/lib/kb11cc/"
 #define CPP "/lib/cpp"
 #define AS "/bin/as"
-#define LD "/bin/ld"
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
 #define LIBC "-lc"
@@ -21,7 +20,6 @@
 #define PASSES ""
 #define CPP "cpp"
 #define AS "as"
-#define LD "ld"
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
 #define LIBC "-lc"
@@ -335,9 +333,16 @@ int main(int argc, char **argv)
 		objects[no++] = s;
 	}
 	if (last == 0 && !failed) {
-		guest(LD);
+		nargs = 0;
+		add(join(passes, "kld"));
 		add("-X");
-		add(profile ? MCRT0 : CRT0);
+		s = profile ? MCRT0 : CRT0;
+#ifndef pdp11
+		if (getenv("KB11_ROOT") == 0)
+			fatal("KB11_ROOT is not set: there are no libraries", "");
+		s = join(getenv("KB11_ROOT"), s);
+#endif
+		add(s);
 		if (output) {
 			add("-o");
 			add(output);

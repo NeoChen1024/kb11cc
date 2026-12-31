@@ -1,9 +1,9 @@
-# The linker and the optimization of a complete program: a proposal
-
-Nothing of this document is built. It has the measurements, the design, and an order of the steps.
+# The linker and the optimization of a complete program
 
 2.11BSD has no dynamic libraries, so the linker sees the complete program. `kb11cc` compiles one file at a time, and it must
 expect that each function can have an unknown caller. `kld` is a linker that removes this limit.
+
+The first step ("The order") is built: `kld` has the functions of `ld`. The others are the plan.
 
 ## What it can give
 
@@ -34,9 +34,24 @@ functions of `ndbm` that write, although they only read `/etc/passwd`.
 `-priv` works for the files of one program, but not for the libraries, and not for programs with overlays. With `kld`, it
 is not a decision of the user for a complete program. `kld` decides for each function.
 
-`ld` itself is not slow: it needs 7.7 million instructions for `k2` with 12 objects.
+## The linker as it is
 
-## The design
+`kld` has the options of `ld` of 2.11BSD, and with the same objects it writes the same program, byte for byte, with the same
+messages. It reads each object two times. The first pass gives the sizes, so the second one writes each part of the program
+directly to its place in the file. `ld` uses temporary files for this, and a table of symbols on the disk. `kld` keeps the
+table in the memory: 1900 symbols with 17000 characters of names. The largest program of 2.11BSD has 996 symbols **[measured]**.
+
+**[measured]** 2026-12-31, instructions on 2.11BSD, `kld` from `kb11cc -O -priv`:
+
+| Program | `ld` | `kld` |
+|---|---|---|
+| One line with `printf` | 2.03 million | 1.22 million |
+| `k2`, 12 objects | 7.66 million | 4.73 million |
+| The kernel | 19.06 million | 10.78 million |
+
+On another computer, `kld` finds the libraries in `KB11_ROOT`.
+
+## The design of the optimization
 
 ### Objects with two forms
 
@@ -73,6 +88,8 @@ All other functions keep the ABI of `cc`. In a program with overlays, only a fun
 `longjmp` of 2.11BSD goes through the frames of `csv`, and `bt` of a debugger too. So a program with private functions needs
 another pair of `setjmp` and `longjmp` that keeps the registers. The kernel has its own pair, which already does this.
 
+A debugger does not see a private function in `bt`. The kernel keeps the ABI at first.
+
 ### Overlays
 
 A Makefile now says which file is in which overlay. `kld` can divide the functions itself, because it knows the calls and
@@ -83,13 +100,13 @@ their number: few calls between overlays, and 8 KiB for each one. The six progra
 
 | Step | Contents | End |
 |---|---|---|
-| 1 | `kld` with all functions of `ld`: the formats 0407, 0410, 0411, 0430 and 0431, `-r`, libraries, overlays. It runs on both computers | Each program and object of 2.11BSD is the same as from `ld`, byte for byte |
+| 1 | Built: `kld` with all functions of `ld`: the formats 0407, 0410, 0411, 0430 and 0431, `-r`, libraries, overlays. It runs on both computers | Each program and object of 2.11BSD is the same as from `ld`, byte for byte |
 | 2 | `-lto`: no code for functions that the program does not reach, and each string one time. `libc` and `libm` with the second form | The programs give the same output. `csh`, `ex` and the other four fit |
 | 3 | Private functions, with `r5` as a register | The 19 workloads and the programs of [`design.md`](design.md) are faster than with `-priv` |
 | 4 | Functions of other files in the place of their calls | As step 3 |
 | 5 | Overlays that `kld` divides itself, also for the kernel | Fewer calls of `ovhndlr` |
 
-The step 1 has the best test: the output of `ld` for the complete system is the expected result.
+`kb11cc` takes the place of `cc` in the system after step 2, because all programs fit then.
 
 These are not worth the work now: equal ends of different functions (0.9 % of the text), and the front end together with the
 preprocessor in one program (43 KB and 30 KB of text, and a program has 64 KiB).
@@ -106,11 +123,9 @@ gives the correct result for the example of the standard (6.10.3.5), and it has 
 
 It needs 14 to 22 % of the clocks of `kb11cc`. Compiled with `kb11cc -O -priv`, it is 1.36 times as fast, with the same output.
 
-So the proposal is to correct the three gaps in this program and to compile it with `kb11cc`. An own preprocessor (`kcpp`) can
-come later, if something needs it.
+`kb11cc` gets an own preprocessor, `kcpp`, without these gaps, with the old rules for `-trad`, and with less work for each
+line.
 
-## Open questions
+## Open question
 
-- If `kcpp` comes at all, or if the corrected `cpp` is sufficient.
-- If `kb11cc` takes the place of `cc` after step 2 (all programs fit then), or after step 3.
 - If `-lto` is the default.

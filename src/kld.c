@@ -1,0 +1,690 @@
+/*
+ * kld: the linker. It has the options of ld of 2.11BSD, and with the same objects it writes the same program.
+ *
+ * The first pass reads the symbols of all files, and decides which members of the libraries are necessary. Then the size and the
+ * place of each part is known. The second pass (ldout.c) writes the text and the data.
+ */
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include "kld.h"
+
+struct sym sym[MAXSYM];
+int nsym, last;
+struct symbol cur;
+static char names[NAMES];
+static unsigned nnames;
+static u16 heads[512];			/* 1 + the number of the last symbol with this hash */
+
+static i32 members[MAXMEMBER];		/* the places of the members, and -1 behind those of each library */
+static int nmembers, nextone;
+
+int xflag, Xflag, sflag, Sflag, rflag, trace;
+static int dflag, nflag, iflag, Oflag, quiet, map;
+static int keep;			/* -r is an option, not only the consequence of an error */
+int errors;
+static int leaves = 4;			/* the exit code of a fatal error */
+static char *output = "l.out";
+static int entry = -1;
+
+static u16 tsize, dsize, bsize;		/* the sizes until now */
+u16 rtext, rdata, rbss;
+static u16 locals;			/* symbols that only one file has, with the names of the files */
+static u16 empties;			/* objects without anything: they have a name too */
+
+int overlay, within;
+static int noverlays;
+static u16 baseline;			/* pass 1: the size of the text outside of the overlays; pass 2: its address */
+static u16 ovhead[MAXOV + 1];		/* the largest one, and the size of each one */
+
+/* ---- Errors ---- */
+
+static void leave(void)
+{
+	int mask;
+
+	unlink("l.out");
+	if (leaves == 0) {
+		mask = umask(0);
+		chmod(output, 0777 & ~mask);
+	}
+	exit(leaves);
+}
+
+void error(int how, char *text)
+{
+	if (errors == 0)
+		printf("ld:");
+	if (filename) {
+		printf("%s", filename);
+		if (how != WARN && membername[0])
+			printf("(%s)", membername);
+		printf(": ");
+	}
+	printf("%s\n", text);
+	if (how == WARN)
+		return;
+	errors = 2;
+	if (how == FATAL)
+		leave();
+}
+
+static u16 add(u16 a, u16 b, char *text)
+{
+	if ((u16)(a + b) < a) {
+		printf("%s", text);
+		error(FATAL, " overflow");
+	}
+	return a + b;
+}
+
+/* ---- Symbols ---- */
+
+static int hash(char *s)
+{
+	unsigned h = 0;
+
+	while (*s)
+		h = h * 5 + *s++;
+	return (h ^ h >> 7) & 511;
+}
+
+int find(char *name)
+{
+	int n;
+
+	for (n = heads[hash(name)]; n; n = sym[n - 1].next)
+		if (strcmp(sym[n - 1].name, name) == 0)
+			return n - 1;
+	return -1;
+}
+
+int enter(void)
+{
+	struct sym *y;
+	int h, n;
+
+	last = find(cur.name);
+	if (last >= 0)
+		return 0;
+	n = strlen(cur.name) + 1;
+	if (nsym == MAXSYM || nnames + n > NAMES)
+		error(FATAL, "symbol table overflow");
+	last = nsym++;
+	y = &sym[last];
+	y->name = names + nnames;
+	strcpy(y->name, cur.name);
+	nnames += n;
+	y->type = cur.type;
+	y->value = cur.value;
+	if (y->type == EXT + TXT)
+		y->ov = overlay;
+	h = hash(cur.name);
+	y->next = heads[h];
+	heads[h] = nsym;
+	return 1;
+}
+
+void forget(int n)
+{
+	while (nsym > n) {
+		nsym--;
+		heads[hash(sym[nsym].name)] = sym[nsym].next;
+		nnames = sym[nsym].name - names;
+	}
+}
+
+static int undefined(char *name)	/* the program needs this symbol */
+{
+	strncpy(cur.name, name, MAXNAME);
+	cur.name[MAXNAME] = 0;
+	cur.type = EXT + UNDEF;
+	cur.value = 0;
+	enter();
+	return last;
+}
+
+/* ---- The first pass ---- */
+
+/* The symbols of an object. The member of a library is only used (result 1) if it defines what the program needs. */
+static int scan(int library, i32 at)
+{
+	struct sym *y;
+	int start = nsym, defines = 0;
+	u16 n = 1;
+
+	if (!header(at)) {
+		empties += !library;
+		return 0;
+	}
+	rtext = tsize;
+	rdata = dsize - head.text;
+	rbss = bsize - head.text - head.data;
+	startsymbols(at);
+	while (readsymbol(0)) {
+		if (Sflag && ((cur.type & TYPE) == ABS || (cur.type & TYPE) > BSS))
+			continue;
+		if (!(cur.type & EXT)) {
+			n += !Xflag || cur.name[0] != 'L';
+			continue;
+		}
+		if (enter())
+			continue;
+		y = &sym[last];
+		if (y->type != EXT + UNDEF)
+			continue;
+		if (cur.type == EXT + UNDEF) {
+			if (cur.value > y->value)	/* the size of a common object */
+				y->value = cur.value;
+			continue;
+		}
+		if (y->value && cur.type == EXT + TXT)
+			continue;
+		defines++;
+		y->type = cur.type;
+		y->value = cur.value;
+		y->ov = cur.type == EXT + TXT ? overlay : 0;
+	}
+	if (library && !defines) {
+		forget(start);
+		return 0;
+	}
+	tsize = add(tsize, head.text, "text");
+	dsize = add(dsize, head.data, "data");
+	bsize = add(bsize, head.bss, "bss");
+	locals += n;
+	return 1;
+}
+
+static int scanmember(i32 at)
+{
+	if (!member(at))
+		return 0;
+	if (scan(1, at + inside)) {
+		if (nmembers >= MAXMEMBER - 1)
+			error(FATAL, "too many files from libraries");
+		members[nmembers++] = at;
+		if (map)
+			printf("\t%s\n", membername);
+	}
+	return 1;
+}
+
+/* One time through the table of contents. The result is 1 if the program got a member, because this one can need others. */
+static int scantable(void)
+{
+	struct in *s = &in[TABLE];
+	char name[MAXNAME + 1];
+	i32 n, table, text, at, place = 0;
+	int k, before = nmembers;
+
+	member((i32)8);
+	table = 8 + inside;
+	inseek(s, table);
+	n = inlong(s);
+	table += 4;
+	text = table + n + 4;
+	for (n /= 8; n; n--, table += 8) {
+		/* scan() needs the buffers too */
+		inseek(s, table);
+		at = inlong(s);
+		if (place == inlong(s) && place)
+			continue;
+		inname(&in[TABNAMES], text + at, name);
+		k = find(name);
+		if (k < 0 || sym[k].type != EXT + UNDEF)
+			continue;
+		inseek(s, table + 4);
+		place = inlong(s);
+		scanmember(place);
+	}
+	return nmembers != before;
+}
+
+static void first(char *name, int fatal)
+{
+	i32 at;
+	int k = openfile(name, fatal);
+
+	if (map)
+		printf("%s\n", filename);
+	if (k < 0)
+		return;
+	if (k == 0)
+		scan(0, (i32)0);
+	else {
+		k = contents();
+		if (k == 1)
+			while (scantable())
+				;
+		else {
+			error(WARN, k ? "warning: table of contents for archive is out of date; rerun ranlib(1)" :
+			    "warning: archive has no table of contents; add one using ranlib(1)");
+			at = 8;
+			if (k)
+				at += nextmember();
+			while (scanmember(at))
+				at += nextmember();
+		}
+		members[nmembers++] = -1;
+	}
+	closefile();
+}
+
+/* ---- Between the passes ---- */
+
+static i32 page(i32 n)			/* the next multiple of 8 KiB */
+{
+	return n + 8191 & ~(i32)8191;
+}
+
+/* A symbol of the linker, if the program uses it. */
+static void own(int n, u16 value, int type)
+{
+	if (n < 0)
+		return;
+	if (sym[n].type != EXT + UNDEF || sym[n].value) {
+		printf("%s: ", sym[n].name);
+		error(WRONG, "attempt to redefine loader-defined symbol");
+		return;
+	}
+	sym[n].type = type;
+	sym[n].value = value;
+}
+
+/* The addresses of all symbols, and the places of all parts of the output. */
+static void addresses(struct header *h)
+{
+	int etext = find("_etext"), edata = find("_edata"), end = find("_end"), n, k, unknown = 0;
+	struct sym *y;
+	u16 common = 0, endtext, acommon;
+	i32 at;
+
+	/* a program without all of its functions keeps its relocation, so that it can be completed later */
+	if (!rflag && !noverlays)
+		for (n = 0; n < nsym; n++)
+			if (sym[n].type == EXT + UNDEF && sym[n].value == 0 && n != etext && n != edata && n != end) {
+				rflag = 1;
+				dflag = 0;
+				break;
+			}
+	if (rflag)
+		nflag = sflag = iflag = Oflag = 0;
+	if (dflag || !rflag) {
+		own(etext, tsize, EXT + TXT);
+		own(edata, dsize, EXT + DAT);
+		own(end, bsize, EXT + BSS);
+		for (n = 0, y = sym; n < nsym; n++, y++)
+			if (y->type == EXT + UNDEF && y->value) {
+				k = y->value + 1 & ~1;
+				y->value = common;
+				y->type = EXT + COMMON;
+				common = add(common, (u16)k, "bss");
+			}
+	}
+	/* the address of a function in an overlay is that of its thunk in the base */
+	if (noverlays)
+		for (n = 0, y = sym; n < nsym; n++, y++)
+			if (y->ov && y->type == EXT + TXT) {
+				y->place = y->value;
+				y->value = tsize;
+				tsize = add(tsize, (u16)8, "text");
+			}
+	if (nflag || iflag)
+		tsize = add(tsize, (u16)63, "text") & ~63;
+	endtext = tsize;
+	if (noverlays) {
+		baseline = (u16)page((i32)tsize);
+		for (n = 0, y = sym; n < nsym; n++, y++)
+			if (y->ov && y->type == EXT + TXT)
+				y->place += baseline;
+		for (k = 1; k <= MAXOV; k++) {
+			ovhead[k] = ovhead[k] + 63 & ~63;
+			if (ovhead[k] > ovhead[0])
+				ovhead[0] = ovhead[k];
+		}
+		endtext = (u16)page((i32)(u16)(baseline + ovhead[0]));
+	}
+	adata = nflag ? (u16)page((i32)endtext) : endtext;
+	if (iflag)
+		adata = 0;
+	acommon = adata + dsize;
+	abss = acommon + common;
+	for (n = 0, y = sym; n < nsym; n++, y++)
+		switch (y->type) {
+		case EXT + UNDEF:
+			if (!keep)
+				errors |= 1;
+			if ((!keep || dflag) && y->value == 0 && n != etext && n != edata && n != end && !quiet) {
+				if (!unknown++)
+					printf("Undefined:\n");
+				printf("%s\n", y->name);
+			}
+			break;
+		case EXT + DAT:
+			y->value += adata;
+			break;
+		case EXT + BSS:
+			y->value += abss;
+			break;
+		case EXT + COMMON:
+			y->type = EXT + BSS;
+			y->value += acommon;
+		}
+	bsize = add(bsize, common, "bss");
+	if (sflag || xflag)
+		locals = empties = 0;
+	localbase = locals;
+
+	h->magic = Oflag ? OVERLAY : iflag ? SEPARATE : nflag ? PURE : NORMAL;
+	if (noverlays) {
+		if (h->magic == NORMAL)
+			error(FATAL, "-n or -i must be used with overlays");
+		h->magic |= WITHOV;
+	}
+	h->text = tsize;
+	h->data = dsize;
+	h->bss = bsize;
+	h->entry = 0;
+	h->unused = 0;
+	h->flag = !rflag;
+	if (entry >= 0) {
+		if (sym[entry].type != EXT + TXT)
+			error(WRONG, "entry point not in text");
+		else if (sym[entry].ov)
+			error(WRONG, "entry point in overlay");
+		else
+			h->entry = sym[entry].value | 1;
+	}
+
+	at = noverlays ? 48 : 16;
+	outplace(OTEXT, at);
+	at += tsize;
+	outplace(OOVERLAY, at);
+	for (k = 1; k <= MAXOV; k++)
+		at += ovhead[k];
+	outplace(ODATA, at);
+	at += dsize;
+	if (rflag) {
+		outplace(OTREL, at);
+		outplace(ODREL, at + tsize);
+		at += (i32)tsize + dsize;
+	}
+	if (!sflag) {
+		outplace(OSYMS, at);
+		outplace(ONAMES, at + 8 * (i32)(locals + empties + nsym) + 4);
+	}
+}
+
+/* ---- The second pass ---- */
+
+static void nameof(char *s)		/* the name of a file is a symbol too */
+{
+	char name[MAXNAME + 1];
+
+	if (sflag || xflag)
+		return;
+	strncpy(name, s, MAXNAME);
+	name[MAXNAME] = 0;
+	/* ld leaves the number of the last symbol here: nobody reads it, but the program is the same */
+	outsymbol(name, FILENAME, (int)cur.ov, atext);
+}
+
+static void second(char *name)
+{
+	i32 at;
+	int k = openfile(name, 2);
+	char *s;
+
+	if (k < 0)
+		return;
+	if (k == 0) {
+		s = strrchr(name, '/');
+		nameof(s ? s + 1 : name);
+		load((i32)0);
+	} else
+		while ((at = members[nextone++]) != -1) {
+			member(at);
+			nameof(membername);
+			load(at + inside);
+		}
+	closefile();
+}
+
+static void endoverlay(void)
+{
+	while (atext & 63) {
+		outword(&out[OOVERLAY], (u16)0);
+		atext += 2;
+	}
+}
+
+/* The end of the text: a function in an overlay gets a thunk, which calls the function of the kernel or of crt0 for overlays. */
+static void thunks(void)
+{
+	static char handler[] = "ovhndlr1";
+	u16 address[MAXOV + 1];
+	struct sym *y;
+	int n, k;
+
+	filename = 0;
+	for (k = 1; k <= noverlays; k++) {
+		handler[7] = "0123456789abcdef"[k];
+		n = find(handler);
+		if (n < 0) {
+			printf("%s: ", handler);
+			error(FATAL, "undefined");
+		}
+		address[k] = sym[n].value;
+	}
+	if (noverlays)
+		for (n = 0, y = sym; n < nsym; n++, y++)
+			if (y->ov && y->type == EXT + TXT) {
+				outword(&out[OTEXT], (u16)012701);	/* mov $~name+4,r1: behind the call of csv */
+				outword(&out[OTEXT], (u16)(y->place + 4));
+				outword(&out[OTEXT], (u16)004537);	/* jsr r5,ovhndlr */
+				outword(&out[OTEXT], address[y->ov]);
+				atext += 8;
+			}
+	if (nflag || iflag)
+		for (; atext & 63; atext += 2)
+			outword(&out[OTEXT], (u16)0);
+}
+
+/* ---- The options ---- */
+
+static char *argument(char *s, int option)
+{
+	if (s == 0) {
+		printf(option == 'o' ? "ld:-o where?\n" : option == 'D' ? "ld:-D: arg missing\n" : "ld:-u or -c: arg missing\n");
+		leave();
+	}
+	return s;
+}
+
+static void newoverlay(void)
+{
+	if (++noverlays > MAXOV)
+		error(FATAL, "too many overlays, max is 15");
+	overlay++;
+	within = 1;
+}
+
+/* All arguments, for one of the passes. */
+static void arguments(char **p, int pass)
+{
+	char *s, *name;
+	int n;
+
+	while ((s = *p++) != 0) {
+		filename = 0;
+		membername[0] = 0;
+		if (trace)
+			printf("%s:\n", s);
+		if (*s != '-') {
+			if (pass == 1)
+				first(s, 1);
+			else
+				second(s);
+			continue;
+		}
+		while (*++s) {
+			switch (*s) {
+			case 'L':
+				goto next;
+			case 'l':
+				name = malloc((unsigned)strlen(s) + 2);
+				if (name == 0)
+					error(FATAL, "no memory");
+				sprintf(name, "-%s", s);
+				if (pass == 1)
+					first(name, 0);
+				else
+					second(name);
+				free(name);
+				goto next;
+			case 'o':
+				output = argument(*p++, *s);
+				continue;
+			case 'u': case 'e':
+				n = undefined(argument(*p++, *s));
+				if (*s == 'e')
+					entry = n;
+				continue;
+			case 'D':
+				n = atoi(argument(*p++, *s));
+				if (pass == 1) {
+					if (dsize > (u16)n)
+						error(FATAL, "-D: too small");
+					dsize = n;
+				} else
+					for (; adata < (u16)n; adata += 2) {
+						outword(&out[ODATA], (u16)0);
+						if (rflag)
+							outword(&out[ODREL], (u16)0);
+					}
+				continue;
+			case 'Y':
+				if (!within)
+					error(FATAL, "-Y: Not in overlay");
+				if (pass == 1) {
+					ovhead[overlay] = tsize;
+					tsize = baseline;
+				} else {
+					endoverlay();
+					atext = baseline;
+				}
+				overlay = within = 0;
+				continue;
+			case 'Z':
+				if (pass == 1) {
+					if (within)
+						ovhead[overlay] = tsize;
+					else {
+						baseline = tsize;
+						if (noverlays == 0)
+							cur.ov = 0, undefined("ovhndlr1");
+					}
+					tsize = 0;
+					newoverlay();
+				} else {
+					static u16 start;
+
+					if (within)
+						endoverlay();
+					else {
+						start = baseline;
+						baseline = atext;
+					}
+					atext = start;
+					within = 1;
+					overlay++;
+				}
+				continue;
+			}
+			if (pass == 1)
+				switch (*s) {
+				case 'x': xflag = 1; break;
+				case 'X': Xflag = 1; break;
+				case 'S': Sflag = 1; break;
+				case 'r': rflag = keep = 1; break;
+				case 's': sflag = xflag = 1; break;
+				case 'n': nflag = 1; break;
+				case 'd': dflag = 1; break;
+				case 'i': case 'z': iflag = 1; break;
+				case 't': trace = 1; break;
+				case 'q': quiet = 1; break;
+				case 'O': Oflag = 1; break;
+				case 'M': map = 1; break;
+				case 'v': case 'g': break;
+				default:
+					printf("ld:bad flag %c\n", *s);
+					leave();
+				}
+		}
+next:		;
+	}
+}
+
+static char *places[] = {"/lib", "/usr/lib", "/usr/local/lib"};
+
+/* On another computer, the libraries of 2.11BSD are in KB11_ROOT. */
+static char *libraries(char *s)
+{
+#ifndef pdp11
+	char *root = getenv("KB11_ROOT"), *t = root ? malloc(strlen(root) + strlen(s) + 1) : 0;
+
+	if (t) {
+		strcpy(t, root);
+		return strcat(t, s);
+	}
+#endif
+	return s;
+}
+
+int main(int argc, char **argv)
+{
+	static struct header h;
+	int k;
+	i32 all;
+
+	if (argc == 1)
+		return 4;
+	for (k = 1; k < argc; k++)
+		if (argv[k][0] == '-' && argv[k][1] == 'L') {
+			if (argv[k][2] == 0)
+				error(FATAL, "-L: pathname missing");
+			if (ndirs == 22)
+				error(FATAL, "-L: too many directories");
+			dirs[ndirs++] = argv[k] + 2;
+		}
+	for (k = 0; k < 3; k++)
+		dirs[ndirs++] = libraries(places[k]);
+	arguments(argv + 1, 1);
+	filename = 0;
+	if (noverlays)
+		rflag = 0;
+	addresses(&h);
+	outstart(output);
+	arguments(argv + 1, 2);
+	thunks();
+	filename = 0;
+	if (!sflag)
+		for (k = 0; k < nsym; k++)
+			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
+	outend(&h, noverlays ? ovhead : (u16 *)0);
+	if (strcmp(output, "l.out") == 0) {
+		if (rename("l.out", "a.out") < 0)
+			error(FATAL, "cannot move l.out to a.out");
+		output = "a.out";
+	}
+	all = (i32)dsize + bsize;
+	if (!rflag && (nflag ? page((i32)tsize) + page((i32)ovhead[0]) + all > 57344 :
+	    iflag ? page((i32)tsize) + page((i32)ovhead[0]) > 65536 || all > 57344 : tsize + all > 57344)) {
+		fprintf(stderr, "ld: too big for type %o\n", h.magic);
+		errors = 2;
+	}
+	leaves = errors;
+	leave();
+	return 0;
+}

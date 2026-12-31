@@ -15,10 +15,10 @@ for i in *.o
 do
 	cmp two/$i three/$i || bad=1
 done
-for i in k1 k2 k3 k4 kb11cc
+for i in k1 k2 k3 k4 kld kb11cc
 do
 	cmp two/$i three/$i || bad=1
 done
 case $bad in 1) echo the compilers are different; exit 1;; esac
-size k1 k2 k3 k4 two/k? three/k?
+size k1 k2 k3 k4 kld two/k? two/kld three/k? three/kld
 echo the second and the third compiler are the same

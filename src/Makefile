@@ -8,7 +8,8 @@ K2=	ir.o read.o calls.o text.o flow.o ssa.o simple.o opt.o loop.o inline.o \
 	piece.o write.o
 K3=	k3.o tails.o text.o
 K4=	ir.o read.o text.o flow.o fold.o sel.o ra.o emit.o
-ALL=	k1 k2 k3 k4 kb11cc
+KLD=	kld.o ldfile.o ldout.o
+ALL=	k1 k2 k3 k4 kld kb11cc
 
 all:	${ALL}
 
@@ -20,6 +21,8 @@ k3:	${K3}
 	${CC} ${CFLAGS} -i -o k3 ${K3}
 k4:	${K4}
 	${CC} ${CFLAGS} -i -o k4 ${K4}
+kld:	${KLD}
+	${CC} ${CFLAGS} -i -o kld ${KLD}
 kb11cc:	kb11cc.o
 	${CC} ${CFLAGS} -i -o kb11cc kb11cc.o
 
@@ -29,6 +32,7 @@ kb11cc:	kb11cc.o
 ${K1}:	k1.h port.h
 ${K2}:	k2.h ir.h read.h port.h
 ${K4}:	k4.h ir.h read.h port.h
+${KLD}:	kld.h port.h
 ${K3} kb11cc.o:	port.h
 
 install: all
@@ -37,6 +41,7 @@ install: all
 	install -c -s -m 755 k2 ${DEST}/lib/kb11cc
 	install -c -s -m 755 k3 ${DEST}/lib/kb11cc
 	install -c -s -m 755 k4 ${DEST}/lib/kb11cc
+	install -c -s -m 755 kld ${DEST}/lib/kb11cc
 	install -c -s -m 755 kb11cc ${DEST}/bin
 
 clean:
