@@ -47,6 +47,8 @@ void ocopy(struct opnd *to, struct opnd *from)
 	to->o = from->o;
 }
 
+static struct mi nothing;
+
 static int fill(int op, struct opnd *s, struct opnd *d)
 {
 	struct mi *i;
@@ -54,7 +56,7 @@ static int fill(int op, struct opnd *s, struct opnd *d)
 	if (nmi >= MAXMI)
 		giveup();
 	i = &mi[nmi];
-	memset((char *)i, 0, sizeof(struct mi));
+	*i = nothing;
 	i->op = op;
 	if (s)
 		ocopy(&i->s, s);
@@ -1236,12 +1238,14 @@ static void item(int n)
 
 /* ---- A function ---- */
 
+int irblocks;
+
 void select_(void)
 {
 	int b, n, next;
 
-	half1 = (u16 *)work_(maxin, 2);
-	half2 = (u16 *)work_(maxin, 2);
+	half1 = (u16 *)zeros(nval + 1, 2);
+	half2 = (u16 *)zeros(nval + 1, 2);
 	if (mi == 0) {
 		vmask = (u8 *)table(MAXV, 1);
 		mi = (struct mi *)table(MAXMI, (int)sizeof(struct mi));
@@ -1250,6 +1254,7 @@ void select_(void)
 	}
 	nmi = 1;
 	nv = VREG;
+	irblocks = nbl;
 	memset((char *)mfirst, 0, maxbl * 2);
 	memset((char *)mlast, 0, maxbl * 2);
 	counts();

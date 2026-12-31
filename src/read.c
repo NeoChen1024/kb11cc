@@ -301,7 +301,7 @@ static struct context *newcontext(int nvalues, int nslots, int nlabels)
 
 	c->up = cur;
 	n = (nlabels + 1 + (inlining ? nvalues + 1 : 0)) * 2 + (nslots + 1) * (int)sizeof(small);
-	q = cur ? alloc(n) : work_(n, 1);
+	q = cur ? alloc(n) : zeros(n, 1);
 	c->labels = (i16 *)q;
 	q += (nlabels + 1) * 2;
 	if (inlining) {

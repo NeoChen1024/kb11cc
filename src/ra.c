@@ -47,6 +47,7 @@ static u8 *state;
 #define SPILL 8
 static u16 *global;	/* 1 + its bit in livein[], for a value that is in more than one block */
 static int nglobal;
+#define globals order		/* the value of each bit, up to colors() */
 static u8 *livein;		/* a set of these values for each block */
 static int setsize;
 static u8 *live;
@@ -128,49 +129,127 @@ static int iscopy(struct mi *i)
 
 /* ---- The matrix ---- */
 
+#define BIT(a, b) (matrix[row[a] + ((b) >> 3)] & bits[(b) & 7])
+#define MEETS(a, b) ((a) > (b) ? BIT(a, b) : BIT(b, a))
+static u8 bits[] = {1, 2, 4, 8, 16, 32, 64, 128};
+
 static int meets(int a, int b)
 {
-	return a > b ? matrix[row[a] + (b >> 3)] >> (b & 7) & 1 : matrix[row[b] + (a >> 3)] >> (a & 7) & 1;
+	return MEETS(a, b) != 0;
 }
 
 static void edge(int a, int b)
 {
-	if (a == b || !isfp(a) != !isfp(b) || meets(a, b))
+	if (a == b || !isfp(a) != !isfp(b) || MEETS(a, b))
 		return;
 	if (a > b)
-		matrix[row[a] + (b >> 3)] |= 1 << (b & 7);
+		matrix[row[a] + (b >> 3)] |= bits[b & 7];
 	else
-		matrix[row[b] + (a >> 3)] |= 1 << (a & 7);
+		matrix[row[b] + (a >> 3)] |= bits[a & 7];
 	if (b >= VREG)
 		degree[a]++;
 	if (a >= VREG)
 		degree[b]++;
 }
 
-#define IN(set, v) ((set)[(v) >> 3] >> ((v) & 7) & 1)
-#define PUT(set, v) ((set)[(v) >> 3] |= 1 << ((v) & 7))
-#define TAKE(set, v) ((set)[(v) >> 3] &= ~(1 << ((v) & 7)))
+#define IN(set, v) ((set)[(v) >> 3] & bits[(v) & 7])
+#define PUT(set, v) ((set)[(v) >> 3] |= bits[(v) & 7])
+#define TAKE(set, v) ((set)[(v) >> 3] &= ~bits[(v) & 7])
 
-static void addtarget(int b)	/* what is alive at the start of the block b is alive here */
+/* ---- What is alive ---- */
+
+/* The set `live` gets what is alive at the start of the block b. It has a bit for each global value, or for each value. */
+static void addtarget(int b, int all)
 {
 	u8 *set = livein + b * setsize;
-	int v;
+	int k, v;
 
-	for (v = VREG; v < nv; v++)
-		if (global[v] && IN(set, global[v] - 1))
-			PUT(live, v);
+	for (k = 0; k < setsize; k++) {
+		if (set[k] == 0)
+			continue;
+		if (!all) {
+			live[k] |= set[k];
+			continue;
+		}
+		for (v = 0; v < 8; v++)
+			if (set[k] & bits[v])
+				PUT(live, globals[8 * k + v]);
+	}
 }
 
-static void targets(struct mi *i)
+static void targets(struct mi *i, int all)
 {
 	int k;
 
 	if (i->op == I_J || i->op == I_JMP)
-		addtarget(i->d.o);
+		addtarget(i->d.o, all);
 	else if (i->op == I_SWITCH)
 		for (k = 1; k <= pool[i->d.o]; k++)
-			addtarget(pool[i->d.o + k]);
+			addtarget(pool[i->d.o + k], all);
 }
+
+/* One walk back through the block b. The result is not 0 if more values are alive at its start than before. */
+static int alive(int b)
+{
+	int n, k, v;
+	u8 *set = livein + b * setsize, change = 0;
+
+	for (k = 0; k < setsize; k++)
+		live[k] = 0;
+	for (n = mlast[b]; n; n = mi[n].prev) {
+		targets(&mi[n], 0);
+		refs(&mi[n]);
+		for (k = 0; k < nwritten; k++)
+			if ((v = global[written[k]]) != 0) {
+				v--;
+				TAKE(live, v);
+			}
+		for (k = 0; k < nread; k++)
+			if ((v = global[readset[k]]) != 0) {
+				v--;
+				PUT(live, v);
+			}
+	}
+	for (k = 0; k < setsize; k++) {
+		change |= live[k] & ~set[k];
+		set[k] |= live[k];
+	}
+	return change;
+}
+
+/*
+ * The blocks that select_() made have no predecessors in preds[]. They are in the text behind the block that they are a part
+ * of, and it jumps only forward to them.
+ */
+static void liveness(void)
+{
+	int i, b, k, n, more;
+	u8 *again = (u8 *)work_(nbl, 1);
+
+	livein = (u8 *)zeros(nbl, setsize);
+	for (b = 0; b < nbl; b++)
+		again[b] = 1;
+	do {
+		more = 0;
+		for (i = nrpo; i > 0; i--) {
+			b = rpo[i];
+			if (!again[b])
+				continue;
+			again[b] = 0;
+			for (n = 0, k = bl[b].next; k >= irblocks; k = bl[k].next)
+				stack[n++] = k;
+			while (n)
+				alive((int)stack[--n]);
+			if (alive(b))
+				for (k = 0; k < (int)bl[b].npred; k++) {
+					again[preds[bl[b].pred + k]] = 1;
+					more = 1;
+				}
+		}
+	} while (more);
+}
+
+/* ---- The edges ---- */
 
 static int weight(int b)
 {
@@ -182,49 +261,51 @@ static void addcost(int v, int w)
 	cost[v] = cost[v] + w > 30000 ? 30000 : cost[v] + w;
 }
 
-/* One walk back through a block. With `graph` it makes the edges, and without it, it gives what is alive at the start. */
-static void walk(int b, int graph)
+/* The value that is written here has an edge to all values that are alive, but not to x. */
+static void edges(int a, int x)
+{
+	int v, k;
+
+	for (k = 0; k <= (nv - 1) >> 3; k++)
+		if (live[k])
+			for (v = 0; v < 8; v++)
+				if (live[k] & bits[v] && 8 * k + v != x)
+					edge(a, 8 * k + v);
+}
+
+static void walk(int b)
 {
 	int n, k, v, x, w = weight(b);
 	struct mi *i;
 
-	memset((char *)live, 0, MAXV / 8 + 1);
+	for (k = 0; k <= (nv - 1) >> 3; k++)
+		live[k] = 0;
 	for (n = mlast[b]; n; n = mi[n].prev) {
 		i = &mi[n];
-		targets(i);
+		targets(i, 1);
 		refs(i);
-		if (graph) {
-			if ((i->op == I_MOV || i->op == I_MOVB || i->op == I_CLR || i->op == I_LEA || i->op == I_EXT || i->op == I_MOVF) &&
-			    i->d.m == M_REG && (int)i->d.r >= VREG && !IN(live, i->d.r) && i->s.m != M_POP && i->x == 0) {
-				/* nothing needs this value */
-				mdrop(b, n);
-				continue;
-			}
-			x = iscopy(i) ? (int)i->s.r : -1;
-			for (k = 0; k < nwritten; k++)
-				for (v = 0; v < nv; v++) {
-					if ((v & 7) == 0 && live[v >> 3] == 0) {
-						v += 7;
-						continue;
-					}
-					if (IN(live, v) && v != x)
-						edge((int)written[k], v);
-				}
-			for (k = 0; k < nwritten; k++)
-				for (v = 0; v < k; v++)
-					edge((int)written[k], (int)written[v]);
-			for (k = 0; k < nwritten; k++)
-				addcost((int)written[k], w);
-			for (k = 0; k < nread; k++)
-				addcost((int)readset[k], w);
-			/* an address needs its register more than another operand */
-			if ((i->s.m & ~DEFER) == M_IDX)
-				addcost((int)i->s.r, w);
-			if ((i->d.m & ~DEFER) == M_IDX)
-				addcost((int)i->d.r, w);
-			if (x >= 0)
-				moves[nmoves++] = n;
+		if ((i->op == I_MOV || i->op == I_MOVB || i->op == I_CLR || i->op == I_LEA || i->op == I_EXT || i->op == I_MOVF) &&
+		    i->d.m == M_REG && (int)i->d.r >= VREG && !IN(live, i->d.r) && i->s.m != M_POP && i->x == 0) {
+			/* nothing needs this value */
+			mdrop(b, n);
+			continue;
 		}
+		x = iscopy(i) ? (int)i->s.r : -1;
+		for (k = 0; k < nwritten; k++) {
+			edges((int)written[k], x);
+			for (v = 0; v < k; v++)
+				edge((int)written[k], (int)written[v]);
+			addcost((int)written[k], w);
+		}
+		for (k = 0; k < nread; k++)
+			addcost((int)readset[k], w);
+		/* an address needs its register more than another operand */
+		if ((i->s.m & ~DEFER) == M_IDX)
+			addcost((int)i->s.r, w);
+		if ((i->d.m & ~DEFER) == M_IDX)
+			addcost((int)i->d.r, w);
+		if (x >= 0)
+			moves[nmoves++] = n;
 		for (k = 0; k < nwritten; k++)
 			TAKE(live, written[k]);
 		for (k = 0; k < nread; k++)
@@ -238,8 +319,8 @@ static void findglobals(void)
 	int b, n, k;
 	struct opnd *o;
 
-	memset((char *)first, 0, MAXV * 2);
-	memset((char *)global, 0, MAXV * 2);
+	memset((char *)first, 0, nv * 2);
+	memset((char *)global, 0, nv * 2);
 	nglobal = 0;
 	for (k = 0; k < nv; k++)
 		state[k] &= TINY;
@@ -259,38 +340,25 @@ static void findglobals(void)
 
 static void graph(void)
 {
-	int b, v, more = 1, i;
+	int b, v;
 	unsigned size = 0;
-	u8 *set;
 
 	findglobals();
-	setsize = (nglobal + 7) / 8;
-	livein = (u8 *)work_(nbl, setsize);
+	for (v = VREG; v < nv; v++)
+		if (global[v])
+			globals[global[v] - 1] = v;
+	setsize = (nglobal + 7) >> 3;
+	liveness();
 	for (v = 0; v < nv; v++) {
 		row[v] = size;
 		size += (v >> 3) + 1;
 	}
-	matrix = (u8 *)work_((int)size, 1);
-	while (more && nglobal) {
-		more = 0;
-		for (i = nbl - 1; i > 0; i--) {
-			b = i;
-			if (mfirst[b] == 0)
-				continue;
-			walk(b, 0);
-			set = livein + b * setsize;
-			for (v = VREG; v < nv; v++)
-				if (global[v] && IN(live, v) && !IN(set, global[v] - 1)) {
-					PUT(set, global[v] - 1);
-					more = 1;
-				}
-		}
-	}
-	memset((char *)degree, 0, MAXV * 2);
-	memset((char *)cost, 0, MAXV * 2);
+	matrix = (u8 *)zeros((int)size, 1);
+	memset((char *)degree, 0, nv * 2);
+	memset((char *)cost, 0, nv * 2);
 	nmoves = 0;
 	for (b = 1; b; b = bl[b].next)
-		walk(b, 1);
+		walk(b);
 }
 
 /* ---- Fewer copies ---- */
@@ -372,7 +440,7 @@ static int remove_(int v)
 
 	state[v] |= GONE;
 	for (k = VREG; k < nv; k++)
-		if (state[k] & USED && !(state[k] & GONE) && meets(v, k))
+		if ((state[k] & (USED | GONE)) == USED && MEETS(v, k))
 			degree[k]--;
 	return v;
 }
@@ -403,7 +471,7 @@ static int colors(void)		/* the number of values that got none */
 	int n = 0, v, best, k, m, spilled = 0;
 	u32 q, least;
 
-	memset((char *)color, 0, MAXV);
+	memset((char *)color, 0, nv);
 	for (;;) {
 		best = 0;
 		least = 0;
@@ -431,7 +499,7 @@ static int colors(void)		/* the number of values that got none */
 		v = order[--n];
 		m = free_(v);
 		for (k = VREG; k < nv; k++)
-			if (color[k] && state[k] & USED && meets(v, k))
+			if (color[k] && state[k] & USED && MEETS(v, k))
 				m &= ~(1 << ((color[k] - 1) & 7));
 		k = pick(v, m);
 		if (k >= 0)
@@ -637,13 +705,13 @@ void allocate(void)
 	live = (u8 *)work_(MAXV / 8 + 1, 1);
 	degree = (u16 *)work_(MAXV, 2);
 	cost = (u16 *)work_(MAXV, 2);
-	alias_ = (u16 *)work_(MAXV, 2);
+	alias_ = (u16 *)zeros(MAXV, 2);
 	global = (u16 *)work_(MAXV, 2);
 	order = (u16 *)work_(MAXV, 2);
 	moves = (u16 *)work_(MAXMI, 2);
 	color = (u8 *)work_(MAXV, 1);
-	state = (u8 *)work_(MAXV, 1);
-	homeof = (small *)work_(MAXV, (int)sizeof(small));
+	state = (u8 *)zeros(MAXV, 1);
+	homeof = (small *)zeros(MAXV, (int)sizeof(small));
 	mark = workmark();
 	for (k = 0; ; k++) {
 		if (k > 20)

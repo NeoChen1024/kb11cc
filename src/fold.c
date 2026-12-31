@@ -16,10 +16,10 @@ void counts(void)
 	int n;
 	struct ins *i;
 
-	def = (u16 *)work_(maxin, 2);
-	goal = (u16 *)work_(maxin, 2);
-	cnt = (u8 *)work_(maxin, 1);
-	ndef = (u8 *)work_(maxin, 1);
+	def = (u16 *)zeros(nval + 1, 2);
+	goal = (u16 *)zeros(nval + 1, 2);
+	cnt = (u8 *)zeros(nval + 1, 1);
+	ndef = (u8 *)zeros(nval + 1, 1);
 
 	argtaken = 0;
 	for (n = 1; n < nsl; n++)

@@ -94,7 +94,8 @@ extern int maxpool;
 extern int ownabi;		/* the calls of functions in this program need no frame of csv */
 extern int isglobal;		/* other files see the function */
 extern unsigned worksize;
-char *work_(int n, int size);	/* memory for a part of the pass; all bytes are 0 */
+char *work_(int n, int size);	/* memory for a part of the pass */
+char *zeros(int n, int size);	/* the same, and all bytes are 0 */
 unsigned workmark(void);
 void workfree(unsigned mark);
 int newins(int op, int t);

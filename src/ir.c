@@ -25,6 +25,7 @@ int maxpool = 1800;		/* k4 has no PHI and needs less */
 #define MAXSYM (200 * big)
 #define MAXPRED (500 * big)
 #define MAXD (60 * big)
+static struct ins nothing;
 u16 *stack, *at;		/* two numbers for each block, for one function at a time */
 jmp_buf start;
 int nfree;		/* a list of places for instructions that are free again */
@@ -64,7 +65,14 @@ char *work_(int n, int size)
 		giveup();
 	q = area + worked;
 	worked += need;
-	memset(q, 0, (int)need);
+	return q;
+}
+
+char *zeros(int n, int size)
+{
+	char *q = work_(n, size);
+
+	memset(q, 0, n * size);
 	return q;
 }
 
@@ -106,6 +114,7 @@ void tables(void)
 	}
 	workfree((unsigned)0);
 	in = (struct ins *)work_(maxin, (int)sizeof(struct ins));
+	in[0] = nothing;
 	nin = nbl = nsl = npool = nsyms = ndcon = 1;
 	nval = 0;
 	nfree = 0;
@@ -122,7 +131,7 @@ int newins(int op, int t)
 		giveup();
 	else
 		n = nin++;
-	memset((char *)&in[n], 0, sizeof(struct ins));
+	in[n] = nothing;
 	in[n].op = op;
 	in[n].t = t;
 	return n;

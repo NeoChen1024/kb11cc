@@ -67,10 +67,44 @@ static u8 *flag;
 #define work stack
 #define now at
 
-/* An access of the variable s (>0) or of the argument at the distance -s-1. */
-static int accesses(struct ins *i, int s)
+/*
+ * The accesses of each variable and argument are in a list, in the order of rpo[] and of the text: list[n] is the next one
+ * after the instruction n.
+ */
+static u16 *list, *slotlist, *slotend;
+#define ARGS 200			/* the last byte of an argument that can become a value */
+static u16 arglist[ARGS / 2], argend[ARGS / 2];
+
+static void lists(void)
 {
-	return (i->op == LOAD || i->op == STORE) && (s > 0 ? i->mk == 's' && (int)i->mb == s : i->mk == 'p' && i->mo == -s - 1);
+	int i, k;
+	u16 *start, *end;
+	struct ins *x;
+
+	list = (u16 *)work_(nin, 2);
+	slotlist = (u16 *)zeros(2 * nsl, 2);
+	slotend = slotlist + nsl;
+	memset((char *)arglist, 0, sizeof(arglist));
+	for (i = 1; i <= nrpo; i++)
+		for (k = bl[rpo[i]].first; k; k = in[k].next) {
+			x = &in[k];
+			if (x->op != LOAD && x->op != STORE)
+				continue;
+			if (x->mk == 's') {
+				start = &slotlist[x->mb];
+				end = &slotend[x->mb];
+			} else if (x->mk == 'p' && x->mo >= 0 && x->mo < ARGS && !(x->mo & 1)) {
+				start = &arglist[x->mo / 2];
+				end = &argend[x->mo / 2];
+			} else
+				continue;
+			if (*start)
+				list[*end] = k;
+			else
+				*start = k;
+			*end = k;
+			list[k] = 0;
+		}
 }
 
 static int undefined(int t)
@@ -86,24 +120,23 @@ static int memory(int t)		/* the class of a value for a type in the memory */
 	return t == 'b' || t == 'u' || t == 'w' ? 'w' : t == 'l' ? 'l' : 'd';
 }
 
+/* The variable s (> 0), or the argument at the distance -s - 1. */
 static void promote(int s, int t)
 {
-	int i, k, b, q, n = 0, v, w, c = memory(t), first = 0, phis = 0, args = 0;
+	int i, k, b, q, n = 0, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
 	struct ins *x;
 
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
 		flag[b] = 0;
 		now[b] = 0;
-		for (k = bl[b].first; k; k = in[k].next)
-			if (accesses(&in[k], s)) {
-				if (in[k].op == STORE)
-					flag[b] |= DEF;
-				else if (!(flag[b] & DEF))
-					flag[b] |= UP;
-			}
-		if (flag[b] & UP) {
-			flag[b] |= LIVE;
+	}
+	for (k = start; k; k = list[k]) {
+		b = in[k].blk;
+		if (in[k].op == STORE)
+			flag[b] |= DEF;
+		else if (!(flag[b] & (DEF | UP))) {
+			flag[b] |= UP | LIVE;
 			work[n++] = b;
 		}
 	}
@@ -154,11 +187,10 @@ join:
 		v = b == 1 ? first : (int)now[bl[b].idom];
 		if (flag[b] & JOIN)
 			v = newphi(b, c, (int)bl[b].npred);
-		for (k = bl[b].first; k; k = w) {
-			w = in[k].next;
+		for (; start && (int)in[start].blk == b; start = w) {
+			k = start;
+			w = list[k];
 			x = &in[k];
-			if (!accesses(x, s) || k == first)
-				continue;
 			if (x->op == STORE && (t == 'b' || t == 'u' || t == 'f')) {
 				/* the store of a small type is a conversion */
 				x->op = CV;
@@ -206,14 +238,45 @@ static void look(struct ins *i, int only)
 		reach = i->mo;
 }
 
+/* The arguments: all accesses of one must have the same type, and nothing else can overlap it. */
+static void arguments(void)
+{
+	static char types[ARGS + 8], sizes[ARGS + 8];	/* of the accesses at each byte; the type is 1 if there are different ones */
+	int n, off, t, k, size;
+
+	memset(types, 0, sizeof(types));
+	memset(sizes, 0, sizeof(sizes));
+	for (n = 1; n < nin; n++)
+		if ((in[n].op == LOAD || in[n].op == STORE) && in[n].mk == 'p' && in[n].mo >= 0 && in[n].mo < ARGS + 8) {
+			off = in[n].mo;
+			t = in[n].t;
+			types[off] = types[off] && types[off] != t ? 1 : t;
+			if (sizes[off] < bytes(t))
+				sizes[off] = bytes(t);
+		}
+	for (off = 0; off < reach && off < ARGS; off += 2) {
+		t = types[off];
+		if (t <= 1)
+			continue;
+		size = bytes(t);
+		for (k = 1; k < size && types[off + k] == 0; k++)
+			;
+		if (k < size)
+			continue;
+		for (k = 1; k < 8 && k <= off && sizes[off - k] <= k; k++)
+			;
+		if (k == 8 || k > off)
+			promote(-off - 1, t);
+	}
+}
+
 void promoteall(void)
 {
-	int n, k, m, off, t;
+	int n;
+	unsigned mark = workmark();
 
-	if (flag == 0) {
+	if (flag == 0)
 		flag = (u8 *)table(maxbl, 1);
-	}
-	memset((char *)rep, 0, maxin * 2);
 	reach = 32767;
 	for (n = 1; n < nin; n++) {
 		if (in[n].op == CALL && (strcmp(syms[in[n].ms], "setjmp") == 0 || strcmp(syms[in[n].ms], "_setjmp") == 0))
@@ -221,32 +284,12 @@ void promoteall(void)
 		if (in[n].mk)
 			look(&in[n], in[n].op != LOAD && in[n].op != STORE);
 	}
+	lists();
 	for (n = 1; n < nsl; n++)
-		if (sl[n].size && sl[n].t != 'm' && !(sl[n].fl & MEMORY))
+		if (slotlist[n] && sl[n].size && sl[n].t != 'm' && !(sl[n].fl & MEMORY))
 			promote(n, (int)sl[n].t);
-	m = nin;
-	for (off = 0; off < reach && off < 200; off += 2) {
-		/* an argument whose accesses have one type, and nothing else overlaps it */
-		t = 0;
-		for (n = 1; n < m; n++)
-			if ((in[n].op == LOAD || in[n].op == STORE) && in[n].mk == 'p' && rep[n] == 0) {
-				k = in[n].mo - off;
-				if (k == 0 && (t == 0 || t == (int)in[n].t))
-					t = in[n].t;
-				else if (k > -8 && k < 8 && k + bytes((int)in[n].t) > 0 && (k <= 0 || k < 8))
-					if (k == 0 || k < 0 && k + bytes((int)in[n].t) > 0) {
-						t = -1;
-						break;
-					}
-			}
-		if (t <= 0)
-			continue;
-		for (n = 1; n < m; n++)
-			if ((in[n].op == LOAD || in[n].op == STORE) && in[n].mk == 'p' && in[n].mo > off && in[n].mo < off + bytes(t))
-				t = -1;
-		if (t > 0)
-			promote(-off - 1, t);
-	}
+	arguments();
+	workfree(mark);
 	replace();
 }
 

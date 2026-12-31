@@ -84,5 +84,6 @@ void counts(void);
 void lookahead(int b);
 
 void select_(void);		/* sel.c */
+extern int irblocks;		/* the blocks from this number on are not in rpo[] and preds[] */
 void allocate(void);		/* ra.c */
 void emit(char *name);		/* emit.c */
