@@ -186,6 +186,24 @@ static int counter(int n, int *next)
 	return in[in[k].b].mo;
 }
 
+/* The same for n = PHI(start, n + v), if v is a word from outside the loop. */
+static int variable(int n, int *next)
+{
+	int k;
+
+	if (in[n].op != PHI || in[n].t != 'w' || in[n].mo != 2 || at[pool[in[n].x]] == at[pool[in[n].x + 2]])
+		return 0;
+	k = phifrom(n, 1);
+	if (in[k].op != ADD || !at[in[k].blk])
+		return 0;
+	if ((int)in[k].b == n) {
+		in[k].b = in[k].a;
+		in[k].a = n;
+	}
+	*next = k;
+	return (int)in[k].a == n && in[in[k].b].op != CW && outside((int)in[k].b);
+}
+
 static int atentry(int op, int a, int b)	/* a op b before the loop */
 {
 	int n = newins(op, 'w');
@@ -218,7 +236,8 @@ static int isaddress(int n)	/* an access in the loop has this value as its base 
 }
 
 /*
- * n = p op v, for a counter p and a value v from outside: n becomes a counter q of its own. The result is q.
+ * n = p op v, for a counter p and a value v from outside: n becomes a counter q of its own. The result is q. The step is a
+ * constant, or 0: then it is the value that `next` adds.
  */
 static int newcounter(int h, int p, int next, int step, int n, int v)
 {
@@ -232,7 +251,12 @@ static int newcounter(int h, int p, int next, int step, int n, int v)
 		in[start].t = 0;
 		in[start].k = LW;
 	}
-	if (op == ADD || op == CV)
+	if (step == 0) {
+		by = in[next].b;
+		bring(by);
+		if (op != ADD)
+			by = atentry(op, by, v);
+	} else if (op == ADD || op == CV)
 		by = constant(step);
 	else if (in[v].op == CW)
 		by = constant(op == SHL ? (int)(i16)((u16)step << (in[v].mo & 15)) : (int)(i16)((u16)step * (u16)in[v].mo));
@@ -284,7 +308,7 @@ static void counters(int h)
 		more = 0;
 		for (p = bl[h].first; p && in[p].op == PHI && !more; p = in[p].next) {
 			step = counter(p, &next);
-			if (step == 0)
+			if (step == 0 && !variable(p, &next))
 				continue;
 			for (i = 1; i <= nrpo && !more; i++) {
 				b = rpo[i];
