@@ -316,40 +316,83 @@ void loops(void)
  * v = x + c, with other accesses at the address x in the same block: the addition goes behind the last one that is below
  * x + c, and the later ones use v. Then x and v can be the same register, and an access can do the addition.
  */
+static void swapbase(int k, int n, int c)
+{
+	in[k].mb = n;
+	in[k].mo -= c;
+}
+
+/* If the instruction k is an access at x, behind n on each way: then it can use n = x + c. */
+static int canswap(int k, int x, int n)
+{
+	return in[k].mk == 'v' && (int)in[k].mb == x && (in[k].op == LOAD || in[k].op == STORE) && (int)in[k].a != x &&
+	    dominates((int)in[n].blk, (int)in[k].blk);
+}
+
+/* If the value x can still have a use behind the block of n, except for those that canswap() accepts. */
+static int needed(int x, int n)
+{
+	int b, k, m = 0, i, home_ = in[x].blk;
+
+	for (b = 0; b < nbl; b++)
+		at[b] = 0;		/* 1: a use, 2: the walk was there */
+	for (k = 1; k < nin; k++) {
+		if (in[k].op == PHI) {
+			for (i = 0; i < in[k].mo; i++)
+				if (pool[in[k].x + 2 * i + 1] == x)
+					at[pool[in[k].x + 2 * i]] = 1;
+		} else if (in[k].op != NOP && in[k].blk != in[n].blk && ((int)in[k].a == x || (int)in[k].b == x || in[k].mk == 'v' && (int)in[k].mb == x) &&
+		    !canswap(k, x, n))
+			at[in[k].blk] = 1;
+	}
+	if (at[in[n].blk])
+		return 1;
+	stack[m++] = in[n].blk;
+	while (m) {
+		b = stack[--m];
+		for (i = 0; i < nsucc(b); i++) {
+			k = succ(b, i);
+			if (k == home_ || at[k] == 2)
+				continue;
+			if (at[k] == 1)
+				return 1;
+			at[k] = 2;
+			stack[m++] = k;
+		}
+	}
+	return 0;
+}
+
 static void move(int n)
 {
-	int k, x = in[n].a, c = in[in[n].b].mo, place = 0, first = 0, seen = 0, behind = 0, v;
+	int k, x = in[n].a, c = in[in[n].b].mo, place = 0, first = 0, behind = 0, v;
 	struct ins *u;
 
 	for (k = bl[in[n].blk].first; k; k = in[k].next) {
 		u = &in[k];
 		if (k == n) {
 			behind = 1;
-			seen++;
+			continue;
+		}
+		if (u->op == PHI) {
+			if (k == x)
+				place = k;
 			continue;
 		}
 		v = u->mk == 'v' && (int)u->mb == n || (int)u->a == n || (int)u->b == n;
 		if (k == x || (int)u->a == x || (int)u->b == x || u->mk == 'v' && (int)u->mb == x && (u->mo < c || u->op != LOAD && u->op != STORE)) {
-			seen += ((int)u->a == x) + ((int)u->b == x) + (u->mk == 'v' && (int)u->mb == x);
 			place = k;
 			first = 0;
 			if (behind == 2)
 				return;		/* a use of v is before this place */
-		} else if (u->mk == 'v' && (int)u->mb == x) {
-			seen++;
-			if (first == 0)
-				first = k;
-		}
+		} else if (u->mk == 'v' && (int)u->mb == x && first == 0)
+			first = k;
 		if (v)
 			behind = 2;
 	}
-	if ((int)uses[x] != seen || place && in[place].next == 0 || !behind)
+	if (place && in[place].next == 0 || !room(4) || needed(x, n))
 		return;
-	if (place == 0 && first == 0)
-		return;
-	k = place ? (int)in[place].next : first;
-	if (!room(4))
-		return;
+	k = place ? (int)in[place].next : first ? first : n;
 	while (in[k].op == PHI || k == n)
 		k = in[k].next;
 	movebefore(k, n);
@@ -357,11 +400,12 @@ static void move(int n)
 	in[v].mo = c;
 	before(n, v);
 	in[n].b = v;
+	for (k = 1; k < nin; k++)
+		if (in[k].blk != in[n].blk && in[k].op != NOP && canswap(k, x, n))
+			swapbase(k, n, c);
 	for (k = in[n].next; k; k = in[k].next)
-		if (in[k].mk == 'v' && (int)in[k].mb == x) {
-			in[k].mb = n;
-			in[k].mo -= c;
-		}
+		if (in[k].mk == 'v' && (int)in[k].mb == x)
+			swapbase(k, n, c);
 }
 
 void sink(void)
@@ -369,7 +413,6 @@ void sink(void)
 	int i, n, k, count;
 	static u16 list[30];
 
-	countuses();
 	for (i = 1; i <= nrpo; i++) {
 		count = 0;
 		for (n = bl[rpo[i]].first; n; n = in[n].next)

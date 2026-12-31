@@ -174,7 +174,7 @@ static int increment(int b, int n, int r, int k)
 	return 1;
 }
 
-/* `sub $k,r` before an access (r) */
+/* `sub $k,r` before an access (r), or for k < 0 `add $-k,r` before k(r) */
 static int decrement(int b, int n, int r, int k)
 {
 	int m;
@@ -186,9 +186,10 @@ static int decrement(int b, int n, int r, int k)
 		if (touches(m, r))
 			break;
 	}
-	if (m == 0 || (o = only(m, r)) == 0 || o->o || width((int)mi[m].op) != k)
+	if (m == 0 || (o = only(m, r)) == 0 || width((int)mi[m].op) != (k < 0 ? -k : k) || o->o != (k < 0 ? k : 0))
 		return 0;
-	o->m = M_DEC;
+	o->m = k < 0 ? M_INC : M_DEC;	/* `add $k,r` before -k(r) is (r)+ */
+	o->o = 0;
 	mdrop(b, n);
 	return 1;
 }
@@ -205,7 +206,7 @@ static void pairs(int b)
 			k = i->op == I_ADD ? i->s.o : -i->s.o;
 			if (i->x)
 				continue;
-			if (k > 0 && k <= 8 && increment(b, n, (int)i->d.r, k) || k < 0 && k >= -8 && decrement(b, n, (int)i->d.r, -k))
+			if (k > 0 && k <= 8 && increment(b, n, (int)i->d.r, k) || k >= -8 && k <= 8 && decrement(b, n, (int)i->d.r, -k))
 				continue;
 		}
 	}

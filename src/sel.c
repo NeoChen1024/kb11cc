@@ -310,6 +310,29 @@ static int still(int n, int at)
 	return m == at;
 }
 
+/*
+ * The instruction `at` does the load n. If an addition to its pointer is between them, the load uses the new pointer: then
+ * the old one can be the same register.
+ */
+static void fold(int n, int at)
+{
+	struct ins *i = &in[n], *k;
+	int m;
+
+	i->fl |= FOLD;
+	if (i->mk != 'v')
+		return;
+	for (m = i->next; m && m != at; m = in[m].next) {
+		k = &in[m];
+		if (k->op == ADD && k->t == 'w' && k->a == i->mb && defof((int)k->b)->op == CW && def[k->d]) {
+			i->mb = k->d;
+			i->mo -= defof((int)k->b)->mo;
+			cnt[k->d]++;
+			return;
+		}
+	}
+}
+
 static int isload(int v, int n)	/* a load that only the instruction n (or its operation) needs, and that can wait */
 {
 	int k = def[v];
@@ -397,12 +420,12 @@ static void test(int n)
 	if (i->t != 'w')
 		return;
 	if (y->op == CW && isbyteload((int)i->a, n) && inbyte(y->mo, x->t == 'b')) {
-		x->fl |= FOLD;
+		fold((int)def[i->a], n);
 		return;
 	}
 	if (isbyteload((int)i->a, n) && isbyteload((int)i->b, n) && x->t == y->t) {
-		x->fl |= FOLD;
-		y->fl |= FOLD;
+		fold((int)def[i->a], n);
+		fold((int)def[i->b], n);
 		return;
 	}
 	if (i->mb || y->op != CW || !single((int)i->a) || x->blk != i->blk || !still((int)def[i->a], n))
@@ -413,7 +436,7 @@ static void test(int n)
 		x->fl |= LATE;
 		y = defof((int)x->b);
 		if (y->op == CW && isbyteload((int)x->a, n) && inbyte(y->mo, 0) && (y->mo < 128 || defof((int)x->a)->t == 'u') && i->k <= NE)
-			defof((int)x->a)->fl |= FOLD;
+			fold((int)def[x->a], n);
 	}
 }
 
@@ -445,7 +468,7 @@ static void lookahead(int b)
 			continue;	/* one operand in a register is faster */
 		else if (in[m].op == SW)
 			continue;
-		i->fl |= FOLD;
+		fold(n, e);
 	}
 }
 
