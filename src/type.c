@@ -175,13 +175,26 @@ void enter(void)
 	block = 0;
 }
 
+struct sym *inner;
+
 void leave(void)
 {
-	for (; block; block = block->next)
-		if (block->sc == C_TAG)
-			*TAGS(block->name) = block->outer;
-		else
-			block->name->sym = block->outer;
+	struct sym *s;
+
+	if (placing)
+		showplaces(block);
+	for (; (s = block) != 0; ) {
+		block = s->next;
+		if (s->sc != C_TAG)
+			s->name->sym = s->outer;
+		else {
+			*TAGS(s->name) = s->outer;
+			if (level > 1) {
+				s->next = inner;
+				inner = s;
+			}
+		}
+	}
 	block = blocks[--level];
 }
 

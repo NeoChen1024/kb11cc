@@ -411,6 +411,14 @@ static void nameof(char *s)		/* the name of a file is a symbol too */
 	outsymbol(name, FILENAME, (int)cur.ov, atext);
 }
 
+static void tables(i32 at)
+{
+	if (rgiven)
+		copyparts(at, forms);
+	else
+		copytypes(at);
+}
+
 /* The pass 2, or 3: what the files have behind their names goes behind the output. */
 static void second(char *name, int pass)
 {
@@ -422,7 +430,7 @@ static void second(char *name, int pass)
 		return;
 	if (k == 0) {
 		if (pass == 3)
-			copyparts((i32)0, forms);
+			tables((i32)0);
 		else {
 			s = strrchr(name, '/');
 			nameof(s ? s + 1 : name);
@@ -432,7 +440,7 @@ static void second(char *name, int pass)
 		while ((at = members[nextone++]) != -1) {
 			member(at);
 			if (pass == 3)
-				copyparts(at + inside, forms);
+				tables(at + inside);
 			else {
 				nameof(membername);
 				load(at + inside);
@@ -625,6 +633,7 @@ int main(int argc, char **argv)
 	static struct header h;
 	int k;
 	i32 all;
+	char **files = argv;	/* -lto links others */
 
 	if (argc == 1)
 		return 4;
@@ -649,11 +658,11 @@ int main(int argc, char **argv)
 		for (k = 0; k < nsym; k++)
 			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
 	outend(&h, noverlays ? ovhead : (u16 *)0);
-	endlines(&h, noverlays ? ovhead : (u16 *)0);
-	if (rgiven && !sflag) {
+	if (rgiven ? !sflag : hastypes) {
 		nextone = 0;
-		arguments(argv + 1, 3);
+		arguments(files + 1, 3);
 	}
+	endlines(&h, noverlays ? ovhead : (u16 *)0);
 	if (strcmp(output, "l.out") == 0) {
 		if (rename("l.out", "a.out") < 0)
 			error(FATAL, "cannot move l.out to a.out");

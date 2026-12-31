@@ -462,6 +462,8 @@ static struct node *member(struct node *n, struct name *name)
 		error(n->t->k == K_STRUCT ? "no member " : "this has no member ", name->s);
 		return con((i32)0, &tint);
 	}
+	if (n->t->k == K_STRUCT)
+		n->t->u.tag->flags |= F_SHOW;
 	t = m->type;
 	if (n->t->q & 3) {
 		t = newtype(t->k, t->to);

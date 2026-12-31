@@ -8,7 +8,7 @@ PYTHON  ?= python3
 export KB11_EXEC KB11_ROOT
 
 CPP_ = src/kcpp.c src/kmac.c
-K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c src/irout.c src/xout.c
+K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/show.c src/stmt.c src/irout.c src/xout.c
 K2 = src/ir.c src/read.c src/read2.c src/change.c src/calls.c src/mem.c src/irin.c src/irout.c src/out.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
 K4 = src/ir.c src/read.c src/read4.c src/mem.c src/asm.c src/irin.c src/out.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
 K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c

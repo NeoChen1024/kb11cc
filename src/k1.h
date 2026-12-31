@@ -49,6 +49,8 @@ enum { C_NONE, C_AUTO, C_PARAM, C_EXTERN, C_STATIC, C_TYPEDEF, C_ENUM, C_MEMBER,
 #define F_UNION 8
 #define F_SEEN 16		/* the program uses it */
 #define F_GLOBAL 32		/* other files see it */
+#define F_SHOW 64		/* -g: the table of the types needs this structure */
+#define F_SHOWN 128		/* and has it */
 
 /* newsym() gives a symbol only the first fields that its class needs: the headers of a large program have many names. */
 struct sym {
@@ -159,6 +161,7 @@ struct type *shared(struct type *t);	/* the same, but t if there is none. t is t
 void enter(void);
 void leave(void);
 struct sym *filenames(void);	/* the names that the complete file sees */
+extern struct sym *inner;	/* the structures of the blocks that ended in this function */
 extern struct sym *members;	/* of all structures, the last one first */
 struct type *wider(struct type *t);	/* the type of the value of a small integer */
 
@@ -221,6 +224,13 @@ void program(void);
 
 /* stmt.c */
 void body(struct type *result);
+
+/* show.c: the types for a debugger */
+extern int placing;		/* -g0: also the places of the variables of a function, for k3 */
+void showfunction(struct sym *f, struct type *t);
+void showplaces(struct sym *block);
+void structures(struct sym *block);
+void showfile(struct sym *block);
 
 /* dfloat.c: numbers in the D format of the PDP-11, the word with the sign first */
 void d_parse(char *s, u16 *r);

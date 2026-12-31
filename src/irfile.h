@@ -27,6 +27,8 @@ enum {
 	X_HSB,			/* half of the 17 bits of a - b */
 	X_LINE,			/* -g: the next instructions are of this line, see LINEBITS */
 	X_FILE,			/* behind a function: a file of its lines */
+	X_TYPE,			/* -g: a line of the table of the types (docs/debug.md) */
+	X_PLACE,		/* -g0: a variable of a function in this slot, with its type. Only for k3 */
 	X_EOF = 255
 };
 

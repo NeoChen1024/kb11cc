@@ -94,6 +94,55 @@ static char *memory(unsigned n)
 	return p;
 }
 
+/* ---- Files ---- */
+
+static int object = -1;
+static int typefile = -1;	/* the lines of the types (docs/debug.md): the place of `table` for them is not known in the first pass */
+
+struct stream {			/* a part of the object */
+	i32 at;			/* in the file, of the start of the buffer */
+	int n;
+	char buf[512];
+};
+static void flush(struct stream *s)
+{
+	int to = pass < 0 ? typefile : object;
+
+	if (s->n == 0)
+		return;
+	lseek(to, (long)s->at, 0);
+	if (write(to, s->buf, s->n) != s->n)
+		fatal("cannot write ", output);
+	s->at += s->n;
+	s->n = 0;
+}
+
+static void byte(struct stream *s, int c)
+{
+	if (s->n == sizeof s->buf)
+		flush(s);
+	s->buf[s->n++] = c;
+}
+
+static struct stream table;
+
+static int temporary(void)
+{
+	static char name[] = "/tmp/kaXXXXXX";
+	int f;
+
+	strcpy(name + sizeof name - 7, "XXXXXX");
+#ifdef pdp11
+	f = mkstemp(name);
+#else
+	f = mkstemp(strcpy(name, "kaXXXXXX"));
+#endif
+	if (f < 0)
+		fatal("cannot make a temporary file", "");
+	unlink(name);
+	return f;
+}
+
 /* ---- The tokens between the passes ---- */
 
 #define TOKENS 4096
@@ -101,21 +150,13 @@ static u16 *tokens;		/* the last ones, or all of them, are only here */
 static u16 *tp, *te;		/* the next one, and the end of the memory or of the tokens in it */
 static int spilled, tokenfile = -1;
 static int skipping;		/* behind an .if that is not true */
-static char tokenname[] = "/tmp/kaXXXXXX";
 
 static void spill(void)
 {
 	int n = (char *)tp - (char *)tokens;
 
-	if (tokenfile < 0) {
-#ifndef pdp11
-		strcpy(tokenname, "kaXXXXXX");
-#endif
-		tokenfile = mkstemp(tokenname);
-		if (tokenfile < 0)
-			fatal("cannot make a temporary file", "");
-		unlink(tokenname);
-	}
+	if (tokenfile < 0)
+		tokenfile = temporary();
 	if (write(tokenfile, (char *)tokens, n) != n)
 		fatal("cannot write the temporary file", "");
 	spilled = 1;
@@ -358,6 +399,12 @@ static int linemark(void)
 			n = n * 10 + c - '0';
 		put(LINE);
 		put((int)n);
+	} else if (c > ' ') {
+		if (typefile < 0)
+			typefile = temporary();
+		for (; c != '\n' && c != END; c = character())
+			byte(&table, c);
+		byte(&table, '\n');
 	}
 	return c;
 }
@@ -484,32 +531,7 @@ static void next(void)
 
 /* ---- The object ---- */
 
-static int object = -1;
-
-struct stream {			/* a part of the object */
-	i32 at;			/* in the file, of the start of the buffer */
-	int n;
-	char buf[512];
-};
 static struct stream text, data, textrel, datarel, *contents, *relocation;
-
-static void flush(struct stream *s)
-{
-	if (s->n == 0)
-		return;
-	lseek(object, (long)s->at, 0);
-	if (write(object, s->buf, s->n) != s->n)
-		fatal("cannot write ", output);
-	s->at += s->n;
-	s->n = 0;
-}
-
-static void byte(struct stream *s, int c)
-{
-	if (s->n == sizeof s->buf)
-		flush(s);
-	s->buf[s->n++] = c;
-}
 
 static void word(struct stream *s, int w)
 {
@@ -528,7 +550,7 @@ static void word(struct stream *s, int w)
 #define L_BACK 3
 #define L_LINES 10
 #define L_WORDS 24
-static struct stream table;
+static i32 typesize;
 static u16 lastplace, lastline, newplace, newline;	/* what the table has, and what it gets next */
 #define FILES 4
 static char names[2][FILES][sizeof file];		/* of the last function in the table, and of this one */
@@ -1373,30 +1395,65 @@ static void symbols(void)
 	flush(s);
 }
 
-/* The table of the lines behind the names: the head is that of all parts there (docs/linker.md), and kld changes the first two words. */
-static void lines(i32 at)
+/*
+ * The tables for a debugger are behind the names. The head is that of all parts there (docs/linker.md). For the lines, kld changes
+ * the two words behind it: the overlay and the address.
+ */
+static i32 partstart;
+
+static void parthead(int kind, i32 size)
 {
-	i32 n;
+	struct stream *s = &table;
+
+	word(s, 'k' | 'l' << 8);
+	word(s, kind);
+	word(s, (int)(size >> 16));
+	word(s, (int)size);
+}
+
+static void lines(void)
+{
+	i32 end;
 
 	if (nnames)
 		putfiles();
 	flush(&table);
-	n = table.at - at - 12;
-	if (n == 0)
+	if (table.at == partstart + 12)
 		return;
 	byte(&table, 0);
-	if ((n & 1) == 0)
+	if (table.at + table.n & 1)
 		byte(&table, 0);
 	flush(&table);
-	n = table.at - at - 8;
-	table.at = at;
-	word(&table, 'k' | 'l' << 8);
-	word(&table, 'i' | 'n' << 8);
-	word(&table, (int)(n >> 16));
-	word(&table, (int)n);
+	end = table.at;
+	table.at = partstart;
+	parthead('i' | 'n' << 8, end - partstart - 8);
 	word(&table, 0);
 	word(&table, 0);
 	flush(&table);
+	partstart = end;
+}
+
+static void types(void)
+{
+	i32 n = typesize;
+	int k;
+
+	if (n == 0)
+		return;
+	table.at = partstart;
+	parthead('t' | 'y' << 8, n + 1 & ~(i32)1);
+	flush(&table);
+	lseek(typefile, 0L, 0);
+	for (; n > 0; n -= k) {
+		k = table.n = read(typefile, table.buf, sizeof table.buf);
+		if (k <= 0)
+			fatal("cannot read the temporary file", "");
+		flush(&table);
+	}
+	if (typesize & 1) {
+		byte(&table, '\n');
+		flush(&table);
+	}
 }
 
 static void leave(void)
@@ -1517,6 +1574,8 @@ int main(int argc, char **argv)
 		spill();
 	else
 		te = tp;
+	flush(&table);
+	typesize = table.at;
 	if (failed)
 		leave();
 
@@ -1557,6 +1616,7 @@ int main(int argc, char **argv)
 	textrel.at = data.at + sizes[1];
 	datarel.at = textrel.at + sizes[0];
 	at = datarel.at + sizes[1] + 8 * (nsyms - nfixed) + (namesize() + 1 & ~1);
+	partstart = at;
 	table.at = at + 12;
 	word(&text, 0407);
 	for (k = 0; k < 3; k++)
@@ -1572,7 +1632,8 @@ int main(int argc, char **argv)
 	flush(&datarel);
 	text.at = datarel.at;
 	symbols();
-	lines(at);
+	lines();
+	types();
 	if (!failed) {
 		umask_ = umask(0);
 		umask(umask_);

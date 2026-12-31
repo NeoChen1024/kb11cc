@@ -39,7 +39,7 @@ PASSES = [
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -lto", "-O -lto -size"]
 SOURCES = {
     "kcpp": ["kcpp", "kmac"],
-    "k1": "lex type dfloat expr gen decl stmt irout xout".split(),
+    "k1": "lex type dfloat expr gen decl show stmt irout xout".split(),
     "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
@@ -388,9 +388,16 @@ def structures(options):
     types = "char {};|char {};|char {}[3];|int {};|long {};|double {};|char *{};|float {};".split("|")
 
     def members(r, name, depth):
-        text = []
+        text, words = [], False
         for i in range(r.randint(1, 7)):
             kind, m = r.random(), f"{name}{i}"
+            # cc puts a field of a character on the bits of an integer before it, if this has more than 8
+            if kind < 0.15 and not words:
+                text.append(
+                    (f"{r.choice(['unsigned char', 'char'])} {m}:{r.randint(1, 8)};".replace("unsigned char", "u_char"), m, True)
+                )
+                continue
+            words = kind < 0.52
             if kind < 0.45:
                 text.append(
                     (f"{r.choice(['unsigned', 'int'])} {m}:{r.choice([1, 2, 3, 4, 4, 5, 7, 8, 8, 9, 12, 15, 16])};", m, True)
@@ -418,7 +425,8 @@ def structures(options):
             body.append(f"f{i}() {{ {' '.join(line)} printf(\"\\n\"); }}")
         calls = " ".join(f"f{i}();" for i in range(60))
         (where / "s.c").write_text(
-            "\n".join(decls)
+            "typedef unsigned char u_char;\n"
+            + "\n".join(decls)
             + "\nclear(p) register char *p; { register i; for (i = 0; i < 80; i++) p[i] = 0; }\n"
             + 'show(p, n) char *p; { register i; for (i = 0; i < n; i++) if (p[i]) printf(" %d.%o", i, p[i] & 0377); }\n'
             + "\n".join(body)
@@ -675,6 +683,16 @@ _where: mov (sp),-(sp); mov 4(sp),-(sp); mov $1f,-(sp); jsr pc,_printf; add $6,s
 .data\n1: <%d %o\\n\\0>\n"""
 
 
+def parts(table, k):
+    """The kinds and the contents of the parts from k on: of PROGRAM.kdbg, or behind the names of an object."""
+    word = lambda n: table[n] | table[n + 1] << 8
+    while k + 8 <= len(table):
+        size = word(k + 4) << 16 | word(k + 6)
+        assert table[k : k + 2] == b"kl" and k + 8 + size <= len(table)
+        yield table[k + 2 : k + 4], table[k + 8 : k + 8 + size]
+        k += 8 + size + (size & 1)
+
+
 def linetable(program):
     """The entries (overlay, address, file, line) of PROGRAM.kdbg (docs/debug.md)."""
     code, table = program.read_bytes(), Path(f"{program}.kdbg").read_bytes()
@@ -685,13 +703,13 @@ def linetable(program):
     total = sum(word(code, start + k) for k in range(0, size, 2)) & 0xFFFFFFFF
     assert table[:6] == b"kdbg\1\0" and [word(table, k) for k in (6, 8, 10)] == sizes[:3]
     assert word(table, 12) << 16 | word(table, 14) == total, "the sum"
-    entries, k = [], 16
-    while k < len(table):
-        k += k & 1
-        assert table[k : k + 4] == b"klin"
-        end = k + 8 + (word(table, k + 4) << 16 | word(table, k + 6))
-        overlay, base = word(table, k + 8), word(table, k + 10)
-        k += 12
+    entries = []
+    for kind, table in parts(table, 16):
+        if kind != b"in":
+            continue
+        end = len(table)
+        overlay, base = word(table, 0), word(table, 2)
+        k = 4
         at = line = 0
         files, new, lines = [], [], []
         while k <= end:
@@ -719,6 +737,189 @@ def linetable(program):
     return sorted(entries, key=lambda e: e[:2])
 
 
+HEADERS = [
+    "sys/param.h sys/user.h sys/inode.h sys/buf.h sys/file.h sys/fs.h sys/mount.h sys/text.h sys/map.h sys/ioctl.h sys/tty.h sys/mbuf.h "
+    "sys/callout.h sys/uio.h sys/dk.h sys/vm.h sys/msgbuf.h sys/ptrace.h sys/disklabel.h",
+    "sys/param.h sys/socket.h sys/socketvar.h sys/protosw.h sys/domain.h sys/un.h net/if.h net/route.h netinet/in.h netinet/in_systm.h "
+    "netinet/ip.h netinet/tcp.h netinet/udp.h netinet/ip_icmp.h netinet/if_ether.h",
+    "sys/types.h sys/time.h stdio.h sgtty.h pwd.h grp.h utmp.h a.out.h ar.h fstab.h ttyent.h netdb.h setjmp.h signal.h math.h sys/stat.h "
+    "sys/times.h sys/resource.h sys/dir.h sys/timeb.h nlist.h stab.h lastlog.h",
+]
+SIZES = dict(c=1, C=1, h=2, H=2, i=2, I=2, l=4, L=4, f=4, d=8, v=1)
+# Three files with the same names for different things: the program must have those of each file.
+SCOPES = {
+    "main": """struct a { int x; }; struct bar { char c; }; struct foo { struct bar *p; }; struct foo own; static struct bar mine;
+int shared[3]; extern struct far { int z; union { int i; struct { char c; long l; } s; } u; } *there; main() { struct a *q; struct in { long l; } v; v.l = q->x; return mine.c + there->z; }""",
+    "two": """struct a { long y; }; struct bar { char c; long more; }; struct foo { struct bar *p; }; struct foo two; static struct bar mine;
+int shared[3]; struct a file; f() { struct a { int x; } u; { struct a { char deep[9]; } w; w.deep[1] = 0; } return u.x; }
+g(p) struct a *p; { return p->y + mine.more; }""",
+    "three": """struct far { int z; union { int i; struct { char c; long l; } s; } u; }; union a { int x; }; union a third; struct far *there;
+struct { int none; } plain; struct far *h(n) long n; { return there + n; }""",
+}
+PLACES = """struct a { int x; char c; }; typedef double real;
+f(p, l, c, q, r, i) long l; char c; real r; struct a *q, *i; {
+    int n; char b[5]; struct a s; register int k; static int none; float *z[2][3];
+    { float n; int inner; W(n); W(inner); }
+    { struct { char x[3]; int y; } other; W(other); }
+    W(p); W(l); W(c); W(q); W(r); W(i); W(n); W(b); W(s); W(z); k = none; return k; }
+main() { f(1, 2L, 'c', 0, 1.0, 0); return 0; }
+"""
+
+
+def typetable(path):
+    """The lines of the types of each object, from a program or an object (docs/debug.md)."""
+    code = path.read_bytes()
+    word = lambda k: code[k] | code[k + 1] << 8
+    if path.suffix == ".o":
+        k = 16 + 2 * (word(2) + word(4)) + word(8)
+        k += word(k) << 16 | word(k + 2)
+        found = parts(code, k + (k & 1))
+    else:
+        found = parts(Path(f"{path}.kdbg").read_bytes(), 16)
+    return [contents.decode().split("\n") for kind, contents in found if kind == b"ty"]
+
+
+def definitions(lines):
+    """The structures and the variables of an object: those of each function, and those of the file."""
+    scopes, now = {"": []}, None
+    for line in lines:
+        if line[:1] == "f":
+            now = scopes.setdefault(line.split()[0][1:], [])
+        elif line == "e":
+            now = scopes[""]
+        elif line[:1] and line[0] in "suvw":
+            tag = line[0] in "su"
+            now.append(("tag" if tag else "name", line.split()[-1] if tag else line.split()[0][1:], [line]))
+        elif line[:1] and line[0] in "m}":
+            now[-1][2].append(line)
+    return scopes
+
+
+@Part("types")
+def types(options):
+    """The structures have the sizes and the places that the cc of 2.11BSD gives them, and a program has those of all its files."""
+
+    def size(t, tags):
+        if t[0] in "*(":
+            return 2
+        if t[0] == "[":
+            n, t = t[1:].split(";", 1)
+            return int(n) * size(t, tags)
+        return tags[t[1:]] if t[0] in "SU" else SIZES[t]
+
+    def headers(where, files):
+        text = "".join(f"#include <{h}>\n" for h in files.split())
+        (where / "h.c").write_text(text)
+        plain = run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", "h.c"], where).stdout.decode(errors="replace")
+        tags = sorted(set(re.findall(r"\b(struct|union)\s+(\w+)\s*\{", plain)))
+        # without the macros: some members have the name of one
+        text = re.sub(r"^#.*\n", "", plain, flags=re.M) + "".join(f"{kind} {tag} v_{tag};\n" for kind, tag in tags)
+        (where / "t.c").write_text(text + "main() { return 0; }\n")
+        r = kb11cc(where, "-g", "-trad", "-O", "-o", "t", "t.c")
+        if r.returncode:
+            return (r.stdout + r.stderr).decode()[:500]
+        (lines,) = typetable(where / "t")
+        found = [d for d in definitions(lines)[""] if d[0] == "tag"]
+        sizes = {name: int(d[0].split()[0][1:]) for _, name, d in found}
+        missing = {tag for _, tag in tags} - set(sizes)
+        if missing:
+            return f"not in the table: {missing}"
+        prints, expected = [], []
+        for _, name, lines in found:
+            prints.append(f'printf("{name} %d\\n", sizeof v_{name});')
+            expected.append(f"{name} {sizes[name]}")
+            path = [f"v_{name}"]
+            for line in lines[1:]:
+                if line == "}":
+                    path.pop()
+                    continue
+                at, member, t = line[1:].split(" ")
+                at, *bits = map(int, at.split(":"))
+                base, v = ".".join(path), ".".join(path + [member])
+                if t[-1] in "{<":
+                    prints.append(f'printf("{v} %d\\n", (char *)&{v} - (char *)&{base});')
+                    expected.append(f"{v} {at}")
+                    if t in "{<":
+                        path.append(member)
+                        continue
+                    return f"an array of a structure without a tag: {line}"
+                if bits:
+                    prints.append(
+                        f'bzero(&{path[0]}, sizeof {path[0]}); {v} = -1; printf("{v} %o\\n", *(int *)((char *)&{base} + {at}));'
+                    )
+                    expected.append(f"{v} {((1 << bits[1]) - 1) << bits[0]:o}")
+                    continue
+                prints.append(f'printf("{v} %d %d\\n", (char *)&{v} - (char *)&{base}, sizeof {v});')
+                expected.append(f"{v} {at} {size(t, sizes)}")
+                if t in ("c", "C", "h", "H", "i", "I"):
+                    prints.append(f'{v} = -1; printf("{v} %d\\n", {v} < 0);')
+                    expected.append(f"{v} {int(t.islower())}")
+        prints = [prints[k : k + 30] for k in range(0, len(prints), 30)]
+        text += "".join(f"p{k}() {{ {chr(10).join(p)} }}\n" for k, p in enumerate(prints))
+        (where / "u.c").write_text(text + "main() { " + "".join(f"p{k}(); " for k in range(len(prints))) + "return 0; }\n")
+        r = guest(["cc", "-i", "-o", "u", "u.c"], where)
+        if r.returncode:
+            return (r.stdout + r.stderr).decode()[:500]
+        out = guest(["./u"], where).stdout.decode().splitlines()
+        bad = [(a, b) for a, b in zip(out, expected) if a != b]
+        if bad or len(out) != len(expected) or len(out) < 200:
+            return f"{len(out)} lines, {len(expected)} expected; cc and the table: {bad[:5]}"
+
+    def scopes(where, way):
+        names = list(SCOPES)
+        for n, text in SCOPES.items():
+            (where / f"{n}.c").write_text(text)
+            r = kb11cc(where, *way.split(), "-g", "-trad", "-c", f"{n}.c")
+            if r.returncode:
+                return (r.stdout + r.stderr).decode()[:500]
+        for order in [names, names[::-1]]:
+            files = [f"{n}.o" for n in order]
+            if "-lto" not in way and order == names:
+                files = [files[0], "-Z", *files[1:], "-Y"]
+            r = kb11cc(where, *way.split(), "-g", "-i", "-o", "p", *files)
+            if r.returncode:
+                return (r.stdout + r.stderr).decode()[:500]
+            program = [definitions(lines) for lines in typetable(where / "p")]
+            objects = [definitions(typetable(where / f"{n}.o")[0]) for n in order]
+            if len(program) != len(objects):
+                return f"{len(program)} parts"
+            first, left = {}, 0
+            for part in program:
+                for kind, name, lines in part[""]:
+                    first.setdefault((kind, name), lines)
+            for n, part, whole in zip(order, program, objects):
+                if {f: d for f, d in part.items() if f} != {f: d for f, d in whole.items() if f}:
+                    return f"{n}: another function"
+                own = {d[:2]: d[2] for d in part[""]}
+                for kind, name, lines in whole[""]:
+                    left += (kind, name) not in own
+                    if own.get((kind, name)) or first.get((kind, name)) != lines:
+                        if own.get((kind, name)) != lines:
+                            return f"{n}: {name} is {own.get((kind, name))}, and not {lines}"
+            if left != 4:
+                return f"{left} are not there two times"
+
+    def places(where, _):
+        text = re.sub(r"W\((\w+)\)", r'printf("\1 %d\\n", (char *)&\1 - (char *)fp())', PLACES)
+        (where / "f.s").write_text(".globl _fp\n.text\n_fp: mov r5,r0; rts pc\n")
+        (where / "p.c").write_text(text)
+        r = kb11cc(where, "-O0", "-g", "-trad", "-i", "-o", "p", "p.c", "f.s")
+        if r.returncode:
+            return (r.stdout + r.stderr).decode()[:500]
+        out = sorted(guest(["./p"], where).stdout.decode().splitlines())
+        table = [line.split() for line in typetable(where / "p")[0] if line[:1] and line[0] in "al"]
+        table = sorted(f"{name} {int(at[1:]) + 4 * (at[0] == 'a')}" for at, name, *_ in table if name != "k")
+        if out != table or len(out) != 13:
+            return f"{out}, and the table has {table}"
+
+    def one(job):
+        function, k = job
+        where = place(f"types-{function.__name__}{k.replace(' ', '') if function is scopes else HEADERS.index(k) if k else ''}")
+        return function(where, k)
+
+    return one, [(headers, h) for h in HEADERS] + [(scopes, k) for k in ("-O0", "-O", "-O -lto")] + [(places, "")]
+
+
 @Part("lines")
 def lines(options):
     """-g changes nothing but the table, and each return address of a call has the line of this call."""
@@ -732,7 +933,9 @@ def lines(options):
                 return (r.stdout + r.stderr).decode()[:500]
             code = (where / "p").read_bytes()
             sizes = int.from_bytes(code[2:4], "little") + int.from_bytes(code[4:6], "little")
-            out.append(code[: 48 + sizes + sum(code[k] + code[k + 1] * 256 for k in range(18, 48, 2)) if code[0] & 16 else 16 + sizes])
+            out.append(
+                code[: 48 + sizes + sum(code[k] + code[k + 1] * 256 for k in range(18, 48, 2)) if code[0] & 16 else 16 + sizes]
+            )
         # the length of the names is in the head: a unit of -lto has the number of the process
         if out[0][:8] + out[0][10:] != out[1][:8] + out[1][10:]:
             return "-g gives another program"

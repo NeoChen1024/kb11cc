@@ -234,6 +234,7 @@ i32 symplace(void)
  * of a kind into an object. The result is the place of the contents, or 0 if there are no more.
  */
 u16 partkind;
+int hastypes;
 
 i32 nextpart(i32 at, i32 size, i32 here, i32 *len)
 {
@@ -247,7 +248,9 @@ i32 nextpart(i32 at, i32 size, i32 here, i32 *len)
 		return 0;
 	partkind = inword(s);
 	*len = inlong(s);
-	return partkind == SECOND || partkind == LINES ? here + 8 : 0;
+	if (partkind == TYPES)
+		hastypes = 1;
+	return partkind == SECOND || partkind == LINES || partkind == TYPES ? here + 8 : 0;
 }
 
 i32 firstpart(i32 at, i32 size, i32 *len)		/* header() has read the object */

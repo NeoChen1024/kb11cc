@@ -16,7 +16,7 @@ static struct type *structure(int isunion)
 	struct type *t, *s;
 	i32 bits;
 	u16 off = 0, most = 0, sz;
-	int bit = 0;
+	int bit = 0, small;
 
 	if (tok == T_NAME) {
 		n = tokname;
@@ -60,25 +60,22 @@ static struct type *structure(int isunion)
 				off = bit = 0;
 			if (accept(':')) {
 				bits = constant();
-				if (!isint(t) || bits < 0 || bits > 16 || bits == 0 && n)
+				small = align(t) == 1;
+				if (!isint(t) || bits < 0 || bits > (small ? 8 : 16) || bits == 0 && n)
 					error("a wrong bit field", (char *)0);
 				m->type = t->q ? t : &tuint;
-				if (bit == 0 && (off & 1))
-					off++;
-				if (bits == 0 || bit + (int)bits > 16) {
-					if (bit)
-						off += 2;
+				/* as cc: a field of a character is in one byte, and all others in one word */
+				if (bits == 0 || bit + (int)bits > (small ? 8 : 16) || off & 1 && !small) {
+					off += (bit + 7) >> 3;
+					if (!small)
+						off = (off + 1) & ~1;
 					bit = 0;
 				}
-				m->off = off;
-				m->bit_ = bit;
+				m->off = off & ~1;
+				m->bit_ = off & 1 ? bit + 8 : bit;
 				m->bits_ = (u8)bits;
 				bit += (int)bits;
-				if (bit == 16) {
-					off += 2;
-					bit = 0;
-				}
-				sz = bit ? 2 : 0;
+				sz = small ? bit != 0 : bit ? 2 : 0;
 			} else {
 				/* as cc: a character can be in the second byte of the word of the fields */
 				off += (bit + 7) >> 3;
@@ -841,12 +838,19 @@ static void function(struct sym *f, struct type *t)
 		q->off = off;
 		off += p->type->k == K_STRUCT ? size(p->type) : class(p->type) == 'w' ? 2 : class(p->type) == 'l' ? 4 : 8;
 	}
+	if (debugging)
+		showfunction(f, t);
 	genstart(f);
 	if (tok == '{')
 		body(t->to);
 	else
 		need('{');
 	genend();
+	if (debugging) {
+		structures(inner);
+		structures(filenames());
+	}
+	inner = 0;
 	leave();
 	if (t->q & Q_OLD)
 		t->u.arg = 0;	/* the types of the old style do not check a call */
@@ -907,6 +911,8 @@ void program(void)
 			}
 		}
 	}
+	if (debugging)
+		showfile(filenames());
 	xout = data;
 	for (s = filenames(); s; s = s->next)
 		if ((s->flags & (F_TENTATIVE | F_DEFINED)) == F_TENTATIVE) {

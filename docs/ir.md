@@ -52,6 +52,8 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `F SYMBOL` | A function up to `E` |
 | `T N` | The text of a function for the assembler, from `k4`, up to a line with only `=`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines, and a line `/#N` is as `ln` |
 | `f NAME` | Behind a function, with `-g`: a file of its lines. The first one has the number 0 |
+| `ty TEXT` | With `-g`: a line of the table of the types ([`debug.md`](debug.md)) |
+| `pl N TEXT` | With `-O0` and `-g`, in a function: the name and the type of the variable in slot N. Only for `k3` |
 
 ## Items of a function
 

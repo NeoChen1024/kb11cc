@@ -409,8 +409,10 @@ int main(int argc, char **argv)
 			traditional = 1;
 		else if (strcmp(argv[c], "-vol") == 0)
 			written = 1;
-		else if (strcmp(argv[c], "-g") == 0)
+		else if (argv[c][1] == 'g') {
 			debugging = 1;
+			placing = argv[c][2] == '0';
+		}
 	strbuf = strings;
 	xout = stdout;
 	data = tmpfile();

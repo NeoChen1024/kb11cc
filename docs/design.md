@@ -53,7 +53,7 @@ Read from the output of the `cc` of 2.11BSD, patch level 500, and from its `csv.
 | Modes of the FP11 | `double` and `int`. Code that needs `long` sets it and sets `int` again |
 | `long` | The high word has the lower address |
 | Structures | Alignment 2, except for characters. The size is even |
-| Bit fields | From the least significant bit on, in words, always unsigned. A field does not cross a word. A `char` behind the fields can have the second byte of their word |
+| Bit fields | From the least significant bit on, in words, always unsigned. A field does not cross a word, and one of the type `char` does not cross a byte. A `char` behind the fields can have the second byte of their word |
 
 Two parts of the system need this frame:
 

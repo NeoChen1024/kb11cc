@@ -247,6 +247,17 @@ static char *linename(void)
 	return strcat(q, ".kdbg");
 }
 
+static void openlines(void)
+{
+	if (lines >= 0)
+		return;
+	lines = open(linename(), 1 | O_CREAT | O_TRUNC, 0666);
+	if (lines < 0)
+		error(FATAL, "cannot create the file of the lines");
+	outplace(OTREL, (i32)16);
+	out[OTREL].fd = lines;
+}
+
 static void copylines(i32 at)
 {
 	i32 here, len;
@@ -254,15 +265,116 @@ static void copylines(i32 at)
 	for (here = firstpart(at, membersize, &len); here; here = nextpart(at, membersize, here + len, &len)) {
 		if (partkind != LINES)
 			continue;
-		if (lines < 0) {
-			lines = open(linename(), 1 | O_CREAT | O_TRUNC, 0666);
-			if (lines < 0)
-				error(FATAL, "cannot create the file of the lines");
-			outplace(OTREL, (i32)16);
-			out[OTREL].fd = lines;
-		}
+		openlines();
 		copypart(&out[OTREL], here, len, within ? overlay : 0, rtext);
 	}
+}
+
+/*
+ * Most objects have the same structures, from the headers. The program gets a structure or a variable of an object only if it is
+ * another one than the first one with this name. So a debugger first looks at the object, and then takes the first one
+ * (docs/debug.md). This table has two words for the text of each first one. The relocation does not need its memory any more.
+ */
+#define FIRST (EXTERNALS * 2 / 3)
+#define KEY(n) number[n]
+#define TEXT0(n) which[n]
+#define TEXT1(n) (n < FIRST / 2 ? number : which)[FIRST + (n < FIRST / 2 ? n : n - FIRST / 2)]
+#define MAXTYPE 340
+
+static int different(char *line)
+{
+	char *s = *line == 'v' ? line + 1 : strrchr(line, ' ') + 1;
+	u16 key = *line == 'v', h = 0, g = 0;
+	int n;
+
+	for (; *s && *s != ' '; s++)
+		key = key * 31 + *s;
+	key |= key == 0;
+	for (s = line; *s; s++) {
+		h = h * 33 ^ *s;
+		g = g * 31 + *s;
+	}
+	/* the members of a structure without a tag are in the next lines */
+	if (*line == 'v' && (s[-1] == '{' || s[-1] == '<'))
+		return 1;
+	for (n = key % FIRST; KEY(n); n = n ? n - 1 : FIRST - 1)
+		if (KEY(n) == key)
+			return TEXT0(n) != h || TEXT1(n) != g;
+	if (nexternals < FIRST - 1) {
+		nexternals++;
+		KEY(n) = key;
+		TEXT0(n) = h;
+		TEXT1(n) = g;
+	}
+	return 1;
+}
+
+static void typepart(i32 here, i32 len)
+{
+	struct out *o = &out[OTREL];
+	struct in *s = &in[TEXT];
+	char line[MAXTYPE];
+	i32 start, all;
+	int n, c, inall = 0, keep = 1;
+
+	flush(o);
+	start = o->at;
+	outword(o, (u16)('k' | 'l' << 8));
+	outword(o, (u16)TYPES);
+	outword(o, (u16)0);
+	outword(o, (u16)0);
+	inseek(s, here);
+	while (len > 0) {
+		for (n = 0; len > 0; ) {
+			if (s->left == 0)
+				infill(s);
+			s->left--;
+			len--;
+			c = *s->p++;
+			if (c == '\n')
+				break;
+			if (n < MAXTYPE - 1)
+				line[n++] = c;
+		}
+		line[n] = 0;
+		if (n == 0)
+			continue;
+		if (*line == 'e')
+			inall = 1;	/* those before it are of a function */
+		if (*line != 'm' && *line != '}')
+			keep = !inall || *line != 's' && *line != 'u' && *line != 'v' || different(line);
+		if (keep) {
+			for (n = 0; line[n]; n++)
+				outbyte(o, line[n]);
+			outbyte(o, '\n');
+		}
+	}
+	if (o->p - o->buf & 1)
+		outbyte(o, '\n');
+	flush(o);
+	all = o->at;
+	o->at = start + 4;
+	outword(o, (u16)(all - start - 8 >> 16));
+	outword(o, (u16)(all - start - 8));
+	flush(o);
+	o->at = all;
+}
+
+void copytypes(i32 at)
+{
+	static int started;
+	i32 here, len;
+
+	if (!started++) {
+		nexternals = 0;
+		memset((char *)number, 0, sizeof number);
+	}
+	header(at);
+	for (here = firstpart(at, membersize, &len); here; here = nextpart(at, membersize, here + len, &len))
+		if (partkind == TYPES) {
+			openlines();
+			typepart(here, len);
+		}
 }
 
 /* The head: the sizes and the sum of the text, so that a debugger can see if the program is another one. */

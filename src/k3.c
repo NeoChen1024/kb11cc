@@ -804,13 +804,23 @@ static void mark(u16 n)		/* for kas -g */
 		printf("/#%u\n", shown = n);
 }
 
+/* A line of the types, for kas -g. The variable in slot n has its distance from r5. */
+static void typeline(int n)
+{
+	printf("/#");
+	if (n)
+		printf("l%d ", -slots[n]);
+	printf("%s\n", name_());
+	release();
+}
+
 /* The next instruction, or 0 at the end. The one before it is not there any more. */
 static struct ins *nextins(void)
 {
 	int c;
 
 	release();
-	while ((c = next()) == X_SLOT || c == X_BETWEEN || c == X_LINE)
+	while ((c = next()) == X_SLOT || c == X_BETWEEN || c == X_LINE || c == X_TYPE || c == X_PLACE)
 		if (c == X_LINE)
 			srcline = num();
 		else
@@ -853,6 +863,11 @@ static void function(char *name)
 			break;
 		if (c == X_BETWEEN || c == X_LINE) {
 			skip(c);
+			continue;
+		}
+		if (c == X_PLACE || c == X_TYPE) {
+			n = c == X_PLACE ? num() : 0;
+			typeline(n);
 			continue;
 		}
 		if (c == X_SLOT) {
@@ -977,6 +992,9 @@ int main(int argc, char **argv)
 			break;
 		case X_FILE:
 			printf("/#\"%s\"\n", name_());
+			break;
+		case X_TYPE:
+			typeline(0);
 			break;
 		case X_TEXT:		/* a function that k4 has finished */
 			floats |= *ip++;

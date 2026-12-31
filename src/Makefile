@@ -4,7 +4,7 @@ CFLAGS=	-O
 DEST=	/usr/local
 
 KCPP=	kcpp.o kmac.o
-K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o irout.o xout.o
+K1=	lex.o type.o dfloat.o expr.o gen.o decl.o show.o stmt.o irout.o xout.o
 K2=	ir.o read.o read2.o change.o calls.o mem.o irin.o irout.o out.o flow.o ssa.o simple.o opt.o loop.o inline.o \
 	piece.o write.o
 K3=	k3.o tails.o mem.o asm.o irin.o

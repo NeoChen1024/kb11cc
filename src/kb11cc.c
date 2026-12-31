@@ -171,7 +171,7 @@ static int pass(char *name, char *in, char *out)
 	if (written && strcmp(name, "k1") == 0)
 		add("-vol");
 	if (debugging && strcmp(name, "k1") == 0)
-		add("-g");
+		add(optimize ? "-g" : "-g0");
 	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
 		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)

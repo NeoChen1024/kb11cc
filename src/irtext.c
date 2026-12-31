@@ -7,7 +7,7 @@ static char *names[] = {
 	"L", "S", "L", "S", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "udv", "urm", "usr", "neg", "com",
 	"mv", "wml", "ps", "cg", "ci", "br", "rt",
 	"cw", "cl", "cd", "la", "mc", "mz", "cv", "pm", "sw", "rm", "jp", "jx", "as",
-	":", "k", "l", "n", "P", "e", "E", "F", "T", "x", "C", "B", "D", "b", "w", "a", "z", "y", "hsb", "ln", "f"
+	":", "k", "l", "n", "P", "e", "E", "F", "T", "x", "C", "B", "D", "b", "w", "a", "z", "y", "hsb", "ln", "f", "ty", "pl"
 };
 static char *conds[] = {"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"};
 static char *convs[] = {"bw", "cw", "wl", "ul", "lw", "wd", "ud", "ld", "nd", "dw", "du", "dl", "dn", "df"};
@@ -148,7 +148,10 @@ int main(void)
 			if (n >> LINEBITS)
 				printf(" %d", n >> LINEBITS);
 			break;
-		case X_FILE:
+		case X_PLACE:
+			numbers(1);
+			/* and as the others */
+		case X_FILE: case X_TYPE:
 			printf(" %s", name_());
 			break;
 		case X_FUNC: case X_SEES: case X_DATA: case X_OWN:

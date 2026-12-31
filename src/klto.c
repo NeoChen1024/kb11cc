@@ -242,7 +242,7 @@ static u16 pass(int c, i32 end)
 		while ((c = next()) != X_END) {
 			here = place();
 			skip(c);
-			if (c == X_LINE)
+			if (c == X_LINE || c == X_TYPE || c == X_PLACE)
 				n += (u16)(place() - here) + 1;
 		}
 		here = place();
@@ -286,6 +286,8 @@ static void addmodule(i32 at, i32 len, int ov)
 	while ((here = place()) < at + len) {
 		c = next();
 		s = name_();
+		if (c == X_TYPE)
+			continue;	/* kld takes the types from the first form */
 		if (c == X_SEES) {
 			strncpy(seen, s, sizeof seen - 1);
 			continue;
@@ -872,7 +874,12 @@ static void writeone(int n)
 	else if (c == X_FUNC) {
 		do {
 			c = next();
-			copyitem(c);
+			if (c != X_TYPE && c != X_PLACE) {
+				copyitem(c);
+				continue;
+			}
+			skip(c);
+			copied = ip;
 		} while (c != X_END);
 		while (isfile(end))
 			copyitem(X_FILE);
