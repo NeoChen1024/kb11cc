@@ -96,3 +96,22 @@ Proposed for stage 2, in this order. A measurement on the core decides about eac
 
 `csv` and `cret` have 14 % of the clocks of the user mode, but the same frame without a call gives only 0 % to 3 %
 **[measured]** (2026-12-31, five programs). The core does other instructions at the same time.
+
+## Rules for the code of this core
+
+From [`core.md`](https://github.com/NeoChen1024/NeoPDP/blob/master/docs/pdp11/core.md) of NeoPDP. `kb11-mca` there gives the
+clocks of a loop.
+
+- An instruction with two operands in the memory needs two places in the window. One operand in a register is better.
+- A load of a word directly behind a store of one of its bytes waits until the store is in the cache.
+- `C` has its own renaming, so `ADC` and `SBC` behind an addition cost little.
+- A change of the mode of the FP11 costs time. The code keeps one mode as long as possible.
+- `rts pc` must belong to a `jsr pc`, or the prediction of the return is wrong.
+
+## To find out
+
+- **The C of 2.11BSD:** which programs use what C89 does not permit, for example a member of another structure. This decides
+  what stage 3 needs.
+- **The largest function** of the system: it gives the memory that each pass needs.
+- **The room in each program with overlays, and in each overlay of the kernel:** this decides if the code can be larger than
+  that of `cc`.
