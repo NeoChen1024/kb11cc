@@ -55,8 +55,8 @@ void ltoclean(void)
 	if (prefix[0] == 0)
 		return;
 	unlink(temporary(-1, "p"));
-	for (n = 0; n < units; n++) {
-		unlink(temporary(n, ""));
+	/* klto can end after some files, and then their number is not known */
+	for (n = 0; unlink(temporary(n, "")) == 0 || n < units; n++) {
 		unlink(temporary(n, "a"));
 		unlink(temporary(n, "b"));
 		unlink(temporary(n, ".s"));
@@ -124,7 +124,10 @@ static int pass(char *name, char *option, char *input, char *output)
 	return k;
 }
 
-/* An object from the unit n. The result is 0 if it is right. */
+/*
+ * An object from the unit n. The result is 0 if it is right. A file goes away as soon as it is not necessary: the assembly of
+ * a large program needs more than the 1 MiB that /tmp can have.
+ */
 static int compile(int n)
 {
 	static char *simpler[] = {(char *)0, "-mem", "-whole"};
@@ -135,11 +138,14 @@ static int compile(int n)
 		k = pass("k2", simpler[j], temporary(n, ""), temporary(n, "a"));
 		if (k == 0)
 			k = pass("k4", "-lto", temporary(n, "a"), temporary(n, "b"));
+		unlink(temporary(n, "a"));
 		if (k != 3)
 			break;
 	}
+	unlink(temporary(n, ""));
 	if (k || pass("k3", printing ? "-lto" : (char *)0, temporary(n, "b"), temporary(n, ".s")))
 		return 1;
+	unlink(temporary(n, "b"));
 	k = 0;
 #ifndef pdp11
 	args[k++] = getenv("KB11_EXEC");
@@ -156,7 +162,18 @@ static int compile(int n)
 	args[k++] = temporary(n, ".o");
 	args[k++] = temporary(n, ".s");
 	args[k] = 0;
-	return run(args, (char *)0, (char *)0);
+	k = run(args, (char *)0, (char *)0);
+	unlink(temporary(n, ".s"));
+	return k;
+}
+
+/* The usual link, with the first form of the objects. For example, /tmp is full. */
+static char **usual(char **argv)
+{
+	error(WARN, "no optimization of the program: a pass failed");
+	ltoclean();
+	prefix[0] = 0;
+	return argv;
 }
 
 /* Whether the file is an object with a second form. */
@@ -243,8 +260,11 @@ char **lto(int argc, char **argv)
 	if (k == 2)
 		return argv;		/* the program is too large for its tables */
 	f = open(temporary(-1, "p"), 0);
-	if (k || f < 0)
-		error(FATAL, "no optimization of the program");
+	if (k || f < 0) {
+		if (f >= 0)
+			close(f);
+		return usual(argv);
+	}
 	units = read(f, (char *)overlays, sizeof overlays);
 	close(f);
 	for (k = 0; k < units; k++) {
@@ -253,7 +273,7 @@ char **lto(int argc, char **argv)
 	}
 	for (k = 0; k < units; k++)
 		if (compile(k))
-			error(FATAL, "no optimization of the program");
+			return usual(argv);
 	/* the new objects are in the place of the first one, in each overlay */
 	args[0] = argv[0];
 	n = 1;

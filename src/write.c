@@ -140,7 +140,10 @@ static void instruction(int n)
 		}
 		return;
 	}
-	putop(TY(i->op == WMUL ? X_WMUL : i->op - ADD + X_ADD, i->t));
+	if (i->op == HSB)
+		putop(TY(X_SUB, 'u'));
+	else
+		putop(TY(i->op == WMUL ? X_WMUL : i->op - ADD + X_ADD, i->t));
 	k = value(n);
 	putnums(k, value((int)i->a));
 	putnum(value((int)i->b));

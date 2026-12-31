@@ -214,6 +214,12 @@ clocks of a loop.
 
 - **The room in each overlay of the kernel:** this decides if the code can be larger than that of `cc`.
 
+## Distances of pointers
+
+The distance of two pointers can be more than 32767 bytes, for example in an array of 40 KB. The number of objects between them
+still has 16 bits. So the first step of `p - q` is `sub` and `ror`, which uses the carry as the 17th bit. The `cc` of 2.11BSD does
+the same.
+
 ## Known limits
 
 These programs use the memory of a PDP-11 nearly completely, and a small difference between two compilers is sufficient:

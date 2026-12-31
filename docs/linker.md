@@ -79,6 +79,9 @@ A static name that two files have gets a number in the units. If the program is 
 An overlay has only 8 KiB. So in a program with overlays, all units have less text and not the highest speed, as with `-size`. If
 another program is too large, `kld` links it a second time in this way.
 
+If a pass fails, for example because `/tmp` is full, `kld` gives a warning and makes the usual link. Each temporary file goes
+away as soon as it is not necessary: the link of `k4` needs 254 KB for them at most **[measured]** (2026-12-31).
+
 `printf` writes floating point only if the program needs the symbol `fltused`. `klto` gives a program these functions if it has
 floating point and reaches `printf`.
 

@@ -597,6 +597,27 @@ static int choice(struct node *n)
 	return t->k == K_VOID ? 0 : load(&a, t);
 }
 
+/*
+ * p - q for objects of more than one byte. The distance in bytes can have 17 bits, but the result has 16. X_SUB for the type
+ * `u` gives half of the distance, with its carry.
+ */
+static int distance(struct node *n)
+{
+	int p = gen(n->l->l), q = gen(n->l->r), v, k = 0;
+	u16 s = (u16)n->r->v;
+
+	if (s & 1) {
+		v = two(X_SUB, 'l', conv(p, &tuint, &tlong), conv(q, &tuint, &tlong));
+		return conv(two(X_DIV, 'l', v, constlong((i32)s)), &tlong, &tint);
+	}
+	v = two(X_SUB, 'u', p, q);
+	while (((s >>= 1) & 1) == 0)
+		k++;
+	if (k)
+		v = two(X_SHR, 'w', v, constword(k));
+	return s == 1 ? v : two(X_DIV, 'w', v, constword((int)s));
+}
+
 int gen(struct node *n)
 {
 	struct addr a;
@@ -658,6 +679,8 @@ int gen(struct node *n)
 	}
 	if (isboth(n) && class(n->t) == 'w')
 		return choice(n);
+	if (n->op == O_DIV && n->sub)
+		return distance(n);
 	v = gen(n->l);
 	return operate(n->op, n->t, v, gen(n->r));
 }

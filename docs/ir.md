@@ -65,6 +65,7 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `mc A A N` | Copy N bytes to the first address |
 | `mz A N` | Clear N bytes |
 | `add sub mul div rem and or xor shl shr`, each `TYPE v v v` | The result is the first value. The count of a shift is a `w` |
+| `sub u v v v` | Half of the difference, with its carry: the first step of a distance of pointers |
 | `udv urm usr` | The same without sign |
 | `neg com`, each `TYPE v v` | |
 | `mv TYPE v v` | The first value becomes the same as the second one (`k2`) |

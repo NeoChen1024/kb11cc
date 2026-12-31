@@ -369,8 +369,11 @@ static void arith(struct ins *i)
 		printf("ash\tr1,r0\n");
 	} else if (o == 'a' && q == 'd')
 		op1("add", b, 0, "r0");
-	else if (o == 's')
+	else if (o == 's') {
 		op1("sub", b, 0, "r0");
+		if (i->t[0] == 'u')
+			printf("ror\tr0\n");		/* half of the distance of two pointers */
+	}
 	else if (o == 'o')
 		op1("bis", b, 0, "r0");
 	else {

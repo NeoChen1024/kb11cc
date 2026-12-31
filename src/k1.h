@@ -22,6 +22,7 @@ enum { K_CHAR, K_UCHAR, K_SHORT, K_USHORT, K_INT, K_UINT, K_LONG, K_ULONG, K_FLO
 #define Q_VOLATILE 2
 #define Q_OLD 4			/* a function whose arguments are not known */
 #define Q_DOTS 8		/* a function with "..." */
+#define Q_LATER 16		/* the type around a declarator in parentheses, which is not known yet */
 
 struct type {
 	u8 k, q;
@@ -80,7 +81,7 @@ enum {
 };
 
 struct node {
-	u8 op, sub;		/* sub: the operator of O_ASGOP and O_POST */
+	u8 op, sub;		/* sub: the operator of O_ASGOP and O_POST; 1 for the O_DIV of a distance of pointers */
 	struct type *t;
 	struct node *l, *r;
 	i32 v;			/* of a constant; the number of a string */

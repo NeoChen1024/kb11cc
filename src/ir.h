@@ -50,7 +50,9 @@ void readfunction(char *name);
 
 enum {
 	NOP, UNDEF, CW, CL, CD, LA, LOAD, STORE, COPY, CLEAR,
-	ADD, SUB, MUL, DIV, REM, AND, OR, XOR, SHL, SHR, UDV, URM, USR, NEG, COM, CV, MV, WMUL, PHI,
+	ADD, SUB, MUL, DIV, REM, AND, OR, XOR, SHL, SHR, UDV, URM, USR, NEG, COM, CV, MV, WMUL,
+	HSB,			/* half of the 17 bits of a - b */
+	PHI,
 	PUSH, PUSHM, CALL, CALLI, BR, JP, SW, RET, RETM, JX
 };
 

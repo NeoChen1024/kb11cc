@@ -350,7 +350,7 @@ static struct type *suffix(struct type *t)
 		}
 		need(']');
 		t = suffix(t);
-		if (t->k == K_FUNC || t->k == K_VOID)
+		if (t->k == K_FUNC || t->k == K_VOID && (t->q & Q_LATER) == 0)
 			error("no array of this type", (char *)0);
 		a = newtype(K_ARRAY, t);
 		a->u.n = (u16)n;
@@ -395,11 +395,16 @@ static struct type *declarator(struct type *t, struct name **np)
 		if (k == '*' || k == '(' || k == '[' || k == T_NAME && !(peekname()->sym && peekname()->sym->sc == C_TYPEDEF)) {
 			next();
 			inner = newtype(K_VOID, (struct type *)0);
+			inner->q = Q_LATER;
 			r = declarator(inner, np);
 			ptr = inner->ptr;
 			need(')');
 			*inner = *suffix(t);
 			inner->ptr = ptr;
+			for (t = r; t->k == K_ARRAY; t = t->to)
+				;
+			if (r->k == K_ARRAY && (t->k == K_FUNC || t->k == K_VOID))
+				error("no array of this type", (char *)0);
 			return r == inner ? inner : r;
 		}
 		return suffix(t);

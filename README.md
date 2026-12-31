@@ -26,8 +26,8 @@ sh three.sh     # the compiler compiles itself two times, and the results must b
 make install    # to /usr/local
 ```
 
-`build/kb11cc -Bbuild/ -o prog prog.c` compiles a program. It has the options of `cc`: `-c`, `-S`, `-E`, `-o`, `-D`, `-U`, `-I`, `-p`,
-and those of `ld`. `-B` gives the directory of the passes.
+`build/kb11cc -Bbuild/ -o prog prog.c` compiles a program. It has the options of `cc`: `-c`, `-S`, `-E`, `-P`, `-M`, `-o`, `-D`,
+`-U`, `-I`, `-C`, `-p`, `-pg`, and those of `ld`. `-B` gives the directory of the passes.
 These are its own:
 
 | Option | Meaning |
@@ -39,6 +39,9 @@ These are its own:
 | `-size` | Less text is more important than less time |
 | `-vol` | All of the memory is `volatile`, apart from the variables in the frame. The kernel needs it: its drivers read device registers, and its page registers change what an address means |
 | `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
+
+The environment variable `KB11CC` can have options, too. For example, `KB11CC=-lto make` gives them to a program with many
+Makefiles. If the name of the command is `cc`, it has `-trad`.
 
 With `-trad`:
 

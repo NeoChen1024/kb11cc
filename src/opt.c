@@ -39,7 +39,7 @@ int pure(int n)
 {
 	int op = in[n].op;
 
-	return op >= CW && op <= LA || op >= ADD && op <= CV || op == WMUL;
+	return op >= CW && op <= LA || op >= ADD && op <= CV || op == WMUL || op == HSB;
 }
 
 static int equal(struct ins *i, struct ins *j)

@@ -409,6 +409,13 @@ static void words(struct ins *i)
 	struct opnd o, *q;
 
 	switch (i->op) {
+	case HSB:
+		q = w((int)i->a);
+		ocopy(&o, to((int)i->d, 'w'));
+		put(I_MOV, q, &o);
+		mi[put(I_SUB, w((int)i->b), &o)].x = 1;		/* `ror` needs the carry */
+		put(I_ROR, NO, &o);
+		return;
 	case SHL: case SHR: case USR:
 		shift(i);
 		return;

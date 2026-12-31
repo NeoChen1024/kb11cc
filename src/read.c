@@ -229,7 +229,10 @@ static int readins(int c)
 			in[n].mo = k;
 			return n;
 		}
-		n = newins(c == X_WMUL ? WMUL : c - X_ADD + ADD, t);
+		if (c == X_SUB && t == 'u')
+			n = newins(HSB, 'w');
+		else
+			n = newins(c == X_WMUL ? WMUL : c - X_ADD + ADD, t);
 		i = &in[n];
 		i->d = num();
 		i->a = num();

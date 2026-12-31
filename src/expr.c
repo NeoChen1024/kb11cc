@@ -280,10 +280,15 @@ struct node *binary(int op, struct node *l, struct node *r)
 	if (l->t->k == K_PTR && (op == O_ADD || op == O_SUB)) {
 		t = l->t;
 		if (r->t->k == K_PTR) {
-			if (op == O_ADD || !same(plain(t->to), plain(r->t->to)))
+			u16 bytes = size(t->to);
+
+			if (op == O_ADD || bytes == 0 || !same(plain(t->to), plain(r->t->to)))
 				error("a wrong operation with pointers", (char *)0);
 			n = mk(O_SUB, &tint, cast(l, &tint), cast(r, &tint));
-			return binary(O_DIV, n, con((i32)size(t->to), &tint));
+			n = binary(O_DIV, n, con(bytes ? (i32)bytes : (i32)1, &tint));
+			if (n->op == O_DIV)
+				n->sub = 1;
+			return n;
 		}
 		if (!isint(r->t))
 			error("a wrong operation with a pointer", (char *)0);

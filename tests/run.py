@@ -64,8 +64,11 @@ def result(r):
     return r.stdout + b"exit %d\n" % r.returncode
 
 
-def kb11cc(where, *arguments):
-    return run([BUILD / "kb11cc", f"-B{BUILD}/", *arguments], where)
+def kb11cc(where, *arguments, passes=BUILD):
+    r = run([BUILD / "kb11cc", f"-B{passes}/", *arguments], where)
+    if passes == BUILD and b"no optimization of the program" in r.stdout:
+        r.returncode = 1  # a pass failed, and kld made the usual link
+    return r
 
 
 class Part:
@@ -234,6 +237,9 @@ char *s = "abc
 int x; char x;
 int f(void) { return *5; }
 int n; int a[n];
+int (f[3])();
+void (v[2]);
+int f(char (*p)[], char (*q)[]) { return p - q; }
 struct s { struct s a; } x = { 1 };
 void f(void) { int x = f(); }
 int f(void) { return 100000000000; }""".split("\n")
@@ -623,12 +629,28 @@ def sizes(options):
                 f"{count} functions, {fast} and {small} bytes; {size}, {(r.stdout + r.stderr).decode()[-300:]!r}, {out.returncode}"
             )
 
+    def broken(where, name):
+        """A pass that fails in the link, for example because /tmp is full: a warning, a usual program, and no files stay."""
+        (where / "bin").mkdir()
+        for p in SOURCES:
+            (where / "bin" / p).symlink_to(BUILD / p)
+        (where / "bin" / name).unlink()
+        script = 'echo x >"$1"0; exit 1' if name == "klto" else f'case "$*" in *-lto*) exit 1;; esac; exec {BUILD}/{name} "$@"'
+        (where / "bin" / name).write_text(f"#!/bin/sh\n{script}\n")
+        (where / "bin" / name).chmod(0o755)
+        (where / "p.c").write_text('main() { printf("%d\\n", 42); return 0; }\n')
+        r = kb11cc(where, "-O", "-lto", "-trad", "-i", "-o", "p", "p.c", passes=where / "bin")
+        left = sorted(f.name for f in where.iterdir() if f.name.startswith("kl"))
+        out = guest(["./p"], where).stdout
+        if r.returncode or b"no optimization of the program" not in r.stdout or out != b"42\n" or left:
+            return f"{r.returncode}, {(r.stdout + r.stderr).decode()[-300:]!r}, {out}, {left}"
+
     def one(job):
         f, argument = job
         r = f(place(f"size-{f.__name__}-{argument}"), argument)
         return r and f"{f.__name__}: {r}"
 
-    return one, [(floating, None), (floating, "main"), (large, None)]
+    return one, [(floating, None), (floating, "main"), (large, None), (broken, "klto"), (broken, "k4")]
 
 
 # ---- The compiler on 2.11BSD ----
