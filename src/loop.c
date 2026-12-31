@@ -128,6 +128,33 @@ static int fixedload(int n, int h)	/* the memory of the load does not change in 
 	return 1;
 }
 
+static int usesof(int v)
+{
+	int n, k, c = 0;
+
+	for (n = 1; n < nin; n++) {
+		if (in[n].op == NOP)
+			continue;
+		c += ((int)in[n].a == v) + ((int)in[n].b == v) + (in[n].mk == 'v' && (int)in[n].mb == v);
+		if (in[n].op == PHI)
+			for (k = 0; k < in[n].mo; k++)
+				c += pool[in[n].x + 2 * k + 1] == v;
+	}
+	return c;
+}
+
+/* If the only work of `x & constant` is a comparison with 0: in the loop, `bit` does it without a register. */
+static int isbittest(int n)
+{
+	int k, some = 0;
+
+	if (in[n].op != AND || in[n].t != 'w' || in[in[n].a].op != CW && in[in[n].b].op != CW)
+		return 0;
+	for (k = 1; k < nin; k++)
+		some += in[k].op == BR && in[k].k <= NE && (int)in[k].a == n && in[in[k].b].op == CW && in[in[k].b].mo == 0;
+	return some && some == usesof(n);
+}
+
 static void invariants(int h)
 {
 	int i, n, next, b;
@@ -142,7 +169,7 @@ static void invariants(int h)
 			x = &in[n];
 			if (isconstant(n) || !outside((int)x->a) || !outside((int)x->b) || x->mk == 'v' && !outside((int)x->mb))
 				continue;
-			if (x->op == LOAD ? !fixedload(n, h) : !pure(n))
+			if (x->op == LOAD ? !fixedload(n, h) : !pure(n) || isbittest(n))
 				continue;
 			/* these can stop the program: the functions for long numbers divide with the FP11 */
 			if ((x->op == DIV || x->op == REM || x->op == UDV || x->op == URM || x->op == CV && x->k >= DW) && !certain(b, h))
@@ -272,21 +299,6 @@ static int newcounter(int h, int p, int next, int step, int n, int v)
 		if (at[pool[in[p].x + 2 * op]])
 			phiarg(q, pool[in[p].x + 2 * op], k);
 	return q;
-}
-
-static int usesof(int v)
-{
-	int n, k, c = 0;
-
-	for (n = 1; n < nin; n++) {
-		if (in[n].op == NOP)
-			continue;
-		c += ((int)in[n].a == v) + ((int)in[n].b == v) + (in[n].mk == 'v' && (int)in[n].mb == v);
-		if (in[n].op == PHI)
-			for (k = 0; k < in[n].mo; k++)
-				c += pool[in[n].x + 2 * k + 1] == v;
-	}
-	return c;
 }
 
 /* If n has no other use than products with constants: these become counters too, and then n goes away. */
@@ -572,7 +584,8 @@ int loops(void)			/* the number of loops */
 
 /*
  * v = x + c, with other accesses at the address x in the same block: the addition goes behind the last one that is below
- * x + c, and the later ones use v. Then x and v can be the same register, and an access can do the addition.
+ * x + c, and the later ones use v. Then x and v can be the same register, and an access can do the addition. If c is negative,
+ * it goes behind the last one that is not below x.
  */
 static void swapbase(int k, int n, int c)
 {
@@ -639,7 +652,7 @@ static void move(int n)
 		}
 		if (u->mk == 'v' && (int)u->mb == n || (int)u->a == n || (int)u->b == n)
 			behind = 2;
-		if (k == x || (int)u->a == x || (int)u->b == x || u->mk == 'v' && (int)u->mb == x && (u->mo < c || u->op != LOAD && u->op != STORE)) {
+		if (k == x || (int)u->a == x || (int)u->b == x || u->mk == 'v' && (int)u->mb == x && ((c > 0 ? u->mo < c : u->mo >= 0) || u->op != LOAD && u->op != STORE)) {
 			place = k;
 			first = 0;
 			if (behind == 2)
@@ -673,7 +686,7 @@ void sink(void)
 	for (i = 1; i <= nrpo; i++) {
 		count = 0;
 		for (n = bl[rpo[i]].first; n; n = in[n].next)
-			if (in[n].op == ADD && in[n].t == 'w' && in[in[n].b].op == CW && in[in[n].b].mo > 0 && count < 30)
+			if (in[n].op == ADD && in[n].t == 'w' && in[in[n].b].op == CW && in[in[n].b].mo && count < 30)
 				list[count++] = n;
 		for (k = 0; k < count; k++)
 			move((int)list[k]);
