@@ -25,7 +25,7 @@ PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("
 LEVELS = ["-O0", "-O1", "-O", "-O -big"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
-    "k2": "ir text flow ssa opt loop write".split(),
+    "k2": "ir text flow ssa opt loop inline write".split(),
     "k3": ["k3", "text"],
     "k4": "ir text flow sel ra emit".split(),
     "kb11cc": ["kb11cc"],
@@ -192,7 +192,7 @@ def programs(options):
         for level in LEVELS:
             r = kb11cc(where, *level.split(), "-o", "new", file.name)
             if r.returncode:
-                return f"kb11cc {level}: {r.stderr.decode()[:500]}"
+                return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
             r = result(guest(["./new"], where))
             if got and got != r:
                 return f"{level} gives another output than {LEVELS[0]}: {where}"
@@ -227,7 +227,7 @@ def random_programs(options):
         for level in LEVELS:
             r = kb11cc(where, *level.split(), "-i", "-o", "new", "r.c")
             if r.returncode:
-                return f"kb11cc {level}: {r.stderr.decode()[:500]}"
+                return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
             if want != result(guest(["./new"], where)):
                 return f"{level} gives another output than the host compiler: {where}"
         shutil.rmtree(where)

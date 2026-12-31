@@ -707,7 +707,7 @@ static void use(int v, int now)
 	if (v > 0 && v <= nvalues) {
 		last[v] = now;
 		if (defblock[v] != block)
-			fixed[v] = 1;
+			fixed[v] = 1;	/* also if the definition comes later */
 	}
 }
 
@@ -842,8 +842,13 @@ static void function(char *name)
 			if (defblock[i->d])
 				fixed[i->d] = 1;
 			defblock[i->d] = block;
+			types[i->d] = defines(i);
 		}
 	}
+	/* the definition of a value can be behind a use in the text, if they are in different blocks */
+	for (n = 1; n <= nvalues; n++)
+		if (types[n] && fixed[n])
+			place(n, types[n]);
 	again();
 	for (n = 1; (i = nextins()) != 0; n++) {
 		if (i->op[0] == ':')

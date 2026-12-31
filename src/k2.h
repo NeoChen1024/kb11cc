@@ -12,7 +12,11 @@ void leavessa(void);
 
 /* loop.c */
 void loops(void);
+void lasttests(void);
 void sink(void);
+
+/* inline.c */
+void threads(void);
 
 /* opt.c */
 extern u8 *uses;		/* of each value, up to 255 */

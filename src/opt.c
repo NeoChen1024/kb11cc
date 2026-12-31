@@ -146,30 +146,101 @@ static i32 fold(int op, int t, i32 a, i32 b)	/* b is not 0 for a division */
 
 /* ---- Simpler instructions ---- */
 
+static u32 below(u32 m)		/* all bits up to the highest one of m */
+{
+	m |= m >> 1;
+	m |= m >> 2;
+	m |= m >> 4;
+	m |= m >> 8;
+	return m | m >> 16;
+}
+
+/* The bits of the value v that can be 1. */
+static u32 ones(int v, int deep)
+{
+	struct ins *i = &in[v];
+	u32 all = isvalue(v) == 'l' ? (u32)0xffffffffL : (u32)0xffffL, a, b, top = isvalue(v) == 'l' ? (u32)0x80000000L : (u32)0x8000L;
+	int c = i->b && isc((int)i->b) ? in[i->b].mo & 31 : -1, k;
+
+	if (i->op == CW)
+		return (u16)i->mo;
+	if (i->op == CL)
+		return (u32)longof(i);
+	if (i->op == LOAD && i->t == 'u')
+		return 0377;
+	if (deep == 0)
+		return all;
+	switch (i->op) {
+	case CV:
+		if (i->k > LW)
+			return all;
+		a = ones((int)i->a, deep - 1);
+		if (i->k == CW_)
+			return a & 0377;
+		if (i->k == BW)
+			return a & 0200 ? all : a & 0177;
+		if (i->k == WL)
+			return a & (u32)0x8000L ? all : a;
+		return a & all;
+	case AND:
+		return ones((int)i->a, deep - 1) & ones((int)i->b, deep - 1);
+	case OR:
+	case XOR:
+		return ones((int)i->a, deep - 1) | ones((int)i->b, deep - 1);
+	case SHL:
+		return c < 0 ? all : ones((int)i->a, deep - 1) << c & all;
+	case USR:
+		return c < 0 ? all : ones((int)i->a, deep - 1) >> c;
+	case SHR:
+		a = ones((int)i->a, deep - 1);
+		return c < 0 || a & top ? all : a >> c;
+	case ADD:
+	case MUL:
+		a = ones((int)i->a, deep - 1);
+		b = ones((int)i->b, deep - 1);
+		if (i->op == ADD ? a >= top || b >= top : a > (u32)0xffffL || b > (u32)0xffffL)
+			return all;
+		a = below(i->op == ADD ? a + b : a * b);
+		return a > all ? all : a;
+	case URM:
+		return isc((int)i->b) && in[i->b].mo > 0 ? below((u32)in[i->b].mo) : all;
+	case PHI:
+		a = 0;
+		for (k = 0; k < i->mo; k++)
+			if (pool[i->x + 2 * k + 1] != v)
+				a |= ones(pool[i->x + 2 * k + 1], deep > 2 ? 2 : deep - 1);
+		return a;
+	}
+	return all;
+}
+
+#define DEEP 5
+
 /* Values from 0 to 255, or a byte with sign. */
 static int isbyte(int v, int sign)
 {
 	struct ins *i = &in[v];
-	int c;
 
-	if (i->op == LOAD)
-		return i->t == (sign ? 'b' : 'u');
-	if (i->op == CV)
-		return i->k == (sign ? BW : CW_);
-	if (i->op == CW)
-		return sign ? i->mo >= -128 && i->mo < 128 : i->mo >= 0 && i->mo < 256;
-	if (i->op == AND) {
-		c = isc((int)i->b) ? in[i->b].mo : -1;
-		if (c >= 0 && c < (sign ? 128 : 256))
-			return 1;
-	}
-	if (sign)
-		return 0;
-	if (i->op == USR && isc((int)i->b) && in[i->b].mo >= 8)
+	if (sign && (i->op == LOAD && i->t == 'b' || i->op == CV && i->k == BW || i->op == CW && i->mo >= -128 && i->mo < 0))
 		return 1;
-	if (i->op == AND || i->op == OR || i->op == XOR)
-		return isbyte((int)i->a, 0) && isbyte((int)i->b, 0);
-	return i->op == USR && isbyte((int)i->a, 0);
+	return (ones(v, DEEP) & ~(u32)(sign ? 0177 : 0377)) == 0;
+}
+
+/* The word whose value is that of the long v, with sign, or 0. */
+static int asword(int n, int v)
+{
+	struct ins *i = &in[v];
+	int k;
+
+	if (i->op == CV && i->k == WL)
+		return i->a;
+	if (i->op == CL)
+		return longof(i) == (i32)i->mo ? constbefore(n, i->mo) : 0;
+	if (ones(v, DEEP) & ~(u32)0x7fffL)
+		return 0;
+	k = newbefore(n, CV, 0, v, 0);
+	in[k].k = LW;
+	return k;
 }
 
 /* A value whose low 8 bits are those of v. */
@@ -349,6 +420,12 @@ static void branch(int n)
 	if (!isc((int)i->b))
 		return;
 	c = in[i->b].mo;
+	if (i->k <= NE && uses[i->a] == 1 && c == 0 && (in[i->a].op == SUB || in[i->a].op == XOR)) {
+		k = i->a;
+		i->a = in[k].a;
+		i->b = in[k].b;
+		return;
+	}
 	if (isc((int)i->a)) {
 		k = in[i->a].mo;
 		tojump(n, compare((int)i->k, (u32)(u16)k, (u32)(u16)c, (i32)k, (i32)c) ? i->x : i->mo);
@@ -502,10 +579,10 @@ static int simplify(int n)
 		}
 		if (y->op != CL) {
 			/* a product of two words with sign has its own instruction */
-			if (op == MUL && x->op == CV && y->op == CV && x->k == WL && y->k == WL) {
-				i->op = WMUL;
-				i->a = x->a;
-				i->b = y->a;
+			if (op == MUL && (k = asword(n, a)) != 0 && (c = asword(n, b)) != 0) {
+				in[n].op = WMUL;
+				in[n].a = k;
+				in[n].b = c;
 			}
 			return 0;
 		}
@@ -521,13 +598,32 @@ static int simplify(int n)
 			return b;
 		if (longof(y) == 1 && (op == MUL || op == DIV || op == UDV) || longof(y) == -1 && op == AND)
 			return a;
-		if (op == MUL && x->op == CV && x->k == WL && longof(y) == (i32)y->mo) {
-			c = constbefore(n, y->mo);
-			i = &in[n];
-			i->op = WMUL;
-			i->a = in[a].a;
-			i->b = c;
+		if (op == MUL && (longof(y) & (longof(y) - 1)) && longof(y) == (i32)y->mo && (k = asword(n, a)) != 0) {
+			c = constbefore(n, in[b].mo);
+			in[n].op = WMUL;
+			in[n].a = k;
+			in[n].b = c;
 			return 0;
+		}
+		if (op == AND) {
+			u32 m = ones(a, DEEP), want = (u32)longof(y);
+
+			if ((m & ~want) == 0)
+				return a;
+			if ((m & want) >> 16 == 0) {
+				/* only the low words are necessary */
+				k = newbefore(n, CV, 0, a, 0);
+				in[k].k = LW;
+				c = constbefore(n, in[b].mo);
+				k = newbefore(n, AND, 'w', k, c);
+				i = &in[n];
+				i->op = CV;
+				i->t = 0;
+				i->k = UL;
+				i->a = k;
+				i->b = 0;
+				return 0;
+			}
 		}
 		if ((op == MUL || op == UDV || op == URM) && (longof(y) & (longof(y) - 1)) == 0) {
 			for (k = 0; (longof(y) >> k & 1) == 0; k++)
@@ -559,6 +655,17 @@ static int simplify(int n)
 			return a;
 	}
 	if (y->op != CW) {
+		if ((op == AND || op == OR || op == XOR) && x->op == AND && y->op == AND && isc((int)x->b) && isc((int)y->b) &&
+		    in[x->b].mo == in[y->b].mo && uses[a] == 1 && uses[b] == 1) {
+			c = x->b;
+			k = newbefore(n, op, 'w', (int)x->a, (int)y->a);
+			uses[k] = 1;
+			i = &in[n];
+			i->op = AND;
+			i->a = k;
+			i->b = c;
+			return 0;
+		}
 		/* constants go to the outside, so that addresses can have them */
 		if (op == ADD && y->op == LA && y->mk == 'g' && x->op != LA) {
 			i->op = LA;
@@ -686,8 +793,23 @@ static int simplify(int n)
 	case AND:
 		if (c == 0)
 			return b;
-		if (c == -1 || c == 255 && isbyte(a, 0))
+		if ((ones(a, DEEP) & ~(u32)(u16)c) == 0)
 			return a;
+		if ((ones(a, DEEP) & (u16)c) == 0) {
+			tow(n, 0);
+			return 0;
+		}
+		k = x->op == CV && x->k == LW ? x->a : 0;
+		if (k && uses[a] == 1 && uses[k] == 1 && (in[k].op == SHR || in[k].op == USR) && isc((int)in[k].b) &&
+		    ((u32)(u16)c << (in[in[k].b].mo & 31)) >> 16 == 0 && (in[in[k].b].mo & 31) < 16) {
+			/* these bits of the long shift come from the low word */
+			b = newbefore(n, CV, 0, (int)in[k].a, 0);
+			in[b].k = LW;
+			b = newbefore(n, USR, 'w', b, (int)in[k].b);
+			uses[b] = 1;
+			in[n].a = b;
+			return 0;
+		}
 		if (c == 255) {
 			i->op = CV;
 			i->k = CW_;

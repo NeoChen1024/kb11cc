@@ -176,11 +176,14 @@ static void link_(void)
 void function(char *name)
 {
 	link_();
+	threads();
 	findorder();
 	dominators();
 	promoteall();
 	improve();
 	loops();
+	improve();
+	lasttests();
 	improve();
 	sink();
 	leavessa();

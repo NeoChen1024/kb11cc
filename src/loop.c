@@ -170,6 +170,13 @@ static int counter(int n, int *next)
 {
 	int k;
 
+	if (in[n].op == PHI && in[n].t == 'l' && in[n].mo == 2 && at[pool[in[n].x]] != at[pool[in[n].x + 2]]) {
+		k = phifrom(n, 1);
+		if (in[k].op != ADD || (int)in[k].a != n || in[in[k].b].op != CL || in[in[k].b].x != in[in[k].b].mo >> 15 || !at[in[k].blk])
+			return 0;
+		*next = k;
+		return in[in[k].b].mo;
+	}
 	if (in[n].op != PHI || in[n].t != 'w' || in[n].mo != 2 || at[pool[in[n].x]] == at[pool[in[n].x + 2]])
 		return 0;
 	k = phifrom(n, 1);
@@ -221,7 +228,11 @@ static int newcounter(int h, int p, int next, int step, int n, int v)
 	start = phifrom(p, 0);
 	bring(start);
 	start = atentry(op, start, v);
-	if (op == ADD)
+	if (op == CV) {
+		in[start].t = 0;
+		in[start].k = LW;
+	}
+	if (op == ADD || op == CV)
 		by = constant(step);
 	else if (in[v].op == CW)
 		by = constant(op == SHL ? (int)(i16)((u16)step << (in[v].mo & 15)) : (int)(i16)((u16)step * (u16)in[v].mo));
@@ -254,9 +265,21 @@ static void counters(int h)
 				if (!at[b])
 					continue;
 				for (n = bl[b].first; n && !more; n = in[n].next) {
-					if (n == next || in[n].t != 'w')
-						continue;
 					v = 0;
+					if (in[n].op == CV && in[n].k == LW && (int)in[n].a == p) {
+						/* the low word of a long counter is a counter too */
+						if (!room(20) || !poolroom(8))
+							continue;
+						q = newcounter(h, p, next, step, n, 0);
+						rep[n] = q;
+						drop(n);
+						replace();
+						more = 1;
+						made++;
+						break;
+					}
+					if (n == next || in[n].t != 'w' || in[p].t != 'w')
+						continue;
 					if (in[n].op == SHL && (int)in[n].a == p && in[in[n].b].op == CW || in[n].op == MUL && (int)in[n].a == p)
 						v = in[n].b;
 					else if ((in[n].op == MUL || in[n].op == ADD) && (int)in[n].b == p) {
@@ -279,13 +302,163 @@ static void counters(int h)
 	}
 }
 
+/* ---- The test at the end ---- */
+
+static int numberof(int v, i32 *c)
+{
+	if (in[v].op == CW)
+		*c = in[v].mo;
+	else if (in[v].op == CL)
+		*c = (i32)((u32)(u16)in[v].x << 16 | (u16)in[v].mo);
+	else
+		return 0;
+	return 1;
+}
+
+/* If a way into the loop shows that `start k limit` is true. */
+static int guarded(int start, int limit, int k)
+{
+	i32 a, b;
+	int q, j;
+	struct ins *t;
+
+	if (numberof(start, &a) && numberof(limit, &b))
+		return k == LO ? (u32)a < (u32)b : a < b;
+	for (q = entry; bl[q].npred == 1; ) {
+		j = q;
+		q = preds[bl[q].pred];
+		t = &in[bl[q].last];
+		if (t->op != BR || t->x == t->mo) {
+			if (nsucc(q) != 1)
+				return 0;
+			continue;
+		}
+		if (t->x != j)
+			return 0;
+		if ((int)t->a == start && (int)t->b == limit)
+			return (int)t->k == k;
+		/* a comparison with 0 has other forms */
+		if ((int)t->a == limit && numberof(start, &a) && a == 0 && numberof((int)t->b, &b) && b == 0)
+			return k == LO ? t->k == NE || t->k == HI : t->k == GT;
+		return 0;
+	}
+	return 0;
+}
+
+static int lowword(int v)	/* in the entry */
+{
+	int n;
+
+	if (isvalue(v) != 'l')
+		return v;
+	if (in[v].op == CL)
+		return constant(in[v].mo);
+	n = atentry(CV, v, 0);
+	in[n].t = 0;
+	in[n].k = LW;
+	return n;
+}
+
+static int usesof(int v)
+{
+	int n, k, c = 0;
+
+	for (n = 1; n < nin; n++) {
+		if (in[n].op == NOP)
+			continue;
+		c += ((int)in[n].a == v) + ((int)in[n].b == v) + (in[n].mk == 'v' && (int)in[n].mb == v);
+		if (in[n].op == PHI)
+			for (k = 0; k < in[n].mo; k++)
+				c += pool[in[n].x + 2 * k + 1] == v;
+	}
+	return c;
+}
+
+/*
+ * A counter p that has no use but the test at the end: a pointer of the loop does the test, so that p goes away. The loop has
+ * an access with this pointer in each turn, so the pointer cannot go around the 64 KiB. Without such a pointer, p counts
+ * down to 0.
+ */
+static void lasttest(int h)
+{
+	int p, q, next, qnext, step, e, i, k, limit, start, n, c;
+
+	for (p = bl[h].first; p && in[p].op == PHI; p = in[p].next) {
+		step = counter(p, &next);
+		if (step != 1 || usesof(p) != 1 || usesof(next) != 2)
+			continue;
+		e = bl[in[next].blk].last;
+		if (in[e].op != BR || (int)in[e].a != next || in[e].k != LT && in[e].k != LO || in[e].x != h || at[in[e].mo] || !outside((int)in[e].b))
+			continue;
+		limit = in[e].b;
+		start = phifrom(p, 0);
+		if (!guarded(start, limit, (int)in[e].k) || !room(12) || !poolroom(4))
+			continue;
+		bring(limit);
+		bring(start);
+		n = atentry(SUB, lowword(limit), lowword(start));
+		for (q = bl[h].first; q && in[q].op == PHI; q = in[q].next) {
+			c = q != p && in[q].t == 'w' ? counter(q, &qnext) : 0;
+			if (c <= 0 || (int)in[qnext].blk != (int)in[next].blk)
+				continue;
+			for (i = 1; i <= nrpo; i++)
+				if (at[rpo[i]] && certain((int)rpo[i], h))
+					for (k = bl[rpo[i]].first; k; k = in[k].next)
+						if ((in[k].op == LOAD || in[k].op == STORE) && in[k].mk == 'v' && ((int)in[k].mb == q || (int)in[k].mb == qnext) &&
+						    bytes((int)in[k].t) <= c && !in[k].ms)
+							goto found;
+		}
+		if (in[p].t == 'l')
+			continue;
+		/* n, n - 1 ... 0 */
+		for (k = 0; k < 2; k++)
+			if (!at[pool[in[p].x + 2 * k]])
+				pool[in[p].x + 2 * k + 1] = n;
+		in[next].b = constant(-1);
+		in[e].k = NE;
+		in[e].b = constant(0);
+		continue;
+found:
+		k = phifrom(q, 0);
+		bring(k);
+		n = atentry(ADD, k, c == 1 ? n : atentry(MUL, n, constant(c)));
+		/* the additions can be behind each other: the test needs the later one */
+		in[e].t = 'w';
+		in[e].k = NE;
+		in[e].a = qnext;
+		in[e].b = n;
+	}
+}
+
 /* ---- All loops ---- */
 
 #define MAXLOOP 50
 
+static u16 heads[MAXLOOP];
+
+void lasttests(void)
+{
+	int i, k, q, one;
+
+	loopdepth();
+	for (i = nrpo; i > 0; i--) {
+		if (!loopbody((int)rpo[i]))
+			continue;
+		one = entry = 0;
+		for (k = 0; k < (int)bl[rpo[i]].npred; k++) {
+			q = preds[bl[rpo[i]].pred + k];
+			if (!at[q]) {
+				one++;
+				entry = q;
+			}
+		}
+		if (one == 1 && nsucc(entry) == 1)
+			lasttest((int)rpo[i]);
+	}
+}
+
 void loops(void)
 {
-	static u16 heads[MAXLOOP];
 	int i, k, n = 0, deep;
 
 	loopdepth();
