@@ -11,8 +11,8 @@ void promoteall(void);
 void leavessa(void);
 
 /* loop.c */
-void loops(void);
-void ranges(void);
+int loops(void);
+int ranges(void);
 void lasttests(void);
 void sink(void);
 

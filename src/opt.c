@@ -14,7 +14,7 @@ void countuses(void)
 	int n, k;
 	struct ins *i;
 
-	memset((char *)uses, 0, maxin);
+	memset((char *)uses, 0, nin);
 	for (n = 1; n < nin; n++) {
 		i = &in[n];
 		if (i->op == NOP)
@@ -387,10 +387,13 @@ static void narrow(int n)
 	/* two words with sign have the same order without sign as two long numbers from them */
 }
 
+static int jumps;		/* the flow graph is not that of preds[] and of the dominators any more */
+
 static void tojump(int n, int to)
 {
 	struct ins *i = &in[n];
 
+	jumps = 1;
 	i->op = JP;
 	i->a = i->b = 0;
 	i->t = i->k = 0;
@@ -1080,8 +1083,11 @@ static void dead(void)
 			next = in[n].next;
 			if (in[n].fl & KEEP)
 				in[n].fl &= ~KEEP;
-			else
+			else {
 				drop(n);
+				if (bl[rpo[i]].first == bl[rpo[i]].last)
+					jumps = 1;	/* flow() removes a block that has only a jump */
+			}
 		}
 }
 
@@ -1116,8 +1122,9 @@ static int empty(int b)		/* only a jump */
 
 static void flow(void)
 {
-	int i, k, b, s, n, q, j;
+	int i, k, b, s, n, q, j, joined = 0;
 
+	jumps = 0;
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
 		for (k = 0; k < nsucc(b); k++)
@@ -1148,6 +1155,7 @@ static void flow(void)
 		b = preds[bl[s].pred];
 		if (bl[s].npred != 1 || nsucc(b) != 1 || b == s || in[bl[s].first].op == PHI)
 			continue;
+		joined = 1;
 		drop((int)bl[b].last);
 		for (n = bl[s].first; n; n = in[n].next)
 			in[n].blk = b;
@@ -1166,7 +1174,9 @@ static void flow(void)
 					preds[bl[q].pred + j] = b;
 		}
 	}
-	findorder();
+	if (joined)
+		findorder();
+	dominators();
 }
 
 void improve(void)
@@ -1178,13 +1188,12 @@ void improve(void)
 		heads = (u16 *)table(HASH, 2);
 		chain = (u16 *)table(maxin, 2);
 	}
+	flow();
 	for (k = 0; k < 6; k++) {
-		flow();
-		dominators();
 		k += !round_() * 4;
 		dead();
 		recycle();
+		if (jumps)
+			flow();
 	}
-	flow();
-	dominators();
 }

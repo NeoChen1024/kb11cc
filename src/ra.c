@@ -365,12 +365,10 @@ static void graph(void)
 
 static int free_(int v)		/* the registers that a value can have, as bits */
 {
-	int m = vmask[v] & ~VFP, k, base = isfp(v) ? 8 : 0;
+	int m = vmask[v] & ~VFP, base = isfp(v) ? 8 : 0;
 
-	for (k = 0; k < 5; k++)
-		if (m >> k & 1 && meets(v, base + k))
-			m &= ~(1 << k);
-	return m;
+	/* v is the larger number: the bits of the registers are in the first bytes of its row */
+	return m & ~(matrix[row[v] + (base >> 3)] & 31);
 }
 
 static int count(int m)
@@ -387,7 +385,7 @@ static void merge(int a, int b)		/* b becomes a part of a */
 	int v;
 
 	for (v = 0; v < nv; v++) {
-		if (v == b || !(v < 12 || state[v] & USED) || !meets(b, v))
+		if (v == b || !(v < 12 || state[v] & USED) || !MEETS(b, v))
 			continue;
 		if (v >= VREG)
 			degree[v]--;
@@ -403,16 +401,21 @@ static void merge(int a, int b)		/* b becomes a part of a */
 /* Two nodes can be one if fewer than K of their neighbours have many neighbours themselves. */
 static int canmerge(int a, int b)
 {
-	int v, n = 0, m = free_(a) & free_(b);
+	int v, n = 0, m = free_(a) & free_(b), d, most = count(m);
 
-	if (m == 0)
-		return 0;
-	for (v = VREG; v < nv; v++)
-		if (state[v] & USED && v != a && v != b && (meets(a, v) || meets(b, v))) {
-			if ((int)degree[v] - (meets(a, v) && meets(b, v)) >= count(free_(v)))
-				n++;
-		}
-	return n < count(m);
+	for (v = VREG; v < nv && n < most; v++) {
+		if (!(state[v] & USED) || v == a || v == b)
+			continue;
+		d = degree[v];
+		if (MEETS(a, v)) {
+			if (MEETS(b, v))
+				d--;
+		} else if (!MEETS(b, v))
+			continue;
+		if (d >= 5 || d >= count(free_(v)))
+			n++;
+	}
+	return n < most;
 }
 
 static void coalesce(void)

@@ -471,11 +471,12 @@ found:
  * p = PHI(start, p + 1), and the loop goes on only if p + 1 is below a limit: p has no other bits than the start and the
  * limit. The addition can have the type of a byte.
  */
-static void range(int h)
+static int range(int h)		/* 1 if there is one */
 {
 	int p, k, e, start;
 	i32 a, b;
 	u16 m;
+	int some = 0;
 
 	for (p = bl[h].first; p && in[p].op == PHI; p = in[p].next) {
 		if (in[p].t != 'w' || in[p].mo != 2 || at[pool[in[p].x]] == at[pool[in[p].x + 2]] || in[p].ms)
@@ -498,16 +499,19 @@ static void range(int h)
 		for (m = 1; (i32)m < b; m = m << 1 | 1)
 			;
 		in[p].ms = m;
+		some = 1;
 	}
+	return some;
 }
 
-void ranges(void)
+int ranges(void)
 {
-	int i;
+	int i, some = 0;
 
 	for (i = 1; i <= nrpo; i++)
 		if (loopbody((int)rpo[i]))
-			range((int)rpo[i]);
+			some |= range((int)rpo[i]);
+	return some;
 }
 
 /* ---- All loops ---- */
@@ -537,7 +541,7 @@ void lasttests(void)
 	}
 }
 
-void loops(void)
+int loops(void)			/* the number of loops */
 {
 	int i, k, n = 0, deep;
 
@@ -546,7 +550,7 @@ void loops(void)
 		if (loopbody((int)rpo[i]))
 			heads[n++] = rpo[i];
 	if (n == 0)
-		return;
+		return 0;
 	for (deep = 9; deep > 0; deep--)
 		for (k = 0; k < n; k++) {
 			if ((int)bl[heads[k]].depth != deep && !(deep == 9 && bl[heads[k]].depth > 9) || nbl + 2 >= maxbl || !room(40) || !poolroom(60))
@@ -561,6 +565,7 @@ void loops(void)
 			invariants((int)heads[k]);
 			counters((int)heads[k]);
 		}
+	return n;
 }
 
 /* ---- The place of an addition ---- */

@@ -160,12 +160,13 @@ void function(char *name)
 	dominators();
 	promoteall();
 	improve();
-	ranges();
-	improve();
-	loops();
-	improve();
-	lasttests();
-	improve();
+	if (ranges())
+		improve();
+	if (loops()) {
+		improve();
+		lasttests();
+		improve();
+	}
 	sink();
 	leavessa();
 	findorder();
