@@ -23,6 +23,11 @@ void putop(int c)
 	*op++ = c;
 }
 
+int linestart(void)		/* nothing is behind the last end of a line */
+{
+	return op == buffer || op[-1] == '\n';
+}
+
 void puttext(char *s)
 {
 	while (*s)

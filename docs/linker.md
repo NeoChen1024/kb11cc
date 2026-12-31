@@ -103,8 +103,8 @@ functions keep the frame of `csv`:
   returns to one, so the function of the base must do this for its caller.
 - A function that calls `setjmp`, or that has a line for the assembler.
 
-`longjmp` works over functions without a frame. A debugger does not see such a function in `bt`. So the kernel keeps the ABI at
-first.
+`longjmp` works over functions without a frame. A debugger that follows only the chain of `r5` does not see such a function. That
+of NeoPDP calculates the depth of the stack from the code. The kernel keeps the ABI at first.
 
 **[measured]** 2026-12-31, on the RTL model of the core, for the programs of [`design.md`](design.md) with the same libraries.
 The speed is against `cc -O`:

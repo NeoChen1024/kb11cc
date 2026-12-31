@@ -126,6 +126,7 @@ void tables(void)
 	nsl = nshared;
 	nval = 0;
 	nfree = 0;
+	srcline = firstline = 0;
 }
 
 /* A new instruction that is in no block. */
@@ -142,7 +143,21 @@ int newins(int op, int t)
 	in[n] = nothing;
 	in[n].op = op;
 	in[n].t = t;
+	if (lines)
+		lines[n] = srcline;
 	return n;
+}
+
+/* With -g, the numbers of the lines are in a table of their own. So the instructions, and the text, are the same as without it. */
+u16 *lines, srcline, firstline;
+
+void readline(void)
+{
+	if (lines == 0)
+		lines = (u16 *)table(maxin, 2);
+	srcline = num();
+	if (firstline == 0)
+		firstline = srcline;
 }
 
 int newblk(void)

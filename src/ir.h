@@ -114,6 +114,9 @@ char *work_(int n, int size);	/* memory for a part of the pass */
 char *zeros(int n, int size);	/* the same, and all bytes are 0 */
 unsigned workmark(void);
 void workfree(unsigned mark);
+extern u16 *lines;		/* X_LINE of each instruction, or 0 if the input has none */
+extern u16 srcline, firstline;	/* that of the next instruction, and that of the function */
+void readline(void);
 int newins(int op, int t);
 int newblk(void);
 int nsucc(int b);

@@ -75,6 +75,9 @@ void readfunction(char *name)
 			readentries();
 			ended = 1;
 			continue;
+		case X_LINE:
+			readline();
+			continue;
 		case X_LABEL:
 			n = labelblock(num());
 			if (!ended)
@@ -103,6 +106,7 @@ void readfunction(char *name)
 			ended = 1;
 	}
 end:
+	srcline = 0;
 	workfree(mark);
 	lengths();
 }

@@ -25,6 +25,7 @@ static char *loops;		/* the number of loops around each of them, up to 2 */
 #define NPLACES 512
 static u16 *places;		/* the lines of the labels LM */
 static small *jump;		/* the number of the new label to which the line jumps, or 0 */
+static u16 *marks;		/* of the lines of the source (`/#`), or 0 if there are none */
 static int nlines, nlabels, nends, first;	/* first: the new labels of the functions before this one */
 
 static char *code(char *s)	/* behind the labels */
@@ -187,10 +188,13 @@ static void merge(void)
 static void print(void)
 {
 	int n;
+	u16 shown = 0;
 
 	for (n = 1; n <= nlines; n++) {
 		if (line[n] == 0)
 			continue;
+		if (marks && marks[n] != shown)
+			printf("/#%u\n", shown = marks[n]);
 		if (target[n])
 			printf("LY%d:", first + target[n]);
 		if (jump[n])
@@ -207,6 +211,7 @@ void tails(void)
 	int used = 0, n, data = 0, depth = 0;
 	char *s, *p;
 	unsigned h;
+	u16 mark = 0;
 
 	if (text == 0) {
 		text = table(MAXTEXT, 1);
@@ -228,6 +233,12 @@ void tails(void)
 		}
 		if (*p == 0)
 			continue;
+		if (*p == '/' && p[1] == '#') {
+			if (marks == 0)
+				marks = (u16 *)table(MAXLINES, 2);
+			mark = atoi(p + 2);
+			continue;
+		}
 		n = strlen(p) + 1;
 		if (used + n > MAXTEXT || nlines >= MAXLINES - 1) {
 			/* too large: as it is */
@@ -241,6 +252,8 @@ void tails(void)
 		s = strcpy(text + used, p);
 		used += n;
 		line[++nlines] = s;
+		if (marks)
+			marks[nlines] = mark;
 		target[nlines] = jump[nlines] = 0;
 		for (; *s == 'L' && s[1] == 'M' && strchr(s, ':'); s = strchr(s, ':') + 1)
 			places[atoi(s + 2) & NPLACES - 1] = nlines;

@@ -221,15 +221,34 @@ static void go(int m, u16 at)
 	goback(mod[m].at + at);
 }
 
-/* The size of an object, or the end of a function */
+/* The next item is the file of the lines of a function. */
+static int isfile(i32 end)
+{
+	if (place() >= end)
+		return 0;
+	if (next() == X_FILE)
+		return 1;
+	ip--;
+	return 0;
+}
+
+/* The size of an object, or the end of a function: then the result is the size of its lines, which -g gives */
 static u16 pass(int c, i32 end)
 {
 	u16 n = 0;
+	i32 here;
 
 	if (c == X_FUNC) {
-		while ((c = next()) != X_END)
+		while ((c = next()) != X_END) {
+			here = place();
 			skip(c);
-		return 0;
+			if (c == X_LINE)
+				n += (u16)(place() - here) + 1;
+		}
+		here = place();
+		while (isfile(end))
+			skip(X_FILE);
+		return n + (u16)(place() - here);
 	}
 	while (place() < end) {
 		c = next();
@@ -300,8 +319,8 @@ static void addmodule(i32 at, i32 len, int ov)
 		if (c == X_DATA)
 			pass(c, at + len);
 		else if (c == X_FUNC) {
-			pass(c, at + len);
-			size = place() - here;
+			size = pass(c, at + len);
+			size = place() - here - size;	/* so that the units are the same without -g */
 		}
 		if (c == X_COMMON) {
 			if (d->flags & DEFINED && !(d->kind & COMMON_) || size == 0)
@@ -850,12 +869,14 @@ static void writeone(int n)
 	putname(s);
 	if (c == X_ZERO)
 		putnum(num());
-	else if (c == X_FUNC)
+	else if (c == X_FUNC) {
 		do {
 			c = next();
 			copyitem(c);
 		} while (c != X_END);
-	else
+		while (isfile(end))
+			copyitem(X_FILE);
+	} else
 		while (place() < end && (c = next()) >= X_BYTES && c <= X_SKIP)
 			copyitem(c);
 }

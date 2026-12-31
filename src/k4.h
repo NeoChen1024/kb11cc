@@ -54,6 +54,7 @@ struct mi {
 };
 extern struct mi *mi;
 extern int nmi;
+extern u16 *mline;		/* the line of each one, or 0 */
 extern u16 *mfirst, *mlast;	/* of each block */
 
 #define VREG 16

@@ -37,6 +37,7 @@ static int ownabi;		/* no frames of csv */
 static int profile;
 static int second;		/* -lto: the objects also have the output of the front end, for kld */
 static int old;			/* the C of before C89 */
+static int debugging;		/* -g: a table of the lines of the source */
 static int written;		/* each access to the memory stays, as if all of it was volatile */
 static int simpler;		/* the optimizer: 1: large functions without variables in registers, 2: none in pieces */
 static int cutting;		/* for tests: all functions in pieces */
@@ -169,6 +170,8 @@ static int pass(char *name, char *in, char *out)
 		add("-trad");
 	if (written && strcmp(name, "k1") == 0)
 		add("-vol");
+	if (debugging && strcmp(name, "k1") == 0)
+		add("-g");
 	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
 		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)
@@ -238,6 +241,8 @@ static int compile(char *file, int last, char *output)
 	nargs = 0;
 	add(join(passes, "kas"));
 	add("-u");
+	if (debugging && kind(file) == 'c')
+		add("-g");
 	add("-o");
 	o = last == 'c' && output ? output : suffix(file, ".o");
 	add(o);
@@ -356,7 +361,10 @@ static void arguments(int argc, char **argv)
 		case 'O':
 			optimize = s[2] ? s[2] - '0' : 2;
 			break;
-		case 'd': case 'g': case 'w':
+		case 'g':
+			debugging = 1;
+			break;
+		case 'd': case 'w':
 			break;
 		case 's':
 			if (strcmp(s, "-size") == 0)

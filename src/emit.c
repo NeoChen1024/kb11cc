@@ -691,6 +691,21 @@ static int byconstant(struct mi *i)	/* I_ADD and I_SUB: 1 if there is a better i
 	return 0;
 }
 
+/*
+ * A line of the source, for kas -g. It must be a line of its own, but a label must not: tails.c looks at both. So the mark waits if
+ * a label is there already.
+ */
+static u16 shown;
+
+static void mark(u16 n)
+{
+	if (n && n != shown && linestart()) {
+		puttext("/#");
+		digits(shown = n);
+		putop('\n');
+	}
+}
+
 static void put(int n)
 {
 	struct mi *i = &mi[n], *p_ = &mi[i->prev];
@@ -1027,7 +1042,9 @@ void emit(char *name)
 	putop(X_TEXT);
 	putop(reach[1]);
 	puttext(".text\n");
+	shown = 0;
 	if (name) {
+		mark(firstline);
 		fnumber = number;
 		frameless();
 		enter(name);
@@ -1054,6 +1071,8 @@ void emit(char *name)
 	}
 	for (depth = 0; k < norder; k++) {
 		b = order_[k];
+		if (mline && mfirst[b])
+			mark(mline[mfirst[b]]);
 		if ((int)bl[b].depth != depth)
 			/* for tails.c. Labels can be in front of this. */
 			say("\n=%\n", depth = bl[b].depth);
@@ -1064,8 +1083,11 @@ void emit(char *name)
 			}
 		if (start[b] == 0)
 			say("LM%:", base + b);
-		for (n = mfirst[b]; n; n = mi[n].next)
+		for (n = mfirst[b]; n; n = mi[n].next) {
+			if (mline)
+				mark(mline[n]);
 			put(n);
+		}
 	}
 	if (targets && !isout(pool[targets + 1]))
 		stubs(targets, 2);

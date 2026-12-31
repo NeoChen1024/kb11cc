@@ -134,7 +134,7 @@ A loop gets a second copy of its test before the loop only if the test is small.
 | `src/k2.h`, `read2.c`, `change.c`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
 | `src/k4.h`, `read4.c`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
 | `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
-| `src/kas.c` | The assembler |
+| `src/kas.c` | The assembler. It also makes the table of the lines for `-g` ([`debug.md`](debug.md)) |
 | `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | The linker: the options with the first pass and the addresses, the files that it reads, and the second pass with the output |
 | `klto.c`, `ldlto.c` | The optimization of a program: `klto` selects the functions and writes the units, and `ldlto.c` of `kld` compiles them |
 | `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones, `random_cpp.py` random macros, and `random_s.py` random files for the assembler |

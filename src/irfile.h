@@ -25,8 +25,17 @@ enum {
 	X_FUNC, X_TEXT, X_SEES, X_COMMON, X_ZERO, X_DATA, X_BYTES, X_WORDS, X_ADDRESS, X_SKIP,
 	X_OWN,			/* as X_SEES, but no function in this file needs the frame of csv because of it */
 	X_HSB,			/* half of the 17 bits of a - b */
+	X_LINE,			/* -g: the next instructions are of this line, see LINEBITS */
+	X_FILE,			/* behind a function: a file of its lines */
 	X_EOF = 255
 };
+
+/*
+ * A line of the source has 14 bits. The 2 bits above it are the number of the X_FILE behind the function. Only the front end and the
+ * debugger need to know this. 0: no line.
+ */
+#define LINEBITS 14
+#define LINEFILES 4
 
 /* The first byte of an address: the kind, what follows, and its number if that is below 15. */
 enum { X_S, X_P, X_G, X_V };
@@ -43,6 +52,7 @@ void putop(int c);		/* one byte of the output: out.c or xout.c */
 extern FILE *xout;		/* xout.c: the file that gets the items */
 void flushout(void);		/* out.c */
 void puttext(char *s);
+int linestart(void);
 
 /* irout.c */
 extern char xcodes[];

@@ -91,7 +91,7 @@ int nextlabel(void)
 	u8 *start;
 	int c, l;
 
-	while ((c = next()) == X_BETWEEN)
+	while ((c = next()) == X_BETWEEN || c == X_LINE)
 		skip(c);
 	start = ip - 1;
 	l = c == X_LABEL ? num() : 0;
@@ -117,7 +117,7 @@ static char *parts[] = {"na", "an", "na", "an", "nnn", "nnn", "nnn", "nnn", "nnn
 	"nn", "nn", "nn", "nnn", "n", "nsn", "nnn", "cnnnn", "n",
 	"nn", "nnn", "nd", "na", "aan", "an", "cnn", "an", "nnn", "an", "n", "n", "t",
 	"n", "nn", "nnc", "nn", "nn", "nn", "",
-	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n", "s", "nnn"};
+	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n", "s", "nnn", "n", "f"};
 void (*onname)(), (*onasm)();
 
 void skip(int c)
@@ -147,6 +147,9 @@ void skip(int c)
 			s = name_();
 			if (onname)
 				(*onname)(s, c);
+			break;
+		case 'f':
+			name_();
 			break;
 		case 't':
 			s = name_();

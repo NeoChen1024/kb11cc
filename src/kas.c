@@ -28,6 +28,8 @@ enum {
 
 /* Tokens: a character, or one of these */
 #define NUMBER 1		/* its value follows */
+#define LINE 2			/* -g: the line of the source for the next instructions follows */
+#define NAME 3			/* and the characters of the name of its file, and -1 */
 #define END 4
 #define START 5			/* of a file: the characters of its name and -1 follow */
 #define SHL 035
@@ -335,6 +337,31 @@ static int inquotes(void)	/* a character of a string or behind a quote */
 	return c;
 }
 
+/*
+ * With -g, two comments of the compiler are more than that: `/#NUMBER` is the line of the source for the next instructions, and
+ * `/#"NAME"` behind a function is the file of these lines. The result is the next character.
+ */
+static int debugging;
+
+static int linemark(void)
+{
+	int c = character();
+	u16 n = 0;
+
+	if (c == '"') {
+		put(NAME);
+		while ((c = character()) != '"' && c != '\n' && c != END)
+			put(c);
+		put(-1);
+	} else if (c >= '0' && c <= '9') {
+		for (; c >= '0' && c <= '9'; c = character())
+			n = n * 10 + c - '0';
+		put(LINE);
+		put((int)n);
+	}
+	return c;
+}
+
 static int lex(void)
 {
 	int c, t;
@@ -365,12 +392,14 @@ static int lex(void)
 			t = digits(c);
 			break;
 		case C_COMMENT:
-			do
+			c = character();
+			if (c == '#' && debugging)
+				c = linemark();
+			while (c != '\n' && c != END)
 				if ((c = *ip++) == 0) {
 					ip--;
 					c = character();
 				}
-			while (c != '\n' && c != END);
 			t = c;
 			break;
 		case C_QUOTE:
@@ -409,9 +438,13 @@ static int lex(void)
 	}
 }
 
+static void sourceline(u16 n);
+static char *sourcefile(void);
+
 static void next(void)
 {
 	int c, n;
+	char *s;
 
 	if (saved) {
 		tok = saved;
@@ -433,13 +466,19 @@ static void next(void)
 			number = get();
 			return;
 		}
-		if (tok != START)
+		if (tok == LINE) {
+			sourceline((u16)get());
+			continue;
+		}
+		if (tok != START && tok != NAME)
 			return;
+		s = tok == NAME ? sourcefile() : file;
 		for (n = 0; (c = get()) >= 0; )
 			if (n < (int)sizeof file - 1)
-				file[n++] = c;
-		file[n] = 0;
-		line = 1;
+				s[n++] = c;
+		s[n] = 0;
+		if (tok == START)
+			line = 1;
 	}
 }
 
@@ -465,12 +504,109 @@ static void flush(struct stream *s)
 	s->n = 0;
 }
 
+static void byte(struct stream *s, int c)
+{
+	if (s->n == sizeof s->buf)
+		flush(s);
+	s->buf[s->n++] = c;
+}
+
 static void word(struct stream *s, int w)
 {
 	if (s->n == sizeof s->buf)
 		flush(s);
 	s->buf[s->n++] = w;
 	s->buf[s->n++] = w >> 8;
+}
+
+/* ---- The lines of the source (docs/debug.md) ---- */
+
+#define L_CODE 1		/* the codes of the table: the address and the line of the next instructions */
+#define L_FUNCTION 2		/* the address behind a function */
+#define L_FILE 3		/* the name of a file of this function */
+#define L_SHORT 16		/* from here on: L_MOST words more than the last address, and L_BACK lines back or more */
+#define L_BACK 3
+#define L_LINES 10
+#define L_WORDS 24
+static struct stream table;
+static u16 lastplace, lastline, newplace, newline;	/* what the table has, and what it gets next */
+#define FILES 4
+static char names[2][FILES][sizeof file];		/* of the last function in the table, and of this one */
+static int nnames;		/* of this one, if its end was there */
+
+static u16 textplace(void)
+{
+	return dot->type == T_TEXT ? dot->value : segment[0];
+}
+
+static void tableword(int code, u16 w)
+{
+	if (code)
+		byte(&table, code);
+	byte(&table, (int)w);
+	byte(&table, w >> 8);
+}
+
+static void putline(void)
+{
+	u16 words = newplace - lastplace >> 1, lines = newline - lastline + L_BACK;
+
+	if (newline == 0 || newline == lastline)
+		return;
+	if (words < L_WORDS && lines < L_LINES)
+		byte(&table, L_SHORT + words * L_LINES + lines);
+	else {
+		tableword(L_CODE, newplace);
+		tableword(0, newline);
+	}
+	lastplace = newplace;
+	lastline = newline;
+	newline = 0;
+}
+
+static void putfiles(void)
+{
+	int k;
+	char *s;
+
+	/* a function has the files of the one before it, if the table has none for it */
+	for (k = 0; k < nnames && strcmp(names[0][k], names[1][k]) == 0; k++)
+		;
+	if (k < nnames || k < FILES && names[0][k][0])
+		for (k = 0; k < nnames; k++) {
+			byte(&table, L_FILE);
+			s = names[1][k];
+			do
+				byte(&table, *s);
+			while (*s++);
+		}
+	memcpy((char *)names[0], (char *)names[1], sizeof names[0]);
+	memset((char *)names[1], 0, sizeof names[1]);
+	nnames = 0;
+}
+
+static void sourceline(u16 n)
+{
+	if (pass != 1)
+		return;
+	if (nnames)
+		putfiles();
+	if (newline && textplace() != newplace)
+		putline();
+	newplace = textplace();
+	newline = n;
+}
+
+/* The place for the name of a file. The first one is at the end of the function. */
+static char *sourcefile(void)
+{
+	if (pass == 1 && nnames == 0) {
+		putline();
+		tableword(L_FUNCTION, textplace());
+		lastplace = textplace();
+		lastline = 0;
+	}
+	return names[1][pass == 1 && nnames < FILES ? nnames++ : FILES - 1];
 }
 
 static struct sym *external;	/* of the last expression: the symbol of another file */
@@ -1198,6 +1334,16 @@ static void relocate(u8 *type, u16 *value)	/* data and bss come behind the text 
 		*value += segment[2];
 }
 
+static i32 namesize(void)
+{
+	i32 n = 4;
+	int k;
+
+	for (k = nfixed; k < nsyms; k++)
+		n += strlen(SYM(k)->name) + 1;
+	return n;
+}
+
 static void symbols(void)
 {
 	struct stream *s = &text;
@@ -1218,18 +1364,39 @@ static void symbols(void)
 	word(s, (int)at);
 	for (k = nfixed; k < nsyms; k++)
 		for (t = SYM(k)->name; ; t++) {
-			if (s->n == sizeof s->buf)
-				flush(s);
-			s->buf[s->n++] = *t;
+			byte(s, *t);
 			if (*t == 0)
 				break;
 		}
-	if (at & 1) {
-		if (s->n == sizeof s->buf)
-			flush(s);
-		s->buf[s->n++] = 0;
-	}
+	if (at & 1)
+		byte(s, 0);
 	flush(s);
+}
+
+/* The table of the lines behind the names: the head is that of all parts there (docs/linker.md), and kld changes the first two words. */
+static void lines(i32 at)
+{
+	i32 n;
+
+	if (nnames)
+		putfiles();
+	flush(&table);
+	n = table.at - at - 12;
+	if (n == 0)
+		return;
+	byte(&table, 0);
+	if ((n & 1) == 0)
+		byte(&table, 0);
+	flush(&table);
+	n = table.at - at - 8;
+	table.at = at;
+	word(&table, 'k' | 'l' << 8);
+	word(&table, 'i' | 'n' << 8);
+	word(&table, (int)(n >> 16));
+	word(&table, (int)n);
+	word(&table, 0);
+	word(&table, 0);
+	flush(&table);
 }
 
 static void leave(void)
@@ -1323,12 +1490,15 @@ int main(int argc, char **argv)
 	static char *nofiles[] = { "-", 0 };
 	struct sym *s;
 	int k, umask_;
+	i32 at;
 
 	for (k = 1; k < argc && argv[k][0] == '-' && strcmp(argv[k], "--"); k++)
 		if (argv[k][1] == 0 || argv[k][1] == 'u')
 			undefined = T_EXT;
 		else if (argv[k][1] == 'V')
 			overlay = 1;
+		else if (argv[k][1] == 'g')
+			debugging = 1;
 		else if (argv[k][1] == 'o' && k + 1 < argc)
 			output = argv[++k];
 		else
@@ -1386,6 +1556,8 @@ int main(int argc, char **argv)
 	data.at = 16 + (i32)sizes[0];
 	textrel.at = data.at + sizes[1];
 	datarel.at = textrel.at + sizes[0];
+	at = datarel.at + sizes[1] + 8 * (nsyms - nfixed) + (namesize() + 1 & ~1);
+	table.at = at + 12;
 	word(&text, 0407);
 	for (k = 0; k < 3; k++)
 		word(&text, (int)sizes[k]);
@@ -1400,6 +1572,7 @@ int main(int argc, char **argv)
 	flush(&datarel);
 	text.at = datarel.at;
 	symbols();
+	lines(at);
 	if (!failed) {
 		umask_ = umask(0);
 		umask(umask_);

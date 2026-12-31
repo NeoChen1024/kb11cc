@@ -17,8 +17,11 @@ char *strbuf;
 static int c = '\n';		/* the next character */
 static int line = 1;
 static char file[80];
+int tokline;
+int debugging;
+struct name *source;		/* the file of the line, or 0: see sourcename() */
 static int peeked;		/* a token after this one is known */
-static struct { int tok; struct name *name; i32 val; struct type *type; } ahead;
+static struct { int tok, line; struct name *name; i32 val; struct type *type; } ahead;
 
 /* ---- The memory ---- */
 
@@ -167,6 +170,13 @@ struct name *intern(char *s, int n)
 	return p;
 }
 
+struct name *sourcename(void)
+{
+	if (source == 0)
+		source = intern(file, (int)strlen(file));
+	return source;
+}
+
 static char *words[] = {
 	"asm", "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
 	"for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct",
@@ -219,6 +229,7 @@ static void directive(void)
 				get();
 			}
 			file[i] = 0;
+			source = 0;
 		}
 		line = n;
 		while (c != '\n' && c != EOF)
@@ -433,6 +444,7 @@ static int lex(void)
 			break;
 		get();
 	}
+	tokline = line;
 	if (c == EOF)
 		return T_EOF;
 	if (isletter(c)) {
@@ -529,6 +541,7 @@ void next(void)
 		peeked = 0;
 		tok = ahead.tok;
 		tokname = ahead.name;
+		tokline = ahead.line;
 		tokval = ahead.val;
 		toktype = ahead.type;
 		return;
@@ -540,15 +553,17 @@ void next(void)
 int peek(void)
 {
 	struct name *n = tokname;
-	int t = tok;
+	int t = tok, l = tokline;
 
 	if (!peeked) {
 		ahead.tok = lex();
+		ahead.line = tokline;
 		ahead.name = tokname;
 		ahead.val = tokval;
 		ahead.type = toktype;
 		peeked = 1;
 		tokname = n;
+		tokline = l;
 		tok = t;
 	}
 	return ahead.tok;

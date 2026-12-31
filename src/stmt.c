@@ -67,14 +67,18 @@ static void loop(int again, int end)
 	continueto = c;
 }
 
+static int closing;		/* the line of the last } */
+
 static void block(void)
 {
 	enter();
 	while (tok != '}' && tok != T_EOF)
-		if (isdecl() && !(tok == T_NAME && peek() == ':'))
+		if (isdecl() && !(tok == T_NAME && peek() == ':')) {
+			genline(tokline);
 			localdecl();
-		else
+		} else
 			statement();
+	closing = tokline;
 	need('}');
 	leave();
 }
@@ -91,7 +95,7 @@ static void bottom(struct node *test, int top, int work, int end)
 static void forloop(void)
 {
 	struct node *test = 0, *step = 0;
-	int top = newlabel(), work = newlabel(), again = newlabel(), end = newlabel();
+	int top = newlabel(), work = newlabel(), again = newlabel(), end = newlabel(), line = tokline;
 
 	need('(');
 	enter();
@@ -117,6 +121,7 @@ static void forloop(void)
 	loop(again, end);
 	jump(again);
 	label(again);
+	genline(line);
 	if (step)
 		genvoid(step);
 	bottom(test, top, work, end);
@@ -171,7 +176,7 @@ static struct swcase *sorted(struct swcase *p)
 static void switchstatement(void)
 {
 	struct swcase *outer = cases, *p;
-	int o = other, i = inswitch, b = breakto, v, n = 0, table = newlabel(), end = newlabel();
+	int o = other, i = inswitch, b = breakto, v, n = 0, table = newlabel(), end = newlabel(), line = tokline;
 	struct node *e = condition();
 	int wide = inlong;
 
@@ -189,6 +194,7 @@ static void switchstatement(void)
 	statement();
 	jump(end);
 	label(table);
+	genline(line);
 	for (p = cases; p; p = p->next)
 		n++;
 	if (inlong) {
@@ -208,7 +214,7 @@ static void switchstatement(void)
 
 static void onestatement(void)
 {
-	int a, b, c, again;
+	int a, b, c, again, line = tokline;
 	struct node *n;
 	struct swcase *p, *q;
 	struct name *name;
@@ -256,6 +262,7 @@ static void onestatement(void)
 		loop(again, c);
 		jump(again);
 		label(again);
+		genline(line);
 		bottom(n, a, b, c);
 		label(c);
 		return;
@@ -267,9 +274,11 @@ static void onestatement(void)
 		jump(a);
 		label(a);
 		loop(b, c);
+		line = tokline;
 		need(T_WHILE);
 		jump(b);
 		label(b);
+		genline(line);
 		gencond(condition(), a, c);
 		label(c);
 		need(';');
@@ -363,6 +372,7 @@ static void statement(void)
 
 	between(++depth, loops);
 	mark(&m);
+	genline(tokline);
 	onestatement();
 	release(&m);
 	depth--;
@@ -377,6 +387,7 @@ void body(struct type *t)
 	breakto = continueto = inswitch = depth = loops = 0;
 	need('{');
 	block();
+	genline(closing);
 	genreturn((struct node *)0);
 	for (p = labels; p; p = p->next)
 		if ((p->flags & F_DEFINED) == 0)
@@ -398,6 +409,8 @@ int main(int argc, char **argv)
 			traditional = 1;
 		else if (strcmp(argv[c], "-vol") == 0)
 			written = 1;
+		else if (strcmp(argv[c], "-g") == 0)
+			debugging = 1;
 	strbuf = strings;
 	xout = stdout;
 	data = tmpfile();

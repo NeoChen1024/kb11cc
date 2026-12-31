@@ -25,7 +25,7 @@ static int keep;			/* -r is an option, not only the consequence of an error */
 static int forms = 1;			/* all objects have a second form (docs/linker.md) */
 int errors;
 static int leaves = 4;			/* the exit code of a fatal error */
-static char *output = "l.out";
+char *output = "l.out";
 static int entry = -1;
 
 static u16 tsize, dsize, bsize;		/* the sizes until now */
@@ -491,15 +491,15 @@ static void newoverlay(void)
 	within = 1;
 }
 
-/* The second forms of all files go behind the output. */
-static void allforms(char **p)
+/* What all files have behind their names goes behind the output. */
+static void allparts(char **p)
 {
 	char *s;
 
 	while ((s = *p++) != 0)
 		if (*s != '-') {
 			openfile(s, 2);
-			copyforms((i32)0);
+			copyparts((i32)0, forms);
 			closefile();
 		} else
 			while (*++s && *s != 'L')
@@ -652,8 +652,9 @@ int main(int argc, char **argv)
 		for (k = 0; k < nsym; k++)
 			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
 	outend(&h, noverlays ? ovhead : (u16 *)0);
-	if (keep && forms && !sflag)
-		allforms(argv + 1);
+	endlines(&h, noverlays ? ovhead : (u16 *)0);
+	if (keep && !sflag)
+		allparts(argv + 1);
 	if (strcmp(output, "l.out") == 0) {
 		if (rename("l.out", "a.out") < 0)
 			error(FATAL, "cannot move l.out to a.out");

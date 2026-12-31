@@ -50,7 +50,8 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `a SYMBOL N` | An address: the symbol plus N |
 | `z N` | N bytes of zeros |
 | `F SYMBOL` | A function up to `E` |
-| `T N` | The text of a function for the assembler, from `k4`, up to a line with only `=`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines |
+| `T N` | The text of a function for the assembler, from `k4`, up to a line with only `=`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines, and a line `/#N` is as `ln` |
+| `f NAME` | Behind a function, with `-g`: a file of its lines. The first one has the number 0 |
 
 ## Items of a function
 
@@ -78,6 +79,7 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `cg TYPE v NAME N`, `ci TYPE v v N` | Call a function, or the function at an address, with N bytes of arguments. TYPE is `v` without a result, and `m` gives the address of a structure |
 | `rt TYPE v`, `rm A N` | Return a value, nothing (`rt v 0`), or a structure |
 | `as TEXT` | A line for the assembler, from `asm()` |
+| `ln LINE FILE` | With `-g`: the next instructions are of this line. FILE is the number of an `f` behind the function, and is not there if it is 0 ([`debug.md`](debug.md)). It is one number in the file: LINE + 16384 × FILE |
 | `n DEPTH LOOPS` | From the front end, between two statements: the number of statements and of loops around this place. No value is in use here |
 
 An access with `!` after its name is `volatile`.

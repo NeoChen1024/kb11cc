@@ -618,6 +618,167 @@ def whole(options):
     return one, [(w, n) for w in WAYS for n in (None, "main", "one", "two", "lib1", "lib2", "plain")]
 
 
+# ---- The lines of the source ----
+
+# Each call of `where` prints its line and its return address. All calls have different code behind them, so that no two become one.
+LINES = {
+    "main": """extern int two(), more(); int total;
+#define W where(__LINE__)
+static int small(n) { return n + 3; }
+int loop(n)
+int n;
+{
+	int i, k = W;
+
+	for (i = W; i < 100 && W; i += W)
+		total += W;
+	while (n-- > 0) {
+		if (n & 1)
+			k ^= W;
+		else
+			k = small(W) +
+			    small(n);
+		do
+			k += W;
+		while (W < 0);
+	}
+	switch (k & 3) {
+	case 0: total ^= W; break;
+	case 1:
+		k -= W;
+	default:
+		k |= W;
+	}
+	return W;
+}
+main() { loop(3); two(4); more(2);
+	total = total * W;
+	exit(W & 0);
+}""",
+    "two": """#define W where(__LINE__)
+int common; static int own(n) { common += n;
+	if (n > 99) own(n - 1);
+	return W + n; }
+int two(n) { register int i;
+# line 300 "two.y"
+	for (i = 0; i < n; i++) {
+		common -= own(i);
+		common ^= W;
+	}
+# line 6 "two.c"
+	return W * 2;
+}""",
+    "more": "int more(n) {\n\n\n\tif (n)\n\t\tmore(n - 1);\n\treturn where(__LINE__); }",
+}
+WHERE = """.globl _where, _printf\n.text
+_where: mov (sp),-(sp); mov 4(sp),-(sp); mov $1f,-(sp); jsr pc,_printf; add $6,sp; mov 2(sp),r0; rts pc
+.data\n1: <%d %o\\n\\0>\n"""
+
+
+def linetable(program):
+    """The entries (overlay, address, file, line) of PROGRAM.kdbg (docs/debug.md)."""
+    code, table = program.read_bytes(), Path(f"{program}.kdbg").read_bytes()
+    word = lambda b, k: b[k] | b[k + 1] << 8
+    sizes = [word(code, k) for k in range(2, 48, 2)]
+    start = 48 if code[0] & 0o20 else 16
+    size = sizes[0] + (sum(sizes[8:]) if start == 48 else 0)
+    total = sum(word(code, start + k) for k in range(0, size, 2)) & 0xFFFFFFFF
+    assert table[:6] == b"kdbg\1\0" and [word(table, k) for k in (6, 8, 10)] == sizes[:3]
+    assert word(table, 12) << 16 | word(table, 14) == total, "the sum"
+    entries, k = [], 16
+    while k < len(table):
+        k += k & 1
+        assert table[k : k + 4] == b"klin"
+        end = k + 8 + (word(table, k + 4) << 16 | word(table, k + 6))
+        overlay, base = word(table, k + 8), word(table, k + 10)
+        k += 12
+        at = line = 0
+        files, new, lines = [], [], []
+        while k <= end:
+            c = table[k] if k < end else 0
+            if c != 3 and lines and lines[-1][1] == 0:
+                files = new or files
+                entries += [(overlay, base + a, files[n >> 14] if n else None, n & 0x3FFF) for a, n in lines]
+                new, lines = [], []
+            k += 1
+            if c == 1:
+                at, line = word(table, k), word(table, k + 2)
+                k += 4
+            elif c == 2:
+                at, line = word(table, k), 0
+                k += 2
+            elif c == 3:
+                last = table.index(0, k)
+                new.append(table[k:last].decode())
+                k = last + 1
+            elif c:
+                at, line = at + (c - 16) // 10 * 2, line + (c - 16) % 10 - 3 & 0xFFFF
+            if c and c != 3:
+                lines.append((at, line))
+        k = end
+    return sorted(entries, key=lambda e: e[:2])
+
+
+@Part("lines")
+def lines(options):
+    """-g changes nothing but the table, and each return address of a call has the line of this call."""
+
+    def same(where, file, level):
+        out = []
+        for option in [], ["-g"]:
+            old = [] if file == ["modern.c"] else ["-trad"]
+            r = kb11cc(where, *level.split(), *option, *old, "-i", "-o", "p", *file)
+            if r.returncode:
+                return (r.stdout + r.stderr).decode()[:500]
+            code = (where / "p").read_bytes()
+            sizes = int.from_bytes(code[2:4], "little") + int.from_bytes(code[4:6], "little")
+            out.append(code[: 48 + sizes + sum(code[k] + code[k + 1] * 256 for k in range(18, 48, 2)) if code[0] & 16 else 16 + sizes])
+        # the length of the names is in the head: a unit of -lto has the number of the process
+        if out[0][:8] + out[0][10:] != out[1][:8] + out[1][10:]:
+            return "-g gives another program"
+
+    def one(job):
+        if isinstance(job[0], Path):
+            file, level = job
+            where = place(f"lines-{file.stem}{level.replace(' ', '')}")
+            shutil.copy(file, where)
+            return same(where, [file.name], level)
+        way, level = job
+        where = place(f"lines{ways.index(way)}{level.replace(' ', '')}")
+        for n, text in LINES.items():
+            (where / f"{n}.c").write_text(text)
+        (where / "w.s").write_text(WHERE)
+        if way == "-r":
+            for n in LINES:
+                kb11cc(where, *level.split(), "-g", "-trad", "-c", f"{n}.c")
+            r = run([BUILD / "kld", "-r", "-o", "all.o", *(f"{n}.o" for n in LINES)], where)
+            r = r if r.returncode else kb11cc(where, "-i", "-o", "p", "all.o", "w.s")
+            error = r.returncode and (r.stdout + r.stderr).decode()[:500]
+        else:
+            error = same(where, [f"{w}.c" if w in LINES else w for w in way.split()], level)
+        if error:
+            return error
+        guest(["cc", "-o", "old", *(f"{n}.c" for n in LINES), "w.s"], where)
+        old, calls = ([line.split() for line in guest([p], where).stdout.decode().splitlines()] for p in ("./old", "./p"))
+        table = linetable(where / "p")
+        if not calls or [n for n, _ in calls] != [n for n, _ in old]:
+            return f"{len(calls)} calls, and {len(old)} in the program from cc"
+        bad, seen = [], set()
+        for n, address in calls:
+            address = int(address, 8) - 2
+            before = [e for e in table if e[1] <= address and (e[0] != 0) == (address >= 8192)]
+            seen.add(before[-1][2] if before else None)
+            if not before or before[-1][3] != int(n):
+                bad.append((n, oct(address), before[-1:]))
+        if bad or seen != {"main.c", "two.c", "two.y", "more.c"}:
+            return f"{bad[:4]}, {seen}"
+
+    ways = ["main two more w.s", "main -Z two more -Y w.s", "-r"]
+    levels = ["-O0", "-O1", "-O", "-O -size", "-O -cut", "-O -lto"]
+    jobs = [(w, k) for w in ways for k in levels] + [(ways[0], "-O -priv")]
+    return one, jobs + [(f, k) for f in sorted((HERE / "c").glob("*.c")) for k in ("-O0", "-O", "-O -lto")]
+
+
 # As in the C library: a line for the assembler defines `fltused`, which each object with floating point needs. The usual object
 # fp.o needs conv.o, and a part of conv.o is in the optimized program already.
 FLOATING = {
@@ -705,8 +866,9 @@ def sizes(options):
 # ---- The compiler on 2.11BSD ----
 
 
-def generation(options, name, compiler):
-    """compiler(where, ARGUMENTS) compiles the compiler for 2.11BSD, and each pass gives the same output as on this computer."""
+def generation(options, name, compiler, table=()):
+    """compiler(where, ARGUMENTS) compiles the compiler for 2.11BSD, and each pass gives the same output as on this computer. `table` is
+    the option for a table of the lines."""
     where = place(name)
     for f in (HERE.parent / "src").iterdir():
         shutil.copy(f, where)
@@ -734,7 +896,7 @@ def generation(options, name, compiler):
         kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
         for p, before, after, option in PASSES:
             text, out = where / f"{name}.{before}", f"{name}.{after}"
-            option = [option] if option else ["-trad"] * (name == "c_old" and p == "k1")
+            option = [option] if option else [*table, *["-trad"] * (name == "c_old")] if p == "k1" else []
             with open(text) as f, open(text) as g:
                 here, there = run([BUILD / p, *option], where, stdin=f), guest([f"bin/{p}", *option], where, stdin=g)
             if here.returncode or there.returncode or here.stdout != there.stdout:
@@ -745,6 +907,10 @@ def generation(options, name, compiler):
                 there = objects(where, f"{name}.a", (["bin/kas"], guest))
                 if not there[0] == there[1] == there[2] or not isinstance(there[0], bytes):
                     return f"kas for {name}.c: not the same objects from as, kas here, and kas there"
+                if table:
+                    _, here, there = objects(where, f"{name}.a", ([BUILD / "kas", *table], run), (["bin/kas", *table], guest))[1:]
+                    if here != there or b"klin" not in here:
+                        return f"kas {table} for {name}.c: not the same objects here and there"
 
     return one, [*names, "r", *tests]
 
@@ -757,8 +923,8 @@ def native(options):
 
 @Part("compiled by itself")
 def itself(options):
-    """The compiler compiles itself."""
-    return generation(options, "itself", lambda where, *arguments: kb11cc(where, "-priv", *arguments))
+    """The compiler compiles itself. Its passes also have room for the lines."""
+    return generation(options, "itself", lambda where, *arguments: kb11cc(where, "-priv", *arguments), ("-g",))
 
 
 @Part("the command on 2.11BSD")

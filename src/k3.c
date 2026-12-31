@@ -794,6 +794,15 @@ static int defines(struct ins *i)
 
 static u16 sizes[MAXSLOT];
 static i32 start;		/* of the function in the input */
+static u16 srcline;		/* X_LINE of the next instruction */
+
+static u16 shown;		/* and that of the last one */
+
+static void mark(u16 n)		/* for kas -g */
+{
+	if (n != shown)
+		printf("/#%u\n", shown = n);
+}
 
 /* The next instruction, or 0 at the end. The one before it is not there any more. */
 static struct ins *nextins(void)
@@ -801,8 +810,11 @@ static struct ins *nextins(void)
 	int c;
 
 	release();
-	while ((c = next()) == X_SLOT || c == X_BETWEEN)
-		skip(c);
+	while ((c = next()) == X_SLOT || c == X_BETWEEN || c == X_LINE)
+		if (c == X_LINE)
+			srcline = num();
+		else
+			skip(c);
 	return c == X_END ? 0 : read_(c);
 }
 
@@ -813,6 +825,10 @@ static void function(char *name)
 	int n, k, c, dead = 0;
 
 	start = place();
+	shown = 0;
+	if (next() == X_LINE)
+		mark((u16)num());
+	goback(start);
 	printf(".text\n.even\n%s:", symbol(name, (int)strlen(name)));
 	argregs = INREGS(name);
 	printf("~~%s:", PLAINNAME(name));
@@ -835,7 +851,7 @@ static void function(char *name)
 			fatal("a function without an end");
 		if (c == X_END)
 			break;
-		if (c == X_BETWEEN) {
+		if (c == X_BETWEEN || c == X_LINE) {
 			skip(c);
 			continue;
 		}
@@ -889,6 +905,7 @@ static void function(char *name)
 			i->d = sizes[i->m->n];
 		if (dead)
 			continue;
+		mark(srcline);
 		k = defines(i);
 		if (k && i->d) {
 			place_(i->d, k);
@@ -957,6 +974,9 @@ int main(int argc, char **argv)
 		case X_FUNC:
 			s = name_();
 			function(strcpy(alloc((int)strlen(s) + 1), s));
+			break;
+		case X_FILE:
+			printf("/#\"%s\"\n", name_());
 			break;
 		case X_TEXT:		/* a function that k4 has finished */
 			floats |= *ip++;

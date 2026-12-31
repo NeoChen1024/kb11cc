@@ -181,6 +181,7 @@ static void rebase(int n)
 		i->mb -= vbase;
 }
 
+static u16 carried;		/* the line at the end of the last piece */
 static int callvalue[5], ncalls;	/* the value of each call that is a function in its place */
 
 void readfunction(char *name)
@@ -199,6 +200,8 @@ void readfunction(char *name)
 	openbody();
 	b = newblk();
 	if (piece) {
+		if (piece > 1)
+			srcline = firstline = carried;
 		small_ = outs = changed = 0;
 		b = bl[1].next = newblk();
 		for (n = 0; piece == 1 && n < NREG; n++)
@@ -217,6 +220,11 @@ void readfunction(char *name)
 		from = ip - 1;
 		if (cur->body == 0)
 			items++;
+		if (c == X_LINE) {
+			/* a function in the place of its call has the line of the call */
+			readline();
+			continue;
+		}
 		if (c == X_BETWEEN) {
 			skip(c);
 			if (piece && items == cut)
@@ -349,6 +357,8 @@ void readfunction(char *name)
 	} else if (small_)
 		closebody(name);
 	cur = 0;
+	carried = srcline;
+	srcline = 0;
 	workfree(mark);
 	lengths();
 }

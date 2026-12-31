@@ -1,7 +1,7 @@
 # The assembler
 
 `kas` takes the place of `as` of 2.11BSD. `kb11cc` and `kld -lto` use it. It has the options of `as`: `-u` (or `-`), `-V`, `-o`,
-and `--` for the standard input. The manual of 2.11BSD, `/usr/doc/2.10/assembler`, describes the language.
+and `--` for the standard input. With `-g`, it makes a table of the lines of the source from comments ([`debug.md`](debug.md)). The manual of 2.11BSD, `/usr/doc/2.10/assembler`, describes the language.
 
 With the same input, `kas` writes the same object as `as`, byte for byte. The tests compare both for random programs, and for
 the output of the compiler for its own files (`tests/random_s.py`, "assembler" and "on 2.11BSD" in `tests/run.py`).

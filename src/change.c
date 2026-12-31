@@ -32,6 +32,8 @@ void before(int at, int i)
 {
 	struct blk *b = &bl[in[at].blk];
 
+	if (lines)
+		lines[i] = lines[at];
 	in[i].blk = in[at].blk;
 	in[i].next = at;
 	in[i].prev = in[at].prev;
@@ -51,6 +53,8 @@ void after(int at, int i)
 {
 	struct blk *b = &bl[in[at].blk];
 
+	if (lines)
+		lines[i] = lines[at];
 	in[i].blk = in[at].blk;
 	in[i].prev = at;
 	in[i].next = in[at].next;

@@ -9,7 +9,6 @@
 struct out out[7];
 u16 atext, adata, abss;
 
-static int fd;
 static u8 outbuf[7][BUFFER / 2];
 static i32 namesize;			/* of the names of the symbols */
 static u16 written;			/* symbols */
@@ -27,8 +26,8 @@ static void flush(struct out *o)
 	int n = o->p - o->buf;
 
 	if (n) {
-		lseek(fd, (long)o->at, 0);
-		if (write(fd, (char *)o->buf, n) != n)
+		lseek(o->fd, (long)o->at, 0);
+		if (write(o->fd, (char *)o->buf, n) != n)
 			error(FATAL, "cannot write the output");
 		o->at += n;
 		o->p = o->buf;
@@ -64,9 +63,12 @@ void outplace(int k, i32 at)
 
 void outstart(char *name)
 {
-	fd = open(name, 1 | O_CREAT | O_TRUNC, 0666);
+	int k, fd = open(name, 1 | O_CREAT | O_TRUNC, 0666);
+
 	if (fd < 0)
 		error(FATAL, "cannot create output");
+	for (k = 0; k < 7; k++)
+		out[k].fd = fd;
 	namesize = 4;
 }
 
@@ -183,6 +185,122 @@ static void words(i32 from, i32 relocation, u16 n, u16 at, struct out *o, struct
 	}
 }
 
+/* ---- What is behind the names of an object ---- */
+
+/* The part at `here`. The code of the object is `text` bytes higher now. */
+static void copypart(struct out *o, i32 here, i32 len, int ov, u16 text)
+{
+	struct in *s = &in[TEXT];
+
+	outword(o, (u16)('k' | 'l' << 8));
+	outword(o, partkind);
+	outword(o, (u16)(len >> 16));
+	outword(o, (u16)len);
+	inseek(s, here);
+	if (partkind == LINES) {
+		inword(s);
+		outword(o, (u16)ov);
+		outword(o, (u16)(inword(s) + text));
+		len -= 4;
+	}
+	for (; len; len--) {
+		if (s->left == 0)
+			infill(s);
+		s->left--;
+		outbyte(o, *s->p++);
+	}
+}
+
+/* With -r, behind the names of the output. */
+void copyparts(i32 at, int forms)
+{
+	static u16 text;
+	struct out *o = &out[OTREL];
+	i32 here, len;
+
+	header(at);
+	for (here = firstpart(at, membersize, &len); here; here = nextpart(at, membersize, here + len, &len)) {
+		if (partkind == SECOND && !forms)
+			continue;
+		end += end & 1;
+		outplace(OTREL, end);
+		copypart(o, here, len, 0, text);
+		flush(o);
+		end += 8 + len;
+	}
+	text += head.text;
+}
+
+/*
+ * The lines of a program are in a file of their own, so that strip and install -s do not remove them (docs/debug.md). No program
+ * has a relocation: its buffer is free.
+ */
+static int lines = -1;
+
+static char *linename(void)
+{
+	char *s = strcmp(output, "l.out") ? output : "a.out", *q = malloc((unsigned)strlen(s) + 6);
+
+	if (q == 0)
+		error(FATAL, "no memory");
+	strcpy(q, s);
+	return strcat(q, ".kdbg");
+}
+
+static void copylines(i32 at)
+{
+	i32 here, len;
+
+	for (here = firstpart(at, membersize, &len); here; here = nextpart(at, membersize, here + len, &len)) {
+		if (partkind != LINES)
+			continue;
+		if (lines < 0) {
+			lines = open(linename(), 1 | O_CREAT | O_TRUNC, 0666);
+			if (lines < 0)
+				error(FATAL, "cannot create the file of the lines");
+			outplace(OTREL, (i32)16);
+			out[OTREL].fd = lines;
+		}
+		copypart(&out[OTREL], here, len, within ? overlay : 0, rtext);
+	}
+}
+
+/* The head: the sizes and the sum of the text, so that a debugger can see if the program is another one. */
+void endlines(struct header *h, u16 *overlays)
+{
+	struct out *o = &out[OTREL];
+	i32 n = h->text;
+	u32 sum = 0;
+	FILE *f;
+	int k;
+
+	if (lines < 0)
+		return;
+	flush(o);
+	f = fopen(output, "r");
+	if (f == 0)
+		error(FATAL, "cannot read the output");
+	fseek(f, overlays ? 48L : 16L, 0);
+	if (overlays)
+		for (k = 1; k <= MAXOV; k++)
+			n += overlays[k];
+	for (; n > 0; n -= 2) {
+		k = getc(f);
+		sum += (u16)(k | getc(f) << 8);
+	}
+	fclose(f);
+	o->at = 0;
+	outword(o, (u16)('k' | 'd' << 8));
+	outword(o, (u16)('b' | 'g' << 8));
+	outword(o, (u16)1);
+	outword(o, h->text);
+	outword(o, h->data);
+	outword(o, h->bss);
+	outword(o, (u16)(sum >> 16));
+	outword(o, (u16)sum);
+	flush(o);
+}
+
 /* The object at this place of the file. */
 void load(i32 at)
 {
@@ -227,34 +345,9 @@ void load(i32 at)
 	words(place, place + head.text + head.data, head.text, rtext, &out[within ? OOVERLAY : OTEXT], rflag ? &out[OTREL] : (struct out *)0);
 	place += head.text;
 	words(place, place + head.text + head.data, head.data, rdata, &out[ODATA], rflag ? &out[ODREL] : (struct out *)0);
+	if (!rflag)
+		copylines(at);
 	atext += head.text;
 	adata += head.data;
 	abss += head.bss;
-}
-
-/* With -r, the second forms go behind the names. */
-void copyforms(i32 at)
-{
-	struct out *o = &out[OTREL];
-	struct in *s = &in[TEXT];
-	i32 here, len, k;
-
-	header(at);
-	for (here = irplace(at, membersize, &len); here; here = irnext(at, membersize, here + len, &len)) {
-		end += end & 1;
-		outplace(OTREL, end);
-		outword(o, (u16)('k' | 'l' << 8));
-		outword(o, (u16)('t' | 'o' << 8));
-		outword(o, (u16)(len >> 16));
-		outword(o, (u16)len);
-		inseek(s, here);
-		for (k = len; k; k--) {
-			if (s->left == 0)
-				infill(s);
-			s->left--;
-			outbyte(o, *s->p++);
-		}
-		flush(o);
-		end += 8 + len;
-	}
 }

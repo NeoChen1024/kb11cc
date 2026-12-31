@@ -27,6 +27,14 @@ static void address(struct ins *i)
 		putaddress(i->mk, s, i->mk == 'v' ? value((int)i->mb) : (int)i->mb, i->mo, 0);
 }
 
+static void newline(u16 n)
+{
+	if (n && n != srcline) {
+		putop(X_LINE);
+		putnum((int)(srcline = n));
+	}
+}
+
 static void instruction(int n)
 {
 	struct ins *i = &in[n];
@@ -168,6 +176,8 @@ void writefunction(char *name)
 		putop(X_FUNC);
 		putname(name);
 	}
+	srcline = 0;
+	newline(firstline);
 	for (n = 1; n < nsl; n++)
 		sl[n].fl &= ~NAMED;
 	for (n = 1; n < nin; n++) {
@@ -188,8 +198,11 @@ void writefunction(char *name)
 				putop(X_LABEL);
 				putnum(b);
 			}
-			for (n = bl[b].first; n; n = in[n].next)
+			for (n = bl[b].first; n; n = in[n].next) {
+				if (lines && in[n].op != NOP && in[n].op != PHI)
+					newline(lines[n]);
 				instruction(n);
+			}
 		}
 	if (!piece)
 		putop(X_END);

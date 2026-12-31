@@ -230,11 +230,12 @@ i32 symplace(void)
 }
 
 /*
- * The second form of an object (docs/linker.md) is behind its names: at an even distance from its start, `klto`, the length as a
- * long, and the output of k1. `ld -r` can put more than one of them into an object. The result is the place of the output of k1,
- * or 0.
+ * The parts of an object behind its names (docs/linker.md) are at an even distance from its start. `ld -r` can put more than one
+ * of a kind into an object. The result is the place of the contents, or 0 if there are no more.
  */
-i32 irnext(i32 at, i32 size, i32 here, i32 *len)
+u16 partkind;
+
+i32 nextpart(i32 at, i32 size, i32 here, i32 *len)
 {
 	struct in *s = &in[SYMBOLS];
 
@@ -242,20 +243,38 @@ i32 irnext(i32 at, i32 size, i32 here, i32 *len)
 	if (here + 8 > at + size)
 		return 0;
 	inseek(s, here);
-	if (inword(s) != ('k' | 'l' << 8) || inword(s) != ('t' | 'o' << 8))
+	if (inword(s) != ('k' | 'l' << 8))
 		return 0;
+	partkind = inword(s);
 	*len = inlong(s);
-	return *len > 65000 ? 0 : here + 8;	/* klto has only 16 bits for a place in it */
+	return partkind == SECOND || partkind == LINES ? here + 8 : 0;
 }
 
-i32 irplace(i32 at, i32 size, i32 *len)		/* header() has read the object */
+i32 firstpart(i32 at, i32 size, i32 *len)		/* header() has read the object */
 {
 	i32 here = at + symplace() + head.syms;
 
 	if (here + 4 > at + size)
 		return 0;
 	inseek(&in[SYMBOLS], here);
-	return irnext(at, size, here + inlong(&in[SYMBOLS]), len);
+	return nextpart(at, size, here + inlong(&in[SYMBOLS]), len);
+}
+
+static i32 onlysecond(i32 at, i32 size, i32 here, i32 *len)
+{
+	while (here && partkind != SECOND)
+		here = nextpart(at, size, here + *len, len);
+	return here && *len > 65000 ? 0 : here;		/* klto has only 16 bits for a place in it */
+}
+
+i32 irnext(i32 at, i32 size, i32 here, i32 *len)
+{
+	return onlysecond(at, size, nextpart(at, size, here, len), len);
+}
+
+i32 irplace(i32 at, i32 size, i32 *len)
+{
+	return onlysecond(at, size, firstpart(at, size, len), len);
 }
 
 /* The places of libraries. On another computer, those of 2.11BSD are in KB11_ROOT. */

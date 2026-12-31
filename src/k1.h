@@ -100,6 +100,7 @@ extern char *strbuf;		/* the text of a string; main() has the place */
 extern char *tokstr;		/* the characters of a string */
 extern int toklen;		/* their number, with the 0 at the end */
 extern int errors;
+extern int debugging;		/* -g */
 extern int traditional;		/* the C of before C89 (README.md) */
 extern int written;		/* -vol: all of the memory is volatile, apart from the frame */
 void lexinit(void);
@@ -120,6 +121,9 @@ struct name *intern(char *s, int n);
 char *alloc(int n);
 char *nalloc(int n);
 extern int inblock;
+extern int tokline;		/* the line of `tok` */
+extern struct name *source;
+struct name *sourcename(void);	/* its file. The name stays up to the end of the function: then `source` must be 0 */
 struct mark {
 	struct chunk *k;
 	int used;
@@ -197,6 +201,7 @@ void jump(int l);
 void genreturn(struct node *n);
 void genstart(struct sym *f);
 void genend(void);
+void genline(int n);		/* -g: the next items come from this line */
 void between(int depth, int loops);	/* two statements: no value is alive here */
 void genclear(struct sym *s);
 void gencase(int s, i32 c, int l);	/* to the label l if the long in the slot s is c */

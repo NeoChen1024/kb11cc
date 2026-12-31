@@ -149,6 +149,7 @@ static int compile(int n)
 	k = 0;
 	args[k++] = join(passes, "kas");
 	args[k++] = "-u";
+	args[k++] = "-g";		/* only the output of k1 -g has lines */
 	args[k++] = "-o";
 	args[k++] = temporary(n, ".o");
 	args[k++] = temporary(n, ".s");

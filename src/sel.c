@@ -64,6 +64,7 @@ void ocopy(struct opnd *to, struct opnd *from)
 }
 
 static struct mi nothing;
+u16 *mline;
 
 static int fill(int op, struct opnd *s, struct opnd *d)
 {
@@ -73,6 +74,8 @@ static int fill(int op, struct opnd *s, struct opnd *d)
 		giveup();
 	i = &mi[nmi];
 	*i = nothing;
+	if (mline)
+		mline[nmi] = srcline;
 	i->op = op;
 	if (s)
 		ocopy(&i->s, s);
@@ -85,6 +88,8 @@ int minsert(int at, int op, struct opnd *s, struct opnd *d)
 {
 	int n = fill(op, s, d), b;
 
+	if (mline)
+		mline[n] = mline[at];
 	mi[n].next = at;
 	mi[n].prev = mi[at].prev;
 	if (mi[at].prev)
@@ -1421,6 +1426,9 @@ void select_(void)
 		mfirst = (u16 *)table(maxbl, 2);
 		mlast = (u16 *)table(maxbl, 2);
 	}
+	if (lines && mline == 0)
+		mline = (u16 *)table(MAXMI, 2);
+	srcline = firstline;
 	nmi = 1;
 	nv = VREG;
 	irblocks = nbl;
@@ -1439,8 +1447,11 @@ void select_(void)
 	/* in this order, the definition of a value is before its uses */
 	for (k = 1; k <= nrpo; k++) {
 		cb = rpo[k];
-		for (n = bl[cb].first; n; n = in[n].next)
+		for (n = bl[cb].first; n; n = in[n].next) {
+			if (lines && lines[n])
+				srcline = lines[n];
 			item(n);
+		}
 	}
 	workfree((unsigned)0);
 }

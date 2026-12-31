@@ -5,6 +5,8 @@
 FILE *data, *strs;
 static int lastlabel, lastvalue, lastslot;
 static int since, lastdepth, lastloops;	/* the last value before the last place of between(), and its depth */
+static int lastline;		/* the last X_LINE */
+static struct name *files[LINEFILES];	/* of the lines of the function */
 static int lastnumber;		/* of the objects without a name, in the complete file */
 
 int newlabel(void)
@@ -102,11 +104,41 @@ void genstart(struct sym *f)
 	}
 	putop(X_FUNC);
 	putname(f->name->s);
+	lastline = 0;
+	genline(tokline);
 }
 
 void genend(void)
 {
+	int k;
+
 	putop(X_END);
+	for (k = 0; k < LINEFILES && files[k]; k++) {
+		putop(X_FILE);
+		putname(files[k]->s);
+		files[k] = 0;
+	}
+	source = 0;
+}
+
+void genline(int n)
+{
+	int k;
+
+	if (!debugging || n >> LINEBITS)
+		return;
+	sourcename();
+	/* yacc puts lines of another file into a function */
+	for (k = 0; k < LINEFILES && files[k] && files[k] != source; k++)
+		;
+	if (k == LINEFILES)
+		return;
+	files[k] = source;
+	n |= k << LINEBITS;
+	if (n != lastline) {
+		putop(X_LINE);
+		putnum(lastline = n);
+	}
 }
 
 /* The characters of a string as an object of its own. */

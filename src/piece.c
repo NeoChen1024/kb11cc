@@ -89,6 +89,9 @@ static void divide(u16 *where)
 			if (k >= places)
 				places = k + 1;
 			continue;
+		case X_LINE:
+			skip(c);
+			continue;
 		case X_BETWEEN:
 			k = num();
 			n_ = num();
