@@ -60,9 +60,13 @@ f(1
 #endif
  + 4)
 line __LINE__ __FILE__
-#if __has_include("std.c") && !__has_include(<nothere.h>)
+#define HEADER "standard.c"
+#define NOTHERE <nothere.h>
+#define standard wrong
+#if __has_include("standard.c") && __has_include(HEADER) && !__has_include(<nothere.h>) && !__has_include(NOTHERE)
 has
 #endif
+#undef standard
 #ifdef nope
 #elifdef x
 elifdef ok

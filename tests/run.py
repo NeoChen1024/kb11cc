@@ -123,6 +123,10 @@ WRONG_LINES = {
     "#define defined 1": b"x.c:1: no #undef or #define for this name",
     "x /* y\nz": b"a comment has no end",
     "#nothing": b"x.c:1: wrong line with #",
+    "#if __has_include(x)\n#endif": b"x.c:1: #if: __has_include needs the name of a file",
+    "#if __has_include()\n#endif": b"x.c:1: #if: __has_include needs the name of a file",
+    "#if __has_include(<a)\n#endif": b"x.c:1: #if: __has_include needs the name of a file",
+    '#if __has_include("a" b)\n#endif': b"x.c:1: #if: a ) is missing",
 }
 
 

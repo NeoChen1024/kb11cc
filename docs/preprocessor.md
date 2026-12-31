@@ -75,13 +75,3 @@ If a call of a macro has more than one line, the text behind it is in the line o
 `make check` compares the tokens and their lines with those of the C compiler of the host, for the examples of the standard
 (6.10.3.5) and for random macros. The version on 2.11BSD must give the same output as that of the host.
 `make system-pdp11` of NeoPDP builds all programs of 2.11BSD with `kcpp` in the place of `/lib/cpp`.
-
-## Known issues
-
-- **`__has_include` argument handling.** `primary()` in `src/kcpp.c` reads the argument after macro expansion, so three edge
-  cases fail:
-  - If a macro supplies the header name (for example `#define H <stdio.h>`), `__has_include` does not strip internal `EDGE`
-    and `PAINT` markers. Unlike `#include`, the file search then fails.
-  - If a path inside `<...>` contains a defined macro name (such as `unix` or `pdp11`), `expandline()` expands it before
-    `__has_include` reads the path.
-  - If the argument does not start with `"` or `<`, `__has_include` reports no error and searches from its second character.

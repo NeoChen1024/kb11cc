@@ -1055,7 +1055,10 @@ static int newline(void)
 	}
 }
 
-/* In a line of an #if, `defined NAME` and `__has_include (...)` stay as they are. The result is their end. */
+/*
+ * In a line of an #if, `defined NAME` and `__has_include (...)` stay as they are. The result is their end. If the name of the
+ * file comes from a macro, only the name `__has_include` stays.
+ */
 static u8 *kept(u8 *s, u8 *p)
 {
 	u8 *q = blanks(p);
@@ -1067,9 +1070,13 @@ static u8 *kept(u8 *s, u8 *p)
 			return nameend(q);
 		return *q == ')' ? q + 1 : q;
 	}
-	if (*q == '(')
-		while (*q && *q != ')')
-			q++;
+	if (*q != '(')
+		return p;
+	q = blanks(q + 1);
+	if (*q != '"' && *q != '<')
+		return p;
+	while (*q && *q != ')')
+		q++;
 	return q;
 }
 

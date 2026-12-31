@@ -459,20 +459,31 @@ static void primary(struct number *r)
 
 			e_++;
 			c = peek_();
-			for (k = 0; *e_ && *e_ != (c == '<' ? '>' : c) || k == 0; )
-				if (k < 249)
-					name[k++] = *e_++;
-				else
-					break;
-			name[k] = 0;
-			if (*e_)
-				e_++;
+			if (c == '<' || c == '"') {
+				name[0] = *e_++;
+				c = c == '<' ? '>' : c;
+				for (k = 1; *e_ && *e_ != c && k < 249; e_++)
+					if (*e_ != EDGE && *e_ != PAINT)
+						name[k++] = *e_;
+				name[k] = 0;
+			} else
+				c = 0;
+			if (*e_ != c || peek_() == 0) {
+				complain("#if: __has_include needs the name of a file", (char *)0);
+				*e_ = 0;
+				return;
+			}
+			e_++;
+			if (peek_() != ')') {
+				complain("#if: a ) is missing", (char *)0);
+				*e_ = 0;
+				return;
+			}
+			e_++;
 			fd = search(name, path, &k);
 			if (fd >= 0)
 				close(fd);
 			r->n = fd >= 0;
-			if (peek_() == ')')
-				e_++;
 		}
 	} else
 		complain("#if: wrong expression", (char *)0);
