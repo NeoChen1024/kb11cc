@@ -3,13 +3,10 @@
  * same place, one of them jumps to the lines of the other one. A copy of lines does the same, wherever it is, so nothing else
  * is necessary to know.
  */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "port.h"
+#include "irin.h"
 
-extern char *p;
-int getline_(void);
 void fatal(char *s);
 
 void tails(void);
@@ -207,8 +204,8 @@ static void print(void)
 /* The lines up to `E`. */
 void tails(void)
 {
-	int used = 0, n, more, data = 0, depth = 0;
-	char *s;
+	int used = 0, n, data = 0, depth = 0;
+	char *s, *p;
 	unsigned h;
 
 	if (text == 0) {
@@ -226,7 +223,7 @@ void tails(void)
 	nlines = nlabels = nends = 0;
 	memset((char *)places, 0, NPLACES * (int)sizeof(u16));
 	hash[0] = 0;
-	while ((more = getline_()) != 0 && (p[0] != 'E' || p[1])) {
+	while (p = textline(), p[0] != 'E' || p[1]) {
 		if (*p == '=') {
 			depth = atoi(p + 1);
 			continue;
@@ -240,7 +237,7 @@ void tails(void)
 			do
 				if (*p != '=')
 					puts(p);
-			while (getline_() && (p[0] != 'E' || p[1]));
+			while (p = textline(), p[0] != 'E' || p[1]);
 			return;
 		}
 		s = strcpy(text + used, p);
@@ -263,8 +260,6 @@ void tails(void)
 			ends[nends++] = nlines;
 		}
 	}
-	if (!more)
-		fatal("a function without an end");
 	merge();
 	print();
 }

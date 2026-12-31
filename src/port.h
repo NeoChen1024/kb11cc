@@ -1,4 +1,6 @@
 /* The types of the target, on each computer. The cc of 2.11BSD defines pdp11. */
+#ifndef PORT_H
+#define PORT_H
 #ifdef pdp11
 typedef int i16;
 typedef unsigned u16;
@@ -16,4 +18,5 @@ typedef unsigned char u8;
 typedef u8 small;
 #else
 typedef u16 small;
+#endif
 #endif

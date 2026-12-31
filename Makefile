@@ -7,26 +7,29 @@ PYTHON  ?= python3
 -include local.mk
 export KB11_EXEC KB11_ROOT
 
-K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c
-K2 = src/ir.c src/read.c src/calls.c src/text.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
-K4 = src/ir.c src/read.c src/text.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
-
+K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c src/irout.c
+K2 = src/ir.c src/read.c src/calls.c src/mem.c src/irin.c src/irout.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
+K4 = src/ir.c src/read.c src/mem.c src/asm.c src/irin.c src/irout.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
+K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c
 LD = src/kld.c src/ldfile.c src/ldout.c
 
-all: build/k1 build/k2 build/k3 build/k4 build/kld build/kb11cc
-build/k1: $(K1) src/k1.h src/port.h
+all: build/k1 build/k2 build/k3 build/k4 build/kld build/kb11cc build/irtext
+build/k1: $(K1) src/k1.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K1)
-build/k2: $(K2) src/k2.h src/ir.h src/read.h src/port.h
+build/k2: $(K2) src/k2.h src/ir.h src/read.h src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K2)
-build/k4: $(K4) src/k4.h src/ir.h src/read.h src/port.h
+build/k4: $(K4) src/k4.h src/ir.h src/read.h src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K4)
-build/k3: src/k3.c src/tails.c src/text.c src/port.h
+build/k3: $(K3) src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
-	$(CC) $(STRICT) $(CFLAGS) -o $@ src/k3.c src/tails.c src/text.c
+	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K3)
 
+build/irtext: src/irtext.c src/irin.c src/irin.h src/irfile.h src/port.h
+	@mkdir -p $(@D)
+	$(CC) $(STRICT) $(CFLAGS) -o $@ src/irtext.c src/irin.c
 build/kld: $(LD) src/kld.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(LD)

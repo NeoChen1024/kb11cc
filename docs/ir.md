@@ -1,7 +1,9 @@
 # The files between the passes
 
 `k1` writes such a file. `k2` changes it. `k4` replaces functions by their text for the assembler, and `k3` reads the rest.
-Each line has one item, and its first word is the name of the item. Numbers are decimal.
+
+The files are binary ("The bytes"). `build/irtext <FILE` prints one as text, and this document uses the text. Each line has one
+item, and its first word is the name of the item. Numbers are decimal.
 
 ## Names and addresses
 
@@ -97,3 +99,21 @@ The conditions are `eq ne lt le gt ge`, and without sign `lo ls hi hs`.
 | `wd`, `ud`, `ld`, `nd` | `w`, `w` without sign, `l`, `l` without sign | `d` |
 | `dw`, `du`, `dl`, `dn` | `d` | The same types |
 | `df` | `d` | `d` with the bits of an `f` |
+
+## The bytes
+
+`src/irfile.h` has the codes. `src/irout.c` writes the files, and `src/irin.c` reads them.
+
+- An item starts with one byte, its code. An instruction with a type has the number of the type (`w l d f b u v m`, from 0 on) in
+  the low 3 bits of this byte. All other codes are 208 and larger.
+- The operands follow in the order of the text. There is no length and no mark at the end of an item.
+- A number `n` from -16 to 207 is the byte `n` + 16. A number up to 4095 has two bytes: 224 + `n` / 256, and the low byte. All
+  others have the byte 240, the high byte and the low byte.
+- A long constant is two such numbers, the high word first. The words of `cd`, and those of `w`, are words of the PDP-11.
+- A symbol is its characters and a byte 0.
+- An address starts with a byte. Its low 2 bits are the base: 0 `s`, 1 `p`, 2 `g`, 3 `v`. 4 is added if a distance follows, and
+  8 if the number of a value follows. The high 4 bits are the number of the base if it is below 15, or 15 if it follows.
+- `b` and `w` have the number of their bytes or words in one byte.
+- `T` has the byte N, and then lines of text up to the line `E`.
+
+An item has a maximum of 340 bytes, so that a reader always has it as a whole in its buffer.

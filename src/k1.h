@@ -1,4 +1,4 @@
-/* The front end: C to the lines of docs/ir.md. */
+/* The front end: C to the items of docs/ir.md. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,7 +174,7 @@ struct node *string(struct type *elem);
 int strnode(char *s, int n);
 
 /* gen.c */
-extern FILE *out, *data, *strs;	/* the functions, the objects, the strings */
+extern FILE *data, *strs;	/* the objects and the strings. The functions go to the output */
 struct addr {
 	char k;			/* s p g v, or . for g with a number */
 	i16 n;
@@ -200,9 +200,11 @@ void genclear(struct sym *s);
 void gencase(int s, i32 c, int l);	/* to the label l if the long in the slot s is c */
 void genasm(void);		/* asm ( "text" ) ; */
 int genkeep(struct node *n);	/* the slot that gets the value */
-void genswitch(int s, int other, int count);	/* the lines for the cases come next */
+void genswitch(int s, int other, int count);	/* the items for the cases come next */
 void genless(int s, int c, int yes, int no);	/* the word in the slot s < c */
-void symbol(FILE *f, struct sym *s);
+void putsymbol(struct sym *s);
+void putobject(int n, u16 size);
+void putaddressof(struct node *n, int off);
 
 /* decl.c */
 int isdecl(void);

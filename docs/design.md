@@ -23,8 +23,8 @@ different optimizations, and each one needs a measurement on real programs.
    builds must give the same output for each file, and a pass that needs too much memory is found at once. This `cc` has no
    initializers for automatic arrays and structures, no suffix for floating constants, and 32 characters for a name.
 2. **Passes with files between them:** the front end (`k1`), the optimizer (`k2`), the code generator (`k4`), and a simple
-   code generator (`k3`). Each one works on one function at a time. The files are text ([`ir.md`](ir.md)), so a test can read
-   and write them.
+   code generator (`k3`). Each one works on one function at a time. The files are binary, and a tool
+   prints them as text ([`ir.md`](ir.md)).
 3. **`cpp` and `as` are those of the system.** The linker is an own one, `kld` ([`linker.md`](linker.md)). With the same
    objects, it writes the same program as `ld`.
 4. **The ABI is that of `cc`** ("The ABI"), so that objects, libraries, overlays and debuggers work together.
@@ -126,7 +126,8 @@ A loop gets a second copy of its test before the loop only if the test is small.
 | `src/kb11cc.c` | The command. On another computer it runs `as` with `KB11_EXEC` |
 | `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
 | `src/dfloat.c` | Numbers in the D format for the front end |
-| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `text.c` | For `k2` and `k4`: the tables of a function, the reader, the flow graph with dominators and loops |
+| `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | The files between the passes: the writer, the reader, and the tool that prints them |
+| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `mem.c` | For `k2` and `k4`: the tables of a function, its instructions from the items, the flow graph with dominators and loops |
 | `src/k2.h`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
 | `src/k4.h`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
 | `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |

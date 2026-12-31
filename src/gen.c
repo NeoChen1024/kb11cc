@@ -1,7 +1,8 @@
-/* The lines of a function, from the trees. */
+/* The items of a function, from the trees. */
 #include "k1.h"
+#include "irfile.h"
 
-FILE *out, *data, *strs;
+FILE *data, *strs;
 static int lastlabel, lastvalue, lastslot;
 static int since, lastdepth, lastloops;	/* the last value before the last place of between(), and its depth */
 static int lastnumber;		/* of the objects without a name, in the complete file */
@@ -23,14 +24,17 @@ int slotnumber(void)
 
 void putslot(int n, struct type *t)
 {
-	fprintf(out, "l %d %u %c\n", n, size(t), letter(t));
+	putop(X_SLOT);
+	putnums(n, (int)size(t));
+	putop(xcodes[letter(t) - 'b']);
 }
 
 /* The optimizer can cut a large function here. */
 void between(int depth, int loops)
 {
 	if (lastvalue - since >= 20 || (depth < lastdepth || loops != lastloops) && lastvalue > since) {
-		fprintf(out, "n %d %d\n", depth, loops);
+		putop(X_BETWEEN);
+		putnums(depth, loops);
 		since = lastvalue;
 		lastdepth = depth;
 		lastloops = loops;
@@ -45,44 +49,82 @@ int newslot(struct type *t)
 
 void label(int l)
 {
-	fprintf(out, ": %d\n", l);
+	putop(X_LABEL);
+	putnum(l);
 }
 
 void jump(int l)
 {
-	fprintf(out, "jp %d\n", l);
+	putop(X_JP);
+	putnum(l);
 }
 
-void symbol(FILE *f, struct sym *s)
+/* The name of an object without one is its number behind a point. */
+static void putnumber(int n)
+{
+	char s[8];
+
+	sprintf(s, ".%d", n);
+	putname(s);
+}
+
+void putsymbol(struct sym *s)
 {
 	if (s->flags & F_LOCAL)
-		fprintf(f, ".%d", s->off);
+		putnumber(s->off);
 	else
-		fputs(s->name->s, f);
+		putname(s->name->s);
+}
+
+void putobject(int n, u16 size)
+{
+	putop(X_ZERO);
+	putnumber(n);
+	putnum((int)size);
+}
+
+void putaddressof(struct node *n, int off)	/* a word with the address of an object or a string */
+{
+	putop(X_ADDRESS);
+	if (n->op == O_STR)
+		putnumber((int)n->v);
+	else
+		putsymbol(n->s);
+	putnum(off);
 }
 
 void genstart(struct sym *f)
 {
 	lastlabel = lastvalue = lastslot = since = lastloops = 0;
-	if (f->flags & F_GLOBAL)
-		fprintf(out, "x %s\n", f->name->s);
-	fprintf(out, "F %s\n", f->name->s);
+	if (f->flags & F_GLOBAL) {
+		putop(X_SEES);
+		putname(f->name->s);
+	}
+	putop(X_FUNC);
+	putname(f->name->s);
 }
 
 void genend(void)
 {
-	fputs("E\n", out);
+	putop(X_END);
 }
 
 /* The characters of a string as an object of its own. */
 int strnode(char *s, int n)
 {
 	int i, k = newnumber();
+	FILE *old = xout;
 
-	fprintf(strs, "D .%d", k);
-	for (i = 0; i < n; i++)
-		fprintf(strs, i % 16 ? " %d" : "\nb %d", s[i] & 0377);
-	putc('\n', strs);
+	xout = strs;
+	putop(X_DATA);
+	putnumber(k);
+	for (; n > 0; n -= 128) {
+		putop(X_BYTES);
+		putop(n < 128 ? n : 128);
+		for (i = 0; i < n && i < 128; i++)
+			putop(*s++);
+	}
+	xout = old;
 	return k;
 }
 
@@ -90,72 +132,105 @@ int strnode(char *s, int n)
 
 static void putaddr(struct addr *a)
 {
-	switch (a->k) {
-	case 'g':
-		fprintf(out, " g%s", a->s->s);
-		break;
-	case '.':
-		fprintf(out, " g.%d", a->n);
-		break;
-	case 'p':
-		fprintf(out, " p%d", a->off);
-		return;
-	default:
-		fprintf(out, " %c%d", a->k, a->n);
-	}
-	if (a->off)
-		fprintf(out, a->off < 0 ? "%d" : "+%d", a->off);
+	char s[8];
+
+	if (a->k == '.')
+		sprintf(s, ".%d", a->n);
+	if (a->k == 'p')
+		putaddress('p', (char *)0, a->off, 0, 0);
+	else
+		putaddress(a->k == '.' ? 'g' : a->k, a->k == '.' ? s : a->k == 'g' ? a->s->s : (char *)0, a->n, a->off, 0);
 }
 
 int written;
 
-static void memory(char *op, struct addr *a, struct type *t)
+static void memory(int op, struct addr *a, struct type *t)
 {
-	fprintf(out, "%s%c%s", op, letter(t), t->q & Q_VOLATILE || written && a->k != 's' && a->k != 'p' ? "!" : "");
+	if (t->q & Q_VOLATILE || written && a->k != 's' && a->k != 'p')
+		op += X_LOADV - X_LOAD;
+	putop(TY(op, letter(t)));
 }
 
 static int load(struct addr *a, struct type *t)
 {
 	int v = ++lastvalue;
 
-	memory("L", a, t);
-	fprintf(out, " %d", v);
+	memory(X_LOAD, a, t);
+	putnum(v);
 	putaddr(a);
-	putc('\n', out);
 	return v;
 }
 
 static void store(struct addr *a, struct type *t, int v)
 {
-	memory("S", a, t);
+	memory(X_STORE, a, t);
 	putaddr(a);
-	fprintf(out, " %d\n", v);
+	putnum(v);
 }
 
 static int constword(int n)
 {
-	fprintf(out, "cw %d %d\n", ++lastvalue, (i16)n);
+	putop(X_CW);
+	putnums(++lastvalue, n);
 	return lastvalue;
 }
 
-static int two(char *op, int c, int a, int b)
+static int constlong(i32 n)
 {
-	fprintf(out, "%s %c %d %d %d\n", op, c, ++lastvalue, a, b);
+	putop(X_CL);
+	putnums(++lastvalue, (int)(n >> 16));
+	putnum((int)n);
+	return lastvalue;
+}
+
+static int constdouble(u16 *f)
+{
+	int k;
+
+	putop(X_CD);
+	putnum(++lastvalue);
+	for (k = 0; k < 4; k++) {
+		putop(f[k] & 0377);
+		putop(f[k] >> 8);
+	}
+	return lastvalue;
+}
+
+static int two(int op, int c, int a, int b)
+{
+	putop(TY(op, c));
+	putnums(++lastvalue, a);
+	putnum(b);
 	return lastvalue;
 }
 
 static int one(char *op, int a)
 {
-	fprintf(out, "cv %s %d %d\n", op, ++lastvalue, a);
+	static char convs[] = "bwcwwlullwwdudldnddwdudldndf";
+	int k;
+
+	for (k = 0; convs[2 * k] != op[0] || convs[2 * k + 1] != op[1]; k++)
+		;
+	putop(X_CV);
+	putop(k);
+	putnums(++lastvalue, a);
 	return lastvalue;
 }
 
-static void copy(struct addr *to, struct addr *from, u16 n)
+static void copy(struct addr *a, struct addr *from, u16 n)
 {
-	fputs("mc", out);
-	putaddr(to);
+	putop(X_COPY);
+	putaddr(a);
 	putaddr(from);
-	fprintf(out, " %u\n", n);
+	putnum((int)n);
+}
+
+static int addressof(struct addr *a)
+{
+	putop(X_LA);
+	putnum(++lastvalue);
+	putaddr(a);
+	return lastvalue;
 }
 
 /* The address of a structure that is a value. */
@@ -190,10 +265,7 @@ static void structure(struct node *n, struct addr *a)
 		for (v = 0; v < 2; v++) {
 			label(v ? no : yes);
 			structure(v ? n->r->r : n->r->l, a);
-			fprintf(out, "la %d", ++lastvalue);
-			putaddr(a);
-			putc('\n', out);
-			store(&b, &tuint, lastvalue);
+			store(&b, &tuint, addressof(a));
 			jump(end);
 		}
 		label(end);
@@ -320,9 +392,9 @@ static int loadfield(struct addr *a, struct sym *m, struct type *t)
 	int v = load(a, t);
 
 	if (m->bit_)
-		v = two("usr", 'w', v, constword(m->bit_));
+		v = two(X_USR, 'w', v, constword(m->bit_));
 	if (m->bits_ + m->bit_ < 16)
-		v = two("and", 'w', v, constword((int)mask(m)));
+		v = two(X_AND, 'w', v, constword((int)mask(m)));
 	return v;
 }
 
@@ -331,12 +403,12 @@ static int storefield(struct addr *a, struct sym *m, int v, struct type *t)
 {
 	int w, r;
 
-	r = m->bits_ < 16 ? two("and", 'w', v, constword((int)mask(m))) : v;
-	v = m->bit_ ? two("shl", 'w', r, constword(m->bit_)) : r;
+	r = m->bits_ < 16 ? two(X_AND, 'w', v, constword((int)mask(m))) : v;
+	v = m->bit_ ? two(X_SHL, 'w', r, constword(m->bit_)) : r;
 	if (m->bits_ < 16) {
 		w = load(a, t);
-		w = two("and", 'w', w, constword((int)~(mask(m) << m->bit_)));
-		v = two("or", 'w', w, v);
+		w = two(X_AND, 'w', w, constword((int)~(mask(m) << m->bit_)));
+		v = two(X_OR, 'w', w, v);
 	}
 	store(a, t, v);
 	return r;
@@ -344,15 +416,13 @@ static int storefield(struct addr *a, struct sym *m, int v, struct type *t)
 
 /* ---- Values ---- */
 
-static char *arith[] = {"add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr"};
-
-static int operate(int op, struct type *t, int a, int b)
+static int operate(int op, struct type *t, int a, int b)	/* O_ADD to O_SHR have the order of the X_ */
 {
-	char *s = arith[op];
-
 	if (isunsigned(t) && (op == O_DIV || op == O_REM || op == O_SHR))
-		s = op == O_DIV ? "udv" : op == O_REM ? "urm" : "usr";
-	return two(s, class(t), a, b);
+		op = op == O_DIV ? X_UDV : op == O_REM ? X_URM : X_USR;
+	else
+		op += X_ADD - O_ADD;
+	return two(op, class(t), a, b);
 }
 
 /* The type in which `a op= b` calculates. */
@@ -401,10 +471,7 @@ static int assign(struct node *n, int want)
 
 	if (n->t->k == K_STRUCT) {
 		structure(n, &a);
-		fprintf(out, "la %d", ++lastvalue);
-		putaddr(&a);
-		putc('\n', out);
-		return lastvalue;
+		return addressof(&a);
 	}
 	/* a store of a byte does the conversion to a char */
 	if (!want && n->l->op != O_FIELD && n->t->k <= K_UCHAR)
@@ -429,12 +496,13 @@ static int push(struct node *p, int v, struct addr *s)
 	int c = class(p->t);
 
 	if (c == 'm') {
-		fputs("pm", out);
+		putop(X_PUSHM);
 		putaddr(s);
-		fprintf(out, " %u\n", size(p->t));
+		putnum((int)size(p->t));
 		return size(p->t);
 	}
-	fprintf(out, "ps %c %d\n", c, v);
+	putop(TY(X_PUSH, c));
+	putnum(v);
 	return c == 'w' ? 2 : c == 'l' ? 4 : 8;
 }
 
@@ -482,13 +550,13 @@ static int call(struct node *n)
 	if (pointer_ && f == 0)
 		f = gen(n->l);
 	i = c == 'v' ? 0 : ++lastvalue;
+	putop(TY(f ? X_CALLI : X_CALL, c));
+	putnum(i);
 	if (f)
-		fprintf(out, "ci %c %d %d %d\n", c, i, f, bytes);
-	else {
-		fprintf(out, "cg %c %d ", c, i);
-		symbol(out, n->l->l->s);
-		fprintf(out, " %d\n", bytes);
-	}
+		putnum(f);
+	else
+		putsymbol(n->l->l->s);
+	putnum(bytes);
 	return i;
 }
 
@@ -538,11 +606,9 @@ int gen(struct node *n)
 	case O_CON:
 		if (class(n->t) != 'l')
 			return constword((int)(i16)n->v);
-		fprintf(out, "cl %d %ld\n", ++lastvalue, (long)n->v);
-		return lastvalue;
+		return constlong(n->v);
 	case O_FCON:
-		fprintf(out, "cd %d %u %u %u %u\n", ++lastvalue, n->f[0], n->f[1], n->f[2], n->f[3]);
-		return lastvalue;
+		return constdouble(n->f);
 	case O_FIELD:
 		genaddr(n, &a);
 		return loadfield(&a, n->s, fieldword(n));
@@ -552,16 +618,10 @@ int gen(struct node *n)
 		genaddr(n, &a);
 		if (n->t->k != K_STRUCT)
 			return load(&a, n->t);
-		fprintf(out, "la %d", ++lastvalue);
-		putaddr(&a);
-		putc('\n', out);
-		return lastvalue;
+		return addressof(&a);
 	case O_ADDR:
 		genaddr(n->l, &a);
-		fprintf(out, "la %d", ++lastvalue);
-		putaddr(&a);
-		putc('\n', out);
-		return lastvalue;
+		return addressof(&a);
 	case O_CAST:
 		if (n->t->k == K_VOID) {
 			genvoid(n->l);
@@ -572,7 +632,8 @@ int gen(struct node *n)
 	case O_NEG:
 	case O_COM:
 		v = gen(n->l);
-		fprintf(out, "%s %c %d %d\n", n->op == O_NEG ? "neg" : "com", class(n->t), ++lastvalue, v);
+		putop(TY(n->op == O_NEG ? X_NEG : X_COM, class(n->t)));
+		putnums(++lastvalue, v);
 		return lastvalue;
 	case O_ASSIGN:
 		return assign(n, 1);
@@ -661,9 +722,17 @@ static int isboth(struct node *n)
 	return (n->op == O_AND || n->op == O_OR) && isbool(n->l) && isbool(n->r) && noeffect(n->r);
 }
 
+static void branch(int k, int c, int a, int b, int yes, int no)
+{
+	putop(TY(X_BR, c));
+	putop(k);
+	putnums(a, b);
+	putnums(yes, no);
+}
+
 void gencond(struct node *n, int yes, int no)
 {
-	static char *names[] = {"eq", "ne", "lt", "le", "gt", "ge", "eq", "ne", "lo", "ls", "hi", "hs"};
+	static u16 zero[4];
 	int a, b, c;
 
 	if (n->op == O_CAST && isbool(n) && n->t->k != K_VOID) {
@@ -692,19 +761,17 @@ void gencond(struct node *n, int yes, int no)
 	case O_EQ: case O_NE: case O_LT: case O_LE: case O_GT: case O_GE:
 		a = gen(n->l);
 		b = gen(n->r);
-		fprintf(out, "br %s %c %d %d %d %d\n", names[n->op - O_EQ + (isunsigned(n->l->t) ? 6 : 0)], class(n->l->t),
-		    a, b, yes, no);
+		/* eq ne lt le gt ge, and without sign eq ne lo ls hi hs */
+		branch(n->op - O_EQ + (n->op > O_NE && isunsigned(n->l->t) ? 4 : 0), class(n->l->t), a, b, yes, no);
 		return;
 	}
 	a = gen(n);
 	c = class(n->t);
 	if (c == 'w')
 		b = constword(0);
-	else {
-		fprintf(out, c == 'l' ? "cl %d 0\n" : "cd %d 0 0 0 0\n", ++lastvalue);
-		b = lastvalue;
-	}
-	fprintf(out, "br ne %c %d %d %d %d\n", c, a, b, yes, no);
+	else
+		b = c == 'l' ? constlong((i32)0) : constdouble(zero);
+	branch(1, c, a, b, yes, no);
 }
 
 /* ---- For the statements ---- */
@@ -713,24 +780,28 @@ void genreturn(struct node *n)
 {
 	struct addr a;
 
-	if (n == 0)
-		fputs("rt v 0\n", out);
-	else if (n->t->k == K_STRUCT) {
+	if (n == 0) {
+		putop(TY(X_RET, 'v'));
+		putnum(0);
+	} else if (n->t->k == K_STRUCT) {
 		structure(n, &a);
-		fputs("rm", out);
+		putop(X_RETM);
 		putaddr(&a);
-		fprintf(out, " %u\n", size(n->t));
+		putnum((int)size(n->t));
 	} else {
 		int v = gen(n);
 
-		fprintf(out, "rt %c %d\n", class(n->t), v);
+		putop(TY(X_RET, class(n->t)));
+		putnum(v);
 	}
 }
 
 /* All bytes of a variable become 0. */
 void genclear(struct sym *s)
 {
-	fprintf(out, "mz s%d 0\n", s->off);
+	putop(X_CLEAR);
+	putaddress('s', (char *)0, s->off, 0, 0);
+	putnum(0);
 }
 
 /* A line for the assembler. In a function, it can change r0 and r1, as a call. */
@@ -738,9 +809,11 @@ void genasm(void)
 {
 	next();
 	need('(');
-	if (tok == T_STR && strlen(tokstr) < 250 && strchr(tokstr, '\n') == 0)
-		fprintf(out, "as %s\n", tokstr);
-	else
+	if (tok == T_STR && strlen(tokstr) < 250 && strchr(tokstr, '\n') == 0) {
+		putop(X_ASM);
+		putop('"');		/* the optimizer has it as a function with this name */
+		putname(tokstr);
+	} else
 		error("asm needs a line of text", (char *)0);
 	next();
 	need(')');
@@ -759,27 +832,36 @@ int genkeep(struct node *n)
 	return a.n;
 }
 
+static int loadslot(int c, int s)
+{
+	putop(TY(X_LOAD, c));
+	putnum(++lastvalue);
+	putaddress('s', (char *)0, s, 0, 0);
+	return lastvalue;
+}
+
 void gencase(int s, i32 c, int l)
 {
-	int next_ = newlabel();
+	int next_ = newlabel(), v = loadslot('l', s);
 
-	fprintf(out, "Ll %d s%d\ncl %d %ld\n", lastvalue + 1, s, lastvalue + 2, (long)c);
-	lastvalue += 2;
-	fprintf(out, "br eq l %d %d %d %d\n", lastvalue - 1, lastvalue, l, next_);
+	branch(0, 'l', v, constlong(c), l, next_);
 	label(next_);
 }
 
 void genless(int s, int c, int yes, int no)
 {
-	fprintf(out, "Lw %d s%d\ncw %d %d\n", lastvalue + 1, s, lastvalue + 2, c);
-	lastvalue += 2;
-	fprintf(out, "br lt w %d %d %d %d\n", lastvalue - 1, lastvalue, yes, no);
+	int v = loadslot('w', s);
+
+	branch(2, 'w', v, constword(c), yes, no);
 	since = lastvalue - 20;		/* the optimizer can cut the function behind this */
 }
 
 void genswitch(int s, int other, int count)
 {
-	fprintf(out, "Lw %d s%d\n", ++lastvalue, s);
-	fprintf(out, "sw %d %d %d\n", lastvalue, other, count);
+	int v = loadslot('w', s);
+
+	putop(X_SW);
+	putnums(v, other);
+	putnum(count);
 	since = lastvalue - 20;
 }

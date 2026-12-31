@@ -12,26 +12,32 @@ extern jmp_buf start;		/* ir.c */
 int smallest = 120, largest = 360;	/* instructions in a piece */
 #define MAXPLACE 2000		/* labels in a function */
 #define MAXVAR (ARGINFO + ARGWORDS - 1)
-static int cuts[MAXPIECE + 2];	/* the line behind each piece, and 0 for the last one */
+static int cuts[MAXPIECE + 2];	/* the item behind each piece, and 0 for the last one */
 static int npieces;
 
 static int weight;			/* of an access here */
 static int jumps_;			/* the function calls setjmp */
 
-/* An access to a variable with the type t: 0 for one that is not a load or a store, and 1 for its address. */
-static void access_(char *a, int t)
+/* The address in the item, for an access with the type t: 0 for one that is not a load or a store, and 1 for the address itself. */
+static void access_(int t)
 {
 	struct slotinfo *i;
-	int n, arg = *a == 'p', k;
+	int c = *ip++, n = 0, off, arg = (c & 3) == X_P, k;
 
+	if ((c & 3) == X_G)
+		name_();
+	else
+		n = c < 0360 ? c >> 4 : num();
+	off = c & X_OFFSET ? num() : 0;
+	if (c & X_INDEX)
+		num();
 	if (arg && t == 1)
 		argalways = 1;
-	if (*a != 's' && !arg)
+	if ((c & 3) != X_S && !arg)
 		return;
-	for (n = 0, a++; *a >= '0' && *a <= '9'; a++)
-		n = n * 10 + *a - '0';
 	if (arg) {
-		n += atoi(*a == '+' ? a + 1 : a);
+		n += off;
+		off = 0;
 		if (n < 0 || n >= 2 * ARGWORDS)
 			return;
 		/* the words of a larger argument cannot be in registers */
@@ -41,52 +47,51 @@ static void access_(char *a, int t)
 		i = &info[ARGINFO + n / 2];
 		if (n & 1)
 			i->fl |= MEMORY;
-		a = "";
 	} else
 		i = &info[n];
 	if (t == 1)
 		i->fl |= MEMORY | TAKEN | ALWAYS;
-	else if (t == 0 || *a || i->map && (int)i->map != t)
+	else if (t == 0 || off || i->map && (int)i->map != t)
 		i->fl |= MEMORY;
 	i->map = t;		/* for now: the type of the accesses */
 	i->uses = i->uses + weight > 30000 ? 30000 : i->uses + weight;
 }
 
-/* The first walk: the pieces, the variables, and the line of each label. */
+/* The first walk: the pieces, the variables, and the item of each label. */
 static void divide(u16 *where)
 {
-	int n = 0, count = 0, best = 0, atbest = 0, depth = 0, k, n_;
-	char *op, *a;
+	int n = 0, count = 0, best = 0, atbest = 0, depth = 0, k, n_, c, t;
+	char *s;
 
 	places = weight = 1;
 	npieces = jumps_ = 0;
 	for (;;) {
-		if (!getline_())
-			fatal("a function without an end");
+		c = next();
 		n++;
-		op = word();
-		switch (op[1] ? 0 : op[0]) {
-		case 'E':
+		switch (c) {
+		case X_EOF:
+			fatal("a function without an end");
+		case X_END:
 			cuts[npieces++] = 0;
 			return;
-		case 'l':
-			k = (int)num();
+		case X_SLOT:
+			k = num();
 			if (k >= ARGINFO)
 				giveup();
-			info[k].size = (u16)num();
-			info[k].t = *word();
+			info[k].size = num();
+			info[k].t = XTYPES[*ip++ & 7];
 			continue;
-		case ':':
-			k = (int)num();
+		case X_LABEL:
+			k = num();
 			if (k >= MAXPLACE)
 				giveup();
 			where[k] = n;
 			if (k >= places)
 				places = k + 1;
 			continue;
-		case 'n':
-			k = (int)num();
-			n_ = (int)num();
+		case X_BETWEEN:
+			k = num();
+			n_ = num();
 			weight = n_ == 0 ? 1 : n_ == 1 ? 8 : 50;
 			if (atbest < smallest || count >= smallest && k <= depth) {
 				best = n;
@@ -95,7 +100,7 @@ static void divide(u16 *where)
 			}
 			continue;
 		}
-		count += op[0] == 'k' ? 3 : 1;	/* the label of a case is often in another piece: this needs a block */
+		count += c == X_CASE ? 3 : 1;	/* the label of a case is often in another piece: this needs a block */
 		if (count > largest) {
 			if (best == 0 || npieces >= MAXPIECE)
 				giveup();
@@ -103,26 +108,40 @@ static void divide(u16 *where)
 			count -= atbest;
 			best = atbest = 0;
 		}
-		if (strcmp(op, "cg") == 0) {
-			word();
-			word();
-			a = word();
-			jumps_ |= strcmp(a, "setjmp") == 0 || strcmp(a, "_setjmp") == 0 || strcmp(a, "sigsetjmp") == 0;
-		} else if (op[0] == 'L' || op[0] == 'S') {
-			a = word();
-			access_(op[0] == 'L' ? word() : a, op[2] ? 0 : op[1]);
-		} else if (strcmp(op, "la") == 0) {
-			word();
-			access_(word(), 1);
-		} else if (op[0] == 'm' || strcmp(op, "pm") == 0 || strcmp(op, "rm") == 0) {
-			access_(word(), 0);
-			if (op[1] == 'c')
-				access_(word(), 0);
+		t = c < X_PLAIN ? XTYPES[c & 7] : 0;
+		switch (c < X_PLAIN ? c >> 3 : c) {
+		case X_CALL:
+			num();
+			s = name_();
+			jumps_ |= strcmp(s, "setjmp") == 0 || strcmp(s, "_setjmp") == 0 || strcmp(s, "sigsetjmp") == 0;
+			num();
+			break;
+		case X_LOAD:
+			num();
+			access_(t);
+			break;
+		case X_STORE:
+			access_(t);
+			num();
+			break;
+		case X_LOADV: case X_LA:
+			num();
+			access_(c == X_LA);
+			break;
+		case X_COPY:
+			access_(0);
+			/* and as the others */
+		case X_STOREV: case X_CLEAR: case X_PUSHM: case X_RETM:
+			access_(0);
+			num();
+			break;
+		default:
+			skip(c);
 		}
 	}
 }
 
-static int numberof(int n)		/* the piece of a line */
+static int numberof(int n)		/* the piece of an item */
 {
 	int k;
 
@@ -134,29 +153,32 @@ static int numberof(int n)		/* the piece of a line */
 /* The second walk: the labels to which another piece jumps. */
 static void findentries(void)
 {
-	int n = 0, k = 1, l;
-	char *op;
+	int n = 0, k = 1, l, c;
 
 	for (;;) {
-		getline_();
+		c = next();
 		if (++n == cuts[k - 1])
 			k++;
-		op = word();
-		if (op[0] == 'E')
+		if (c == X_END)
 			return;
-		if (strcmp(op, "br") == 0) {
-			for (l = 0; l < 4; l++)
-				word();
-			l = (int)num();
+		if (c < X_PLAIN && c >> 3 == X_BR) {
+			ip++;
+			num();
+			num();
+			l = num();
 			if (lab[l] != k)
 				lab[l] |= ENTRY;
-		} else if (strcmp(op, "sw") == 0 || op[0] == 'k')
-			word();
-		else if (strcmp(op, "jp"))
+		} else if (c == X_SW || c == X_CASE)
+			num();
+		else if (c != X_JP) {
+			skip(c);
 			continue;
-		l = (int)num();
+		}
+		l = num();
 		if (lab[l] != k)
 			lab[l] |= ENTRY;
+		if (c == X_SW)
+			num();
 	}
 }
 
@@ -189,17 +211,23 @@ static void chooseregisters(void)
 			info[inreg[k]].fl = INREG;
 }
 
+static void startagain(i32 at)		/* behind the name of the function */
+{
+	goback(at);
+	skip(next());
+}
+
 int pieces(char *name)
 {
-	static int k, phase, line_, base, n;	/* longjmp() must not change these */
-	static long from, at_;
+	static int k, phase, item_, base, n;	/* longjmp() must not change these */
+	static i32 from, at_;
 	u16 *where;
 
-	from = ftell(stdin);
+	from = place();
 	phase = 0;
 	if (setjmp(start)) {
 		if (phase == 0) {
-			fseek(stdin, from, 0);
+			goback(from);
 			piece = argalways = naming = 0;
 			nshared = 1;
 			worked_ = 0;
@@ -207,9 +235,9 @@ int pieces(char *name)
 		}
 		if (phase++ > 1)
 			exit(3);	/* kb11cc runs this pass again, with another option */
-		fseek(stdin, at_, 0);
+		goback(at_);
 	} else {
-		getline_();
+		skip(next());
 		workfree((unsigned)0);
 		info = (struct slotinfo *)zeros(MAXVAR + 1, (int)sizeof(struct slotinfo));
 		where = (u16 *)zeros(MAXPLACE, 2);
@@ -219,8 +247,7 @@ int pieces(char *name)
 		for (n = 1; n < places; n++)	/* each number is in the place of an older one */
 			lab[n] = where[n] ? numberof((int)where[n]) : 0;
 		lab[0] = 0;
-		fseek(stdin, from, 0);
-		getline_();
+		startagain(from);
 		findentries();
 		worked_ = ((char *)&lab[places] - (char *)info + 7) & ~7;
 		for (n = 1; n <= MAXVAR; n++) {
@@ -231,12 +258,11 @@ int pieces(char *name)
 			info[n].map = 0;
 		}
 		/* the variables that go from one piece to another one */
-		fseek(stdin, from, 0);
-		getline_();
+		startagain(from);
 		naming = 1;
 		for (k = 0; k < NREG; k++)
 			inreg[k] = 0;
-		vbase = lines = 0;
+		vbase = items = 0;
 		for (piece = 1; piece <= npieces; piece++) {
 			cut = cuts[piece - 1];
 			readfunction(name);
@@ -258,31 +284,33 @@ int pieces(char *name)
 				info[n].map = k++;
 			}
 		nshared = k;
-		fseek(stdin, from, 0);
-		getline_();
-		printf("F %s\n", name);
+		startagain(from);
+		putop(X_FUNC);
+		putname(name);
 		for (n = 1; n < nshared; n++) {
-			printf(sl[n].fl & ALWAYS ? "l %d %u %c a" : "l %d %u %c", n, sl[n].size, sl[n].t);
+			putop(X_SLOT);
+			putnums(n, (int)sl[n].size);
+			base = xcodes[sl[n].t - 'b'] | (sl[n].fl & ALWAYS ? X_ALWAYS : 0);
 			for (k = 0; k < NREG; k++)
 				if ((int)info[inreg[k]].map == n)
-					printf(" %d", 4 - k);
-			putchar('\n');
+					base |= (4 - k) * X_INREG;
+			putop(base);
 		}
-		vbase = lines = 0;
+		vbase = items = 0;
 		phase = 1;
 		piece = 1;
 	}
 	for (; piece <= npieces; piece++) {
 		cut = cuts[piece - 1];
 		if (phase == 1) {
-			at_ = ftell(stdin);
-			line_ = lines;
+			at_ = place();
+			item_ = items;
 			base = vbase;
 			readfunction(name);
 			optimize();
 		} else {
 			/* too large with functions in it, or for the optimizer: as it is */
-			lines = line_;
+			items = item_;
 			vbase = base;
 			inlining = 2;
 			readfunction(name);
@@ -295,7 +323,7 @@ int pieces(char *name)
 		write_();
 		release();
 	}
-	puts("E");
+	putop(X_END);
 	piece = argalways = 0;
 	nshared = 1;
 	worked_ = 0;

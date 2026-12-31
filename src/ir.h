@@ -1,16 +1,10 @@
-/* The lines of docs/ir.md in the memory, for the optimizer and the code generators. */
-#include <stdio.h>
+/* The functions of docs/ir.md in the memory, for the optimizer and the code generators. */
 #include <stdlib.h>
 #include <string.h>
-#include "port.h"
+#include "irin.h"
 
-/* text.c: the lines, and memory that release() gives back */
-extern char *p;			/* the rest of the line */
+/* mem.c: memory that release() gives back */
 extern char *pass;		/* the name for messages */
-int getline_(void);
-extern char *source;		/* the next lines, or 0: they are in the file */
-char *word(void);
-i32 num(void);
 char *alloc(int n);
 void release(void);
 void fatal(char *s);
@@ -27,11 +21,11 @@ extern int piece, nshared;
 extern int places;		/* the numbers of the places are below this one */
 extern u8 *lab;			/* the optimizer: for each label its piece, and ENTRY if another piece jumps to it */
 #define ENTRY 128
-extern int cut;			/* the line behind the piece, or 0 */
+extern int cut;			/* the item behind the piece, or 0 */
 extern int argalways;		/* another piece takes the address of an argument */
 extern int waiting;		/* the code generator: the entries of the next piece, or 0 */
 extern unsigned worked_;	/* the optimizer: the tables of all pieces are below this */
-extern int lines, vbase;	/* of the function that are read, and of the values */
+extern int items, vbase;	/* of the function that are read, and of the values */
 #define NREG 2
 extern int inreg[NREG];		/* the variables (numbers in info[]) that are in r4 and r3 in all pieces, or 0 */
 extern int naming;		/* the size of a variable is its number in info[] */
@@ -69,7 +63,7 @@ enum { BW, CW_, WL, UL, LW, WD, UD, LD, ND, DW, DU, DL, DN, DF };	/* conversions
 #define ALWAYS 4		/* another piece of the function takes its address */
 #define INREG 16			/* in a register in all pieces; its size is the number of the register */
 #define ENTERS 32		/* a piece reads it before it writes it */
-#define NAMED 8			/* for the lines at the end */
+#define NAMED 8			/* for the items at the end */
 
 /*
  * An instruction. Its number is also the number of its value in the optimizer. The address has a kind (0: none), its base

@@ -3,11 +3,11 @@ CC=	cc
 CFLAGS=	-O
 DEST=	/usr/local
 
-K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o
-K2=	ir.o read.o calls.o text.o flow.o ssa.o simple.o opt.o loop.o inline.o \
+K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o irout.o
+K2=	ir.o read.o calls.o mem.o irin.o irout.o flow.o ssa.o simple.o opt.o loop.o inline.o \
 	piece.o write.o
-K3=	k3.o tails.o text.o
-K4=	ir.o read.o text.o flow.o fold.o sel.o ra.o emit.o
+K3=	k3.o tails.o mem.o asm.o irin.o
+K4=	ir.o read.o mem.o asm.o irin.o irout.o flow.o fold.o sel.o ra.o emit.o
 KLD=	kld.o ldfile.o ldout.o
 ALL=	k1 k2 k3 k4 kld kb11cc
 
@@ -29,11 +29,12 @@ kb11cc:	kb11cc.o
 .c.o:
 	${CC} ${CFLAGS} -c $*.c
 
-${K1}:	k1.h port.h
-${K2}:	k2.h ir.h read.h port.h
-${K4}:	k4.h ir.h read.h port.h
+${K1}:	k1.h irfile.h port.h
+${K2}:	k2.h ir.h read.h irin.h irfile.h port.h
+${K3}:	ir.h irin.h irfile.h port.h
+${K4}:	k4.h ir.h read.h irin.h irfile.h port.h
 ${KLD}:	kld.h port.h
-${K3} kb11cc.o:	port.h
+kb11cc.o:	port.h
 
 install: all
 	-mkdir ${DEST} ${DEST}/bin ${DEST}/lib ${DEST}/lib/kb11cc

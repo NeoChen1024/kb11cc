@@ -1,5 +1,6 @@
 /* The declarations and the values at the start. */
 #include "k1.h"
+#include "irfile.h"
 
 /* ---- Structures and enumerations ---- */
 
@@ -427,19 +428,42 @@ static u16 pos;			/* the bytes in `data` so far */
 static u16 heldoff, heldword;	/* a word with bit fields */
 static int held;
 
+static void putword(u16 w)
+{
+	putop(w & 0377);
+	putop(w >> 8);
+}
+
+static void putbytes(int n, i32 v)		/* a number with 1, 2 or 4 bytes */
+{
+	if (n == 1) {
+		putop(X_BYTES);
+		putop(1);
+		putop((int)v & 0377);
+		return;
+	}
+	putop(X_WORDS);
+	putop(n / 2);
+	if (n == 4)
+		putword((u16)(v >> 16));
+	putword((u16)v);
+}
+
 static void fill(u16 off)
 {
 	if (held) {
 		held = 0;
 		fill(heldoff);
 		if (off == heldoff + 1)		/* a character is in the second byte */
-			fprintf(data, "b %d\n", (int)heldword & 0377);
+			putbytes(1, (i32)heldword);
 		else
-			fprintf(data, "w %d\n", (i16)heldword);
+			putbytes(2, (i32)heldword);
 		pos += off == heldoff + 1 ? 1 : 2;
 	}
-	if (off > pos)
-		fprintf(data, "z %u\n", off - pos);
+	if (off > pos) {
+		putop(X_SKIP);
+		putnum((int)(off - pos));
+	}
 	pos = off;
 }
 
@@ -471,6 +495,7 @@ static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 {
 	struct node *base = 0, *l;
 	i32 v = 0;
+	int k;
 
 	n = convert(n, plain(t), "the value at the start");
 	if (autovar) {
@@ -501,26 +526,16 @@ static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 	}
 	fill(off);
 	pos += size(t);
-	if (n->op == O_CON) {
-		if (size(t) == 1)
-			fprintf(data, "b %d\n", (int)n->v & 0377);
-		else if (size(t) == 2)
-			fprintf(data, "w %d\n", (i16)n->v);
-		else
-			fprintf(data, "w %d %d\n", (i16)(n->v >> 16), (i16)n->v);
-	} else if (n->op == O_FCON) {
-		if (t->k == K_FLOAT)
-			fprintf(data, "w %d %d\n", (i16)n->f[0], (i16)n->f[1]);
-		else
-			fprintf(data, "w %d %d %d %d\n", (i16)n->f[0], (i16)n->f[1], (i16)n->f[2], (i16)n->f[3]);
-	} else if (size(t) == 2 && address(n, &base, &v)) {
-		fputs("a ", data);
-		if (base->op == O_STR)
-			fprintf(data, ".%d", (int)base->v);
-		else
-			symbol(data, base->s);
-		fprintf(data, " %d\n", (i16)v);
-	} else
+	if (n->op == O_CON)
+		putbytes((int)size(t), n->v);
+	else if (n->op == O_FCON) {
+		putop(X_WORDS);
+		putop((int)size(t) / 2);
+		for (k = 0; k < (int)size(t) / 2; k++)
+			putword(n->f[k]);
+	} else if (size(t) == 2 && address(n, &base, &v))
+		putaddressof(base, (int)v);
+	else
 		error("this needs a constant", (char *)0);
 }
 
@@ -615,13 +630,14 @@ static void initial(struct type *t, struct sym *field, u16 off)
 /* An object in `data`, with its values. */
 static void object(struct sym *s)
 {
-	fputs("D ", data);
-	symbol(data, s);
-	putc('\n', data);
+	xout = data;
+	putop(X_DATA);
+	putsymbol(s);
 	pos = 0;
 	autovar = 0;
 	initial(s->type, (struct sym *)0, 0);
 	fill(size(s->type));
+	xout = stdout;
 }
 
 /* A type whose size the values give must not change for others. */
@@ -691,8 +707,11 @@ void localdecl(void)
 			s->off = newnumber();
 			if (accept('='))
 				object(s);
-			else
-				fprintf(data, "B .%d %u\n", s->off, size(t));
+			else {
+				xout = data;
+				putobject(s->off, size(t));
+				xout = stdout;
+			}
 			continue;
 		}
 		s->off = slotnumber();
@@ -845,8 +864,12 @@ void program(void)
 				s->flags |= F_DEFINED;
 				if (s->sc == C_EXTERN)
 					s->sc = C_NONE;
-				if (s->flags & F_GLOBAL)
-					fprintf(data, "x %s\n", n->s);
+				if (s->flags & F_GLOBAL) {
+					xout = data;
+					putop(X_SEES);
+					putname(n->s);
+					xout = stdout;
+				}
 				if (t->k == K_ARRAY && t->u.n == 0)
 					s->type = t;
 				object(s);
@@ -858,11 +881,14 @@ void program(void)
 			}
 		}
 	}
+	xout = data;
 	for (s = filenames(); s; s = s->next)
 		if ((s->flags & (F_TENTATIVE | F_DEFINED)) == F_TENTATIVE) {
 			/* `end[]` with -trad is only a reference, also to a symbol of ld: the size is 0 */
 			if (s->type->k == K_ARRAY && s->type->u.n == 0 && !(traditional && s->flags & F_GLOBAL))
 				s->type->u.n = 1;
-			fprintf(data, "%c %s %u\n", s->flags & F_GLOBAL ? 'C' : 'B', s->name->s, size(s->type));
+			putop(s->flags & F_GLOBAL ? X_COMMON : X_ZERO);
+			putname(s->name->s);
+			putnum((int)size(s->type));
 		}
 }

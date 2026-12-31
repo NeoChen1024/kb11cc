@@ -1,4 +1,4 @@
-/* The function as lines again, and the start of the optimizer. */
+/* The function as items again, and the start of the optimizer. */
 #include "k2.h"
 #include "read.h"
 
@@ -17,117 +17,133 @@ static int value(int v)		/* its new number */
 
 static void address(struct ins *i)
 {
-	switch (i->mk) {
-	case 'v':
-		if (i->ms)
-			printf(" g%s", syms[i->ms]);
-		else
-			printf(" v%d", value((int)i->mb));
-		break;
-	case 'g':
-		printf(" g%s", syms[i->ms]);
-		break;
-	case 'p':
-		printf(" p%d", i->mo);
-		return;
-	default:
-		printf(" s%d", i->mb);
-	}
-	if (i->mo)
-		printf(i->mo < 0 ? "%d" : "+%d", i->mo);
+	char *s = i->ms ? syms[i->ms] : (char *)0;
+
 	if (i->mk == 'v' && i->ms)
-		printf(":v%d", value((int)i->mb));
+		putaddress('g', s, 0, i->mo, value((int)i->mb));
+	else if (i->mk == 'p')
+		putaddress('p', s, i->mo, 0, 0);
+	else
+		putaddress(i->mk, s, i->mk == 'v' ? value((int)i->mb) : (int)i->mb, i->mo, 0);
 }
 
-static char *names[] = {
-	"", "", "cw", "cl", "cd", "la", "L", "S", "mc", "mz", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "udv",
-	"urm", "usr", "neg", "com", "cv", "mv", "wml", "", "ps", "pm", "cg", "ci", "br", "jp", "sw", "rt", "rm", "jx"
-};
-static char *conds[] = {"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"};
-static char *convs[] = {"bw", "cw", "wl", "ul", "lw", "wd", "ud", "ld", "nd", "dw", "du", "dl", "dn", "df"};
-
-static void line(int n)
+static void instruction(int n)
 {
 	struct ins *i = &in[n];
-	int k;
+	int k, j;
 
-	if (i->op == NOP || i->op == PHI)
-		return;
-	if (i->op == UNDEF) {
-		printf(i->t == 'w' ? "cw %d 0\n" : i->t == 'l' ? "cl %d 0\n" : "cd %d 0 0 0 0\n", value(n));
-		return;
-	}
-	if (i->op == CALL && syms[i->ms][0] == '"') {
-		printf("as %s\n", syms[i->ms] + 1);
-		return;
-	}
-	printf("%s", names[i->op]);
 	switch (i->op) {
+	case NOP: case PHI:
+		return;
+	case UNDEF:
+		putop(i->t == 'w' ? X_CW : i->t == 'l' ? X_CL : X_CD);
+		putnum(value(n));
+		if (i->t == 'd')
+			for (k = 0; k < 8; k++)
+				putop(0);
+		else {
+			putnum(0);
+			if (i->t == 'l')
+				putnum(0);
+		}
+		return;
 	case CW:
-		printf(" %d %d", value(n), i->mo);
-		break;
+		putop(X_CW);
+		putnums(value(n), i->mo);
+		return;
 	case CL:
-		printf(" %d %ld", value(n), (long)(i32)((u32)(u16)i->x << 16 | (u16)i->mo));
-		break;
+		putop(X_CL);
+		putnums(value(n), i->x);
+		putnum(i->mo);
+		return;
 	case CD:
-		printf(" %d", value(n));
-		for (k = 0; k < 4; k++)
-			printf(" %d", dcon[i->x][k]);
-		break;
+		putop(X_CD);
+		putnum(value(n));
+		for (k = 0; k < 4; k++) {
+			putop(dcon[i->x][k] & 0377);
+			putop(dcon[i->x][k] >> 8 & 0377);
+		}
+		return;
 	case LA:
-		printf(" %d", value(n));
+		putop(X_LA);
+		putnum(value(n));
 		address(i);
-		break;
+		return;
 	case LOAD:
-		printf("%c%s %d", i->t, i->fl & VOLATILE ? "!" : "", value(n));
+		putop(TY(i->fl & VOLATILE ? X_LOADV : X_LOAD, i->t));
+		putnum(value(n));
 		address(i);
-		break;
+		return;
 	case STORE:
-		printf("%c%s", i->t, i->fl & VOLATILE ? "!" : "");
+		putop(TY(i->fl & VOLATILE ? X_STOREV : X_STORE, i->t));
 		address(i);
-		printf(" %d", value((int)i->a));
-		break;
+		putnum(value((int)i->a));
+		return;
 	case COPY:
+		putop(X_COPY);
 		address(i);
-		printf(" v%d %d", value((int)i->a), i->x);
-		break;
+		putaddress('v', (char *)0, value((int)i->a), 0, 0);
+		putnum(i->x);
+		return;
 	case CLEAR: case PUSHM: case RETM:
+		putop(i->op == CLEAR ? X_CLEAR : i->op == PUSHM ? X_PUSHM : X_RETM);
 		address(i);
-		printf(" %d", i->x);
-		break;
-	case NEG: case COM:
-		printf(" %c %d %d", i->t, value(n), value((int)i->a));
-		break;
-	case MV:
-		printf(" %c %d %d", i->t, value((int)i->d), value((int)i->a));
-		break;
+		putnum(i->x);
+		return;
+	case NEG: case COM: case MV:
+		putop(TY(i->op == MV ? X_MV : i->op - ADD + X_ADD, i->t));
+		k = value(i->op == MV ? (int)i->d : n);
+		putnums(k, value((int)i->a));
+		return;
 	case CV:
-		printf(" %s %d %d", convs[i->k], value(n), value((int)i->a));
-		break;
+		putop(X_CV);
+		putop(i->k);
+		k = value(n);
+		putnums(k, value((int)i->a));
+		return;
 	case PUSH: case RET:
-		printf(" %c %d", i->t, value((int)i->a));
-		break;
-	case CALL:
-		printf(" %c %d %s %d", i->t, i->t == 'v' ? 0 : value(n), syms[i->ms], i->x);
-		break;
-	case CALLI:
-		printf(" %c %d %d %d", i->t, i->t == 'v' ? 0 : value(n), value((int)i->a), i->x);
-		break;
+		putop(TY(i->op == PUSH ? X_PUSH : X_RET, i->t));
+		putnum(value((int)i->a));
+		return;
+	case CALL: case CALLI:
+		if (i->op == CALL && syms[i->ms][0] == '"') {
+			putop(X_ASM);
+			putname(syms[i->ms]);
+			return;
+		}
+		putop(TY(i->op == CALL ? X_CALL : X_CALLI, i->t));
+		putnum(i->t == 'v' ? 0 : value(n));
+		if (i->op == CALL)
+			putname(syms[i->ms]);
+		else
+			putnum(value((int)i->a));
+		putnum(i->x);
+		return;
 	case BR:
-		printf(" %s %c %d %d %d %d", conds[i->k], i->t, value((int)i->a), value((int)i->b), i->x, i->mo);
-		break;
+		putop(TY(X_BR, i->t));
+		putop(i->k);
+		k = value((int)i->a);
+		putnums(k, value((int)i->b));
+		putnums(i->x, i->mo);
+		return;
 	case JP: case JX:
-		printf(" %d", i->x);
-		break;
+		putop(i->op == JP ? X_JP : X_JX);
+		putnum(i->x);
+		return;
 	case SW:
-		printf(" %d %d %d", value((int)i->a), i->x, pool[i->mo]);
-		for (k = 1; k <= pool[i->mo]; k++)
-			printf("\nk %d %d", pool[i->mo + 2 * k - 1], pool[i->mo + 2 * k]);
-		break;
-	default:
-		printf(" %c %d %d %d", i->t, value(n), value((int)i->a), value((int)i->b));
+		putop(X_SW);
+		putnums(value((int)i->a), i->x);
+		putnum(j = pool[i->mo]);
+		for (k = 1; k <= j; k++) {
+			putop(X_CASE);
+			putnums(pool[i->mo + 2 * k - 1], pool[i->mo + 2 * k]);
+		}
+		return;
 	}
-	putchar('\n');
+	putop(TY(i->op == WMUL ? X_WMUL : i->op - ADD + X_ADD, i->t));
+	k = value(n);
+	putnums(k, value((int)i->a));
+	putnum(value((int)i->b));
 }
 
 void writefunction(char *name)
@@ -137,11 +153,18 @@ void writefunction(char *name)
 	if (piece) {
 		/* block 1 is not a real one if it is still the switch */
 		k = in[bl[1].last].op == SW && in[bl[1].last].a == 0 ? in[bl[1].last].mo : 0;
-		printf("P %d %d\ne %d %d\n", k ? pool[k] + 1 : 1, argalways, places + piece, k ? in[bl[1].last].x : 1);
-		for (n = k ? pool[k] : 0; n > 0; n--)
-			printf("e %d %d\n", pool[k + 2 * n - 1], pool[k + 2 * n]);
-	} else
-		printf("F %s\n", name);
+		putop(X_PIECE);
+		putnums(k ? pool[k] + 1 : 1, argalways);
+		putop(X_ENTRY);
+		putnums(places + piece, k ? in[bl[1].last].x : 1);
+		for (n = k ? pool[k] : 0; n > 0; n--) {
+			putop(X_ENTRY);
+			putnums(pool[k + 2 * n - 1], pool[k + 2 * n]);
+		}
+	} else {
+		putop(X_FUNC);
+		putname(name);
+	}
 	for (n = 1; n < nsl; n++)
 		sl[n].fl &= ~NAMED;
 	for (n = 1; n < nin; n++) {
@@ -150,18 +173,23 @@ void writefunction(char *name)
 			sl[in[n].mb].fl |= NAMED;
 	}
 	for (n = nshared; n < nsl; n++)
-		if (sl[n].fl & NAMED)
-			printf("l %d %u %c\n", n, sl[n].size, sl[n].t);
+		if (sl[n].fl & NAMED) {
+			putop(X_SLOT);
+			putnums(n, (int)sl[n].size);
+			putop(xcodes[sl[n].t - 'b']);
+		}
 	numbers = 0;
 	for (b = k ? (int)bl[1].next : 1; b; b = bl[b].next)
 		if (bl[b].order) {
-			if (b != 1 || piece)
-				printf(": %d\n", b);
+			if (b != 1 || piece) {
+				putop(X_LABEL);
+				putnum(b);
+			}
 			for (n = bl[b].first; n; n = in[n].next)
-				line(n);
+				instruction(n);
 		}
 	if (!piece)
-		puts("E");
+		putop(X_END);
 }
 
 void optimize(void)

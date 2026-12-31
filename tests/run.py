@@ -36,10 +36,10 @@ PASSES = [
 ]
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol"]
 SOURCES = {
-    "k1": "lex type dfloat expr gen decl stmt".split(),
-    "k2": "ir read calls text flow ssa simple opt loop inline piece write".split(),
-    "k3": ["k3", "tails", "text"],
-    "k4": "ir read text flow fold sel ra emit".split(),
+    "k1": "lex type dfloat expr gen decl stmt irout".split(),
+    "k2": "ir read calls mem irin irout flow ssa simple opt loop inline piece write".split(),
+    "k3": ["k3", "tails", "mem", "asm", "irin"],
+    "k4": "ir read mem asm irin irout flow fold sel ra emit".split(),
     "kld": ["kld", "ldfile", "ldout"],
     "kb11cc": ["kb11cc"],
 }
@@ -112,7 +112,8 @@ def constants(options):
             k = r.randrange(1, len(digits) + 1)
             numbers.append(f"{digits[:k]}.{digits[k:]}" + (f"e{r.randrange(-37, 38 - k)}" if k < 37 and r.random() < 0.7 else ""))
         text = "".join(f"double d{i} = {n}; float f{i} = {n}f;\n" for i, n in enumerate(numbers))
-        lines, words = run([BUILD / "k1"], HERE, input=text.encode()).stdout.decode().splitlines(), {}
+        items = run([BUILD / "k1"], HERE, input=text.encode()).stdout
+        lines, words = run([BUILD / "irtext"], HERE, input=items).stdout.decode().splitlines(), {}
         for line in lines:
             kind, *rest = line.split()
             if kind == "D":

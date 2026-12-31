@@ -1,5 +1,6 @@
 /* The statements, and the start of the program. */
 #include "k1.h"
+#include "irfile.h"
 
 struct swcase {
 	struct swcase *next;
@@ -147,8 +148,10 @@ static void choose(int v, struct swcase *p, int n, int no)
 		return;
 	}
 	genswitch(v, no, n);
-	for (; n > 0; n--, p = p->next)
-		fprintf(out, "k %d %d\n", (int)p->v, p->l);
+	for (; n > 0; n--, p = p->next) {
+		putop(X_CASE);
+		putnums((int)p->v, p->l);
+	}
 }
 
 static struct swcase *sorted(struct swcase *p)
@@ -380,7 +383,7 @@ void body(struct type *t)
 			error("no label ", p->name->s);
 }
 
-/* k1 <the output of cpp >the lines of docs/ir.md */
+/* k1 <the output of cpp >the items of docs/ir.md */
 int main(int argc, char **argv)
 {
 	int c;
@@ -396,7 +399,7 @@ int main(int argc, char **argv)
 		else if (strcmp(argv[c], "-vol") == 0)
 			written = 1;
 	strbuf = strings;
-	out = stdout;
+	xout = stdout;
 	data = tmpfile();
 	strs = tmpfile();
 	if (data == 0 || strs == 0)
@@ -407,13 +410,13 @@ int main(int argc, char **argv)
 	program();
 	rewind(data);
 	while ((c = getc(data)) != EOF)
-		putc(c, out);
+		putc(c, stdout);
 	rewind(strs);
 	while ((c = getc(strs)) != EOF)
-		putc(c, out);
+		putc(c, stdout);
 	fclose(data);		/* exit() must not find the buffers of this function */
 	fclose(strs);
-	if (fflush(out) != 0 || ferror(out))
+	if (fflush(stdout) != 0 || ferror(stdout))
 		fatal("the output is not complete");
 	return errors != 0;
 }

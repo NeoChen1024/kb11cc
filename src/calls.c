@@ -1,11 +1,12 @@
-/* Functions in the place of their calls: the reader reads the lines of a small function again, where another one calls it. */
+/* Functions in the place of their calls: the reader reads the items of a small function again, where another one calls it. */
 #include "ir.h"
 #include "read.h"
 
 /* A small function, for later calls. */
 struct body {
 	struct body *next;
-	char *name, *text;
+	char *name;
+	u8 *text;
 	int nvalues, nslots, nlabels, t;
 	char kinds[ARGS];	/* the class of the argument at each word, or 0 */
 	int weight;
@@ -20,9 +21,9 @@ static int kept;		/* bytes of all bodies */
 #define CHEAP 4
 #define DEAR 16
 #define BUDGET 32
-#define MAXTEXT 900
+#define MAXTEXT 500
 #define MAXKEPT 2500
-static char *text;		/* the lines of the function that the reader reads */
+static u8 *text;		/* the items of the function that the reader reads */
 static int ntext, weight;
 static char kinds[ARGS];
 static int rtype;
@@ -30,88 +31,80 @@ static int rtype;
 static void openbody(void)
 {
 	if (text == 0)
-		text = table(MAXTEXT, 1);
+		text = (u8 *)table(MAXTEXT, 1);
 	ntext = weight = 0;
 	small_ = kept < MAXKEPT * big;
 	memset(kinds, 0, ARGS);
 	rtype = 'v';
 }
 
-static int weightof(char *s)
+static int weightof(struct ins *i)
 {
-	char *a;
-
-	switch (*s) {
-	case ':': case 'j':
+	switch (i->op) {
+	case JP: case CW: case CL: case CD: case CV: case RET:
 		return 0;
-	case 'l':
-		return s[1] != ' ';
-	case 'c':
-		return s[1] == 'g' || s[1] == 'i' ? 3 : 0;
-	case 'L': case 'S':
-		a = s + 3;
-		if (*s == 'L')
-			while (*a++ != ' ')
-				;
-		return *a != 's' && *a != 'p';
-	case 'r':
-		return s[1] != 't';
+	case CALL: case CALLI:
+		return 3;
+	case LOAD: case STORE:
+		return i->mk != 's' && i->mk != 'p';
+	case LA: case REM: case CLEAR: case COPY:
+		return 1;
 	}
-	for (a = s; *a != ' '; a++)
-		;
-	return a[1] == 'l' || a[1] == 'd' ? 2 : 1;
+	return i->t == 'l' || i->t == 'd' ? 2 : 1;
 }
 
-/* One more line. small_ becomes 0 if the function cannot be in the place of a call. */
-static void keepline(char *name)
+/* An argument that is only read or written as a whole can be a value. */
+static void argumentof(struct ins *i)
 {
-	char *s;
-	int n = strlen(p), o, c;
+	int o = i->mo, c = i->t == 'l' ? 'l' : i->t == 'd' || i->t == 'f' ? 'd' : 'w';
 
-	weight += weightof(p);
-	if (weight > DEAR || ntext + n + 2 > MAXTEXT || strncmp(p, "sw", 2) == 0 || strncmp(p, "rm", 2) == 0 || strncmp(p, "as ", 3) == 0) {
-		small_ = 0;
+	if (i->mk != 'p')
 		return;
-	}
-	strcpy(text + ntext, p);
-	ntext += n;
-	text[ntext++] = '\n';
-	if (strncmp(p, "cg", 2) == 0) {
-		for (s = p + 5; *s != ' '; s++)
-			;
-		n = strlen(name);
-		if (strncmp(s + 1, name, n) == 0 && s[n + 1] == ' ' || strncmp(s + 1, "setjmp ", 7) == 0 || strncmp(s + 1, "_setjmp ", 8) == 0)
+	if (i->op != LOAD && i->op != STORE || i->fl & VOLATILE || o & 1 || o / 2 >= ARGS || kinds[o / 2] && kinds[o / 2] != c)
+		small_ = 0;
+	else
+		kinds[o / 2] = c;
+}
+
+/* One more item: a variable, a label, or the instruction n. small_ becomes 0 if the function cannot be in the place of a call. */
+static void keepitem(u8 *from, int n, char *name)
+{
+	struct ins *i = &in[n];
+	int k = ip - from;
+
+	if (n) {
+		weight += weightof(i);
+		if (weight > DEAR || i->op == SW || i->op == RETM)
 			small_ = 0;
-	}
-	if (strncmp(p, "rt", 2) == 0 && p[3] != 'v') {
-		if (rtype != 'v' && rtype != p[3])
+		if (i->op == CALL && (strcmp(syms[i->ms], name) == 0 || strcmp(syms[i->ms], "setjmp") == 0 || strcmp(syms[i->ms], "_setjmp") == 0))
 			small_ = 0;
-		rtype = p[3];
-	}
-	/* arguments: only simple accesses */
-	for (s = p; *s; s++)
-		if (s[0] == ' ' && s[1] == 'p' && s[2] >= '0' && s[2] <= '9' && strncmp(p, "cg", 2)) {
-			o = atoi(s + 2);
-			c = p[1] == 'l' ? 'l' : p[1] == 'd' || p[1] == 'f' ? 'd' : 'w';
-			if (p[0] != 'L' && p[0] != 'S' || p[2] == '!' || o & 1 || o / 2 >= ARGS || kinds[o / 2] && kinds[o / 2] != c) {
+		if (i->op == RET && i->t != 'v') {
+			if (rtype != 'v' && rtype != i->t)
 				small_ = 0;
-				return;
-			}
-			kinds[o / 2] = c;
+			rtype = i->t;
 		}
+		argumentof(i);
+		if (i->op == COPY)
+			argumentof(&in[i->a]);
+	}
+	if (ntext + k + 1 > MAXTEXT)
+		small_ = 0;
+	if (small_) {
+		memcpy((char *)text + ntext, (char *)from, k);
+		ntext += k;
+	}
 }
 
 static void closebody(char *name)
 {
 	struct body *b;
 
-	text[ntext++] = 'E';
-	text[ntext++] = 0;
+	text[ntext++] = X_END;
 	b = (struct body *)table(1, (int)sizeof(struct body));
 	b->name = table((int)strlen(name) + 1, 1);
 	strcpy(b->name, name);
-	b->text = table(ntext, 1);
-	memcpy(b->text, text, ntext);
+	b->text = (u8 *)table(ntext, 1);
+	memcpy((char *)b->text, (char *)text, ntext);
 	b->nvalues = cur->nvalues;
 	b->nslots = cur->nslots;
 	b->weight = weight;
@@ -128,7 +121,7 @@ static int kindof(int t)
 	return t == 'l' ? 'l' : t == 'd' || t == 'f' ? 'd' : 'w';
 }
 
-/* The call n is at the end of the block b. If its function is a small one, the next lines are those of this function. */
+/* The call n is at the end of the block b. If its function is a small one, the next items are those of this function. */
 static int enter(int n, int b)
 {
 	struct body *f;
@@ -179,7 +172,7 @@ static int enter(int n, int b)
 			in[push[k]].mb = s;
 		}
 	c->body = f;
-	c->rest = source;
+	c->rest = ip;
 	c->end = newblk();
 	c->t = in[n].t;
 	if (c->t != 'v') {
@@ -188,7 +181,8 @@ static int enter(int n, int b)
 		sl[c->result].size = bytes(c->t);
 	}
 	drop(n);
-	source = f->text;
+	ip = f->text;
+	source = 1;
 	cur = c;
 	(void)b;
 	return 1;
@@ -219,4 +213,4 @@ static int argument(int b, int n)
 	return n;
 }
 
-struct expand calls = {openbody, keepline, closebody, enter, argument};
+struct expand calls = {openbody, keepitem, closebody, enter, argument};

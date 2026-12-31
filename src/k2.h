@@ -1,4 +1,4 @@
-/* The optimizer: the lines of docs/ir.md to better ones. */
+/* The optimizer: the items of docs/ir.md to better ones. */
 #include "ir.h"
 
 /* ssa.c */

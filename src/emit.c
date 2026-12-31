@@ -50,7 +50,7 @@ static int isout(int b)		/* the block only leaves the piece */
 	return mi[mfirst[b]].op == I_JX;
 }
 
-static void place(int b)
+static void locate(int b)
 {
 	at[b] = 1;
 	order_[norder++] = b;
@@ -148,7 +148,7 @@ static void layout(void)
 	}
 	norder = 0;
 	for (b = 1; b; ) {
-		place(b);
+		locate(b);
 		t = behind(b);
 		if (t) {
 			/* the text before a piece goes on to its first block without a jump */
@@ -408,7 +408,7 @@ static void text(char *s)
 		ch(*s++);
 }
 
-static void sym_(char *s)	/* as symbol() of text.c, but without memory */
+static void sym_(char *s)	/* as symbol() of mem.c, but without memory */
 {
 	text(*s == '.' ? "LD" : "_");
 	text(*s == '.' ? s + 1 : s);
@@ -969,7 +969,9 @@ void emit(char *name)
 					start[pool[mi[n].d.o + m]] = 0;
 	number++;
 	base = highest;
-	printf("T %d\n.text\n", reach[1]);
+	putop(X_TEXT);
+	putop(reach[1]);
+	text(".text\n");
 	if (name) {
 		fnumber = number;
 		frameless();
@@ -1059,7 +1061,9 @@ static void allpieces(char *name)
 		readfunction(name);
 		frame = shared;
 	}
-	printf("T 0\nLV%d=%d.\n", fnumber, most - 8);
+	putop(X_TEXT);
+	putop(0);
+	printf("LV%d=%d.\n", fnumber, most - 8);
 	if (area)
 		printf(".bss\n.even\nLS%d:.=.+%u.\n", fnumber, (area + 1) & ~1);
 	puts("E");

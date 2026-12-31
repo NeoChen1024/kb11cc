@@ -58,8 +58,7 @@ On another computer, `kld` finds the libraries in `KB11_ROOT`.
 With the option `-lto`, an object has its usual contents and also the output of `k1`, behind the table of the strings. `ld`,
 `ar`, `ranlib` and `nm` do not read this part, so an old Makefile and the old linker still work. `kld` uses it.
 
-The output of `k1` has 1.9 to 2.0 times the bytes of the object as text **[measured]** (`libc`, and `kb11cc` itself). In a
-binary form it would have about 0.9 times **[estimate]** (a count of the words). The first version uses the text.
+The output of `k1` ([`ir.md`](ir.md)) has 0.77 to 0.78 times the bytes of the object **[measured]** (`libc`, and `kb11cc` itself).
 
 ### The steps of a link
 

@@ -1,17 +1,11 @@
 /*
- * The simple code generator: the lines of docs/ir.md to the assembler of 2.11BSD. Each value has a place in the frame, and
+ * The simple code generator: the items of docs/ir.md to the assembler of 2.11BSD. Each value has a place in the frame, and
  * each item loads its operands into registers. Its code is slow, and it is the reference for the optimizer.
  */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "port.h"
+#include "irin.h"
 
-extern char *p;
-int getline_(void);
-int nextlabel(void);
-char *word(void);
-i32 num(void);
 char *alloc(int n);
 void release(void);
 void fatal(char *s);
@@ -33,7 +27,7 @@ struct addr {
 struct ins {
 	char op[4];
 	char t[4];		/* the type, the condition, the kind of a conversion */
-	i16 d, a, b, c;		/* values and labels, in the order of the line */
+	i16 d, a, b, c;		/* values and labels, in the order of the item */
 	struct addr *m, *m2;
 	i16 *w;			/* the words of a constant */
 };
@@ -41,25 +35,25 @@ struct ins {
 static struct addr *addr(void)
 {
 	struct addr *a = (struct addr *)alloc((int)sizeof(struct addr));
-	char *s = word(), *q;
-	int n = 0;
+	int c = *ip++, n;
+	char *s;
 
-	a->k = *s++;
-	for (q = s; *q && *q != '+' && *q != '-' && *q != ':'; q++)
-		n = n * 10 + *q - '0';
-	if (a->k == 'g')
-		a->s = symbol(s, (int)(q - s));
-	else if (a->k == 'p')
-		a->off = n;
-	else
-		a->n = n;
-	if (*q == '+' || *q == '-')
-		a->off += *q == '-' ? -atoi(q + 1) : atoi(q + 1);
-	while (*q && *q != ':')
-		q++;
-	if (*q) {
+	a->k = "spgv"[c & 3];
+	if (a->k == 'g') {
+		s = name_();
+		a->s = symbol(s, (int)strlen(s));
+	} else {
+		n = c < 0360 ? c >> 4 : num();
+		if (a->k == 'p')
+			a->off = n;
+		else
+			a->n = n;
+	}
+	if (c & X_OFFSET)
+		a->off += num();
+	if (c & X_INDEX) {
 		a->k = 'v';
-		a->n = atoi(q + 2);
+		a->n = num();
 	}
 	return a;
 }
@@ -87,7 +81,7 @@ static int kind(int t)
 	return t == 'w' ? 0 : t == 'l' ? 1 : 2;
 }
 
-static void place(int v, int t)
+static void place_(int v, int t)
 {
 	int k = kind(t);
 
@@ -384,15 +378,11 @@ static void jump(char *op, int l)
 
 static void branch(struct ins *i)
 {
-	static char *names[] = {"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"};
 	static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos", "jhi", "jhis"};
 	static int not[] = {1, 0, 5, 4, 3, 2, 9, 8, 7, 6}, swap[] = {0, 1, 4, 5, 2, 3, 8, 9, 6, 7}, low[] = {0, 1, 6, 7, 8, 9, 6, 7, 8, 9};
-	int k, a = i->d, b = i->a, yes = i->b, no = i->c;
+	int k = i->w[0], a = i->d, b = i->a, yes = i->b, no = i->c;
 	int n = nextlabel();
 
-	for (k = 0; strcmp(names[k], (char *)i->w); k++)
-		if (k == 9)
-			fatal("a condition");
 	if (n && n == yes) {
 		k = not[k];
 		yes = no;
@@ -573,7 +563,7 @@ static void item(struct ins *i)
 		printf("mov\t$%u.,r1\nLZ%d:clrb\t(r0)+\nsob\tr1,LZ%d\n", (u16)i->d, results, results);
 		return;
 	case 'a' << 8 | 's':
-		puts((char *)i->w);
+		puts((char *)i->w + 1);
 		return;
 	case 'n' << 8 | 'e':
 	case 'c' << 8 | 'o':
@@ -617,110 +607,101 @@ static void item(struct ins *i)
 
 /* ---- A function ---- */
 
-static struct ins *read_(char *op)
+static char *names[] = {
+	"L", "S", "L", "S", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "udv", "urm", "usr", "neg", "com",
+	"mv", "wml", "ps", "cg", "ci", "br", "rt",
+	"cw", "cl", "cd", "la", "mc", "mz", "cv", "pm", "sw", "rm", "jp", "jx", "as", ":"
+};
+
+static struct ins *read_(int code)
 {
 	struct ins *i = (struct ins *)alloc((int)sizeof(struct ins));
 	char *s;
-	int k;
+	int k = code < X_PLAIN ? code >> 3 : code;
 
-	strncpy(i->op, op, 3);
-	switch (op[0]) {
-	case ':':
-		i->d = (i16)num();
-		return i;
-	case 'L':
-		i->d = (i16)num();
+	strcpy(i->op, names[code < X_PLAIN ? k : code - X_PLAIN + X_RET + 1]);
+	if (code < X_PLAIN)
+		i->t[0] = XTYPES[code & 7];
+	switch (k) {
+	case X_LOAD: case X_LOADV:
+		i->op[1] = i->t[0];
+		i->d = num();
 		i->m = addr();
 		return i;
-	case 'S':
+	case X_STORE: case X_STOREV:
+		i->op[1] = i->t[0];
 		i->m = addr();
-		i->d = (i16)num();
+		i->d = num();
 		return i;
-	}
-	switch (op[0] << 8 | op[1]) {
-	case 'a' << 8 | 's':
-		i->w = (i16 *)strcpy(alloc((int)strlen(p) + 1), p);
+	case X_ASM:
+		s = name_();
+		i->w = (i16 *)strcpy(alloc((int)strlen(s) + 1), s);
 		return i;
-	case 'c' << 8 | 'w':
-	case 'c' << 8 | 'd':
-		i->d = (i16)num();
-		i->w = (i16 *)alloc(8);
-		for (k = 0; k < (op[1] == 'w' ? 1 : 4); k++)
-			i->w[k] = (i16)num();
-		return i;
-	case 'c' << 8 | 'l': {
-		i32 v;
-
-		i->d = (i16)num();
-		v = num();
+	case X_CW: case X_CL:
+		i->d = num();
 		i->w = (i16 *)alloc(4);
-		i->w[0] = (i16)(v >> 16);
-		i->w[1] = (i16)v;
+		i->w[0] = num();
+		if (k == X_CL)
+			i->w[1] = num();
 		return i;
-	}
-	case 'l' << 8 | 'a':
-		i->d = (i16)num();
+	case X_CD:
+		i->d = num();
+		i->w = (i16 *)alloc(8);
+		for (k = 0; k < 4; k++, ip += 2)
+			i->w[k] = ip[0] | ip[1] << 8;
+		return i;
+	case X_LA:
+		i->d = num();
 		i->m = addr();
 		return i;
-	case 'm' << 8 | 'c':
+	case X_COPY:
 		i->m = addr();
 		i->m2 = addr();
-		i->d = (i16)num();
+		i->d = num();
 		return i;
-	case 'm' << 8 | 'z':
-	case 'p' << 8 | 'm':
-	case 'r' << 8 | 'm':
+	case X_CLEAR: case X_PUSHM: case X_RETM:
 		i->m = addr();
-		i->d = (i16)num();
+		i->d = num();
 		return i;
-	case 'b' << 8 | 'r':
-		s = word();
-		i->w = (i16 *)alloc(4);
-		strncpy((char *)i->w, s, 3);
-		strncpy(i->t, word(), 3);
-		i->d = (i16)num();
-		i->a = (i16)num();
-		i->b = (i16)num();
-		i->c = (i16)num();
+	case X_BR:
+		i->w = (i16 *)alloc(2);
+		i->w[0] = *ip++;
+		i->d = num();
+		i->a = num();
+		i->b = num();
+		i->c = num();
 		return i;
-	case 'j' << 8 | 'p':
-		i->d = (i16)num();
-		return i;
-	case 's' << 8 | 'w':
-		i->d = (i16)num();
-		i->a = (i16)num();
-		i->b = (i16)num();
+	case X_SW:
+		i->d = num();
+		i->a = num();
+		i->b = num();
 		i->w = i->b ? (i16 *)alloc(i->b * 2 * (int)sizeof(i16)) : 0;
 		for (k = 0; k < i->b; k++) {
-			if (!getline_())
-				fatal("the end");
-			word();
-			i->w[2 * k] = (i16)num();
-			i->w[2 * k + 1] = (i16)num();
+			next();
+			i->w[2 * k] = num();
+			i->w[2 * k + 1] = num();
 		}
 		return i;
-	case 'c' << 8 | 'g':
-	case 'c' << 8 | 'i':
-		strncpy(i->t, word(), 3);
-		i->d = (i16)num();
-		if (op[1] == 'g') {
-			s = word();
+	case X_CALL: case X_CALLI:
+		i->d = num();
+		if (k == X_CALL) {
+			s = name_();
 			i->w = (i16 *)symbol(s, (int)strlen(s));
 		} else
-			i->a = (i16)num();
-		i->b = (i16)num();
+			i->a = num();
+		i->b = num();
 		return i;
-	case 'p' << 8 | 's':
-	case 'r' << 8 | 't':
-		strncpy(i->t, word(), 3);
-		i->d = (i16)num();
+	case X_CV:
+		memcpy(i->t, "bwcwwlullwwdudldnddwdudldndf" + 2 * *ip++, 2);
+		break;
+	case X_LABEL: case X_JP: case X_PUSH: case X_RET:
+		i->d = num();
 		return i;
 	}
-	strncpy(i->t, word(), 3);
-	i->d = (i16)num();
-	i->a = (i16)num();
-	if (*p)
-		i->b = (i16)num();
+	i->d = num();
+	i->a = num();
+	if (k != X_CV && k != X_NEG && k != X_COM && k != X_MV)
+		i->b = num();
 	return i;
 }
 
@@ -791,36 +772,26 @@ static int defines(struct ins *i)
 }
 
 static u16 sizes[MAXSLOT];
-static long start;		/* of the function in the input */
-
-static void again(void)
-{
-	if (start < 0 || fseek(stdin, start, 0) < 0)
-		fatal("the input must be a file");
-}
+static i32 start;		/* of the function in the input */
 
 /* The next instruction, or 0 at the end. The one before it is not there any more. */
 static struct ins *nextins(void)
 {
-	char *op;
+	int c;
 
-	do {
-		release();
-		if (!getline_())
-			fatal("a function without an end");
-		op = word();
-	} while ((op[0] == 'l' || op[0] == 'n') && op[1] == 0);
-	return op[0] == 'E' ? 0 : read_(op);
+	release();
+	while ((c = next()) == X_SLOT || c == X_BETWEEN)
+		skip(c);
+	return c == X_END ? 0 : read_(c);
 }
 
 /* It reads the function three times, so that a function of any size has a place in the memory. */
 static void function(char *name)
 {
 	struct ins *i;
-	char *op;
-	int n, k, dead = 0;
+	int n, k, c, dead = 0;
 
-	start = ftell(stdin);
+	start = place();
 	printf(".text\n.even\n%s:", symbol(name, (int)strlen(name)));
 	printf("~~%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", name, ++number);
 	countcalls(name);
@@ -828,22 +799,25 @@ static void function(char *name)
 	nspare[0] = nspare[1] = nspare[2] = 0;
 	base = highest;
 	for (;;) {
-		if (!getline_())
+		c = next();
+		if (c == X_EOF)
 			fatal("a function without an end");
-		op = word();
-		if (op[0] == 'E')
+		if (c == X_END)
 			break;
-		if (op[0] == 'n' && op[1] == 0)
-			continue;
-		if (op[0] == 'l' && op[1] == 0) {
-			n = (int)num();
-			if (n >= MAXSLOT)
-				fatal("too many variables");
-			sizes[n] = (u16)num();
-			slots[n] = room((int)sizes[n]);
+		if (c == X_BETWEEN) {
+			skip(c);
 			continue;
 		}
-		i = read_(op);
+		if (c == X_SLOT) {
+			n = num();
+			if (n >= MAXSLOT)
+				fatal("too many variables");
+			sizes[n] = num();
+			slots[n] = room((int)sizes[n]);
+			ip++;
+			continue;
+		}
+		i = read_(c);
 		if (i->op[0] == ':' && base + i->d > highest)
 			highest = base + i->d;
 		if (defines(i)) {
@@ -861,7 +835,7 @@ static void function(char *name)
 	defblock = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
 	if (places == 0 || last == 0 || types == 0 || fixed == 0 || defblock == 0)
 		fatal("no memory");
-	again();
+	goback(start);
 	block = 1;
 	for (n = 1; (i = nextins()) != 0; n++) {
 		if (i->op[0] == ':')
@@ -877,8 +851,8 @@ static void function(char *name)
 	/* the definition of a value can be behind a use in the text, if they are in different blocks */
 	for (n = 1; n <= nvalues; n++)
 		if (types[n] && fixed[n])
-			place(n, types[n]);
-	again();
+			place_(n, types[n]);
+	goback(start);
 	for (n = 1; (i = nextins()) != 0; n++) {
 		if (i->op[0] == ':')
 			dead = 0;
@@ -888,7 +862,7 @@ static void function(char *name)
 			continue;
 		k = defines(i);
 		if (k && i->d) {
-			place(i->d, k);
+			place_(i->d, k);
 			if (last[i->d] == 0)
 				last[i->d] = n;
 		}
@@ -911,60 +885,57 @@ static void function(char *name)
 
 int main(int argc, char **argv)
 {
-	char *op, *s;
-	int first;
+	char *s;
+	int c, n, k;
 
 	(void)argv;
 	profile = argc > 1;	/* -p */
-	while (getline_()) {
-		op = word();
-		switch (op[0]) {
-		case 'x':
-			s = word();
-			printf(".globl\t%s\n", symbol(s, (int)strlen(s)));
+	while ((c = next()) != X_EOF) {
+		s = 0;
+		if (c == X_SEES || c >= X_COMMON && c <= X_DATA || c == X_ADDRESS) {
+			s = name_();
+			s = symbol(s, (int)strlen(s));
+		}
+		switch (c) {
+		case X_SEES:
+			printf(".globl\t%s\n", s);
 			break;
-		case 'C':
-			s = word();
-			printf(".comm\t%s,", symbol(s, (int)strlen(s)));
-			printf("%o\n", (u16)num());	/* as cc: the Makefile of the kernel changes these lines */
+		case X_COMMON:
+			printf(".comm\t%s,%o\n", s, (u16)num());	/* as cc: the Makefile of the kernel changes these lines */
 			break;
-		case 'B':
-			s = word();
-			printf(".bss\n.even\n%s:.=.+", symbol(s, (int)strlen(s)));
-			printf("%u.\n", (u16)num());
+		case X_ZERO:
+			printf(".bss\n.even\n%s:.=.+%u.\n", s, (u16)num());
 			break;
-		case 'D':
-			s = word();
-			printf(".data\n.even\n%s:", symbol(s, (int)strlen(s)));
+		case X_DATA:
+			printf(".data\n.even\n%s:", s);
 			break;
-		case 'b':
-			for (first = 1; *p; first = 0)
-				printf("%s%d.", first ? ".byte\t" : ",", (int)num());
+		case X_BYTES:
+			for (n = *ip++, k = 0; k < n; k++)
+				printf("%s%d.", k % 16 ? "," : k ? "\n.byte\t" : ".byte\t", *ip++);
 			putchar('\n');
 			break;
-		case 'w':
-			while (*p)
-				printf("%d.\n", (int)num());
+		case X_WORDS:
+			for (n = *ip++; n; n--, ip += 2)
+				printf("%d.\n", (i16)(ip[0] | ip[1] << 8));
 			break;
-		case 'a':
-			s = word();
-			printf("%s", symbol(s, (int)strlen(s)));
-			printf("+%u.\n", (u16)num());
+		case X_ADDRESS:
+			printf("%s+%u.\n", s, (u16)num());
 			break;
-		case 'z':
+		case X_SKIP:
 			printf(".=.+%u.\n", (u16)num());
 			break;
-		case 'F':
-			function(word());
+		case X_FUNC:
+			s = name_();
+			function(strcpy(alloc((int)strlen(s) + 1), s));
 			break;
-		case 'T':		/* a function that k4 has finished */
-			floats |= *word() == '1';
+		case X_TEXT:		/* a function that k4 has finished */
+			floats |= *ip++;
 			tails();
 			break;
 		default:
-			fatal("a wrong line");
+			fatal("a wrong item");
 		}
-		if (op[0] != 'F')
+		if (c != X_FUNC)
 			release();
 	}
 	if (floats)

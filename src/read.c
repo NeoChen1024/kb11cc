@@ -1,4 +1,4 @@
-/* From the lines of a function to instructions. The optimizer reads the lines of a small function in the place of its call. */
+/* From the items of a function to instructions. The optimizer reads the items of a small function in the place of its call. */
 #include <setjmp.h>
 #include "ir.h"
 #include "read.h"
@@ -16,53 +16,34 @@ int inlining;			/* the optimizer: values get the numbers of their instructions, 
 
 struct context *cur;
 
-static struct { char s[4]; char op; } names[] = {
-	{"cw", CW}, {"cl", CL}, {"cd", CD}, {"la", LA}, {"mc", COPY}, {"mz", CLEAR}, {"add", ADD}, {"sub", SUB}, {"mul", MUL},
-	{"div", DIV}, {"rem", REM}, {"and", AND}, {"or", OR}, {"xor", XOR}, {"shl", SHL}, {"shr", SHR}, {"udv", UDV}, {"urm", URM},
-	{"usr", USR}, {"neg", NEG}, {"com", COM}, {"cv", CV}, {"mv", MV}, {"wml", WMUL}, {"ps", PUSH}, {"pm", PUSHM}, {"cg", CALL}, {"ci", CALLI},
-	{"br", BR}, {"jp", JP}, {"sw", SW}, {"rt", RET}, {"rm", RETM}, {"jx", JX}, {"", 0}
-};
-static char conds[] = "eqneltlegtgelolshihs", convs[] = "bwcwwlullwwdudldnddwdudldndf";
-
-static int pair(char *list, char *s)
-{
-	int i;
-
-	for (i = 0; list[i]; i += 2)
-		if (list[i] == s[0] && list[i + 1] == s[1])
-			return i / 2;
-	fatal("a wrong name");
-	return 0;
-}
-
 static void readaddr(struct ins *i)
 {
-	char *s = word(), *q;
-	int n = 0;
+	int c = *ip++, n;
+	char *s;
 
-	i->mk = *s++;
-	for (q = s; *q && *q != '+' && *q != '-' && *q != ':'; q++)
-		n = n * 10 + *q - '0';
-	if (i->mk == 'g')
-		i->ms = sym(s, (int)(q - s));
-	else if (i->mk == 'p')
-		i->mo = n;
-	else
-		i->mb = n;
-	if (*q == '+' || *q == '-')
-		i->mo += atoi(*q == '+' ? q + 1 : q);
-	while (*q && *q != ':')
-		q++;
-	if (*q) {
+	i->mk = "spgv"[c & 3];
+	if ((c & 3) == X_G) {
+		s = name_();
+		i->ms = sym(s, (int)strlen(s));
+	} else {
+		n = c < 0360 ? c >> 4 : num();
+		if ((c & 3) == X_P)
+			i->mo = n;
+		else
+			i->mb = n;
+	}
+	if (c & X_OFFSET)
+		i->mo += num();
+	if (c & X_INDEX) {
 		i->mk = 'v';
-		i->mb = atoi(q + 2);
+		i->mb = num();
 	}
 }
 
 /* ---- Pieces ---- */
 
 int inreg[NREG];
-int places, cut, argalways, waiting, lines, vbase, naming;
+int places, cut, argalways, waiting, items, vbase, naming;
 u8 *lab;
 struct slotinfo *info;
 static int outs;		/* the blocks that leave the piece, at the end of the text */
@@ -182,146 +163,151 @@ static void enterlabels(int first)
 	in[bl[1].last].x = any ? fromregisters(first, piece == 1) : first;
 }
 
-/* The code generator: the lines `e PLACE L`. */
-static void enterlines(void)
+/* The code generator: the entries of a piece. */
+static void entries(void)
 {
 	int k = dispatch(waiting, 0);
 
 	for (; waiting; waiting--) {
-		if (!getline_())
-			fatal("the end");
-		word();
-		pool[k++] = (i16)num();
-		pool[k++] = labelblock((int)num());
+		next();
+		pool[k++] = num();
+		pool[k++] = labelblock(num());
 	}
 	in[bl[1].last].x = pool[in[bl[1].last].mo + 2];
 }
 
-/* One line. The result is the number of the instruction. */
-static int readins(char *op)
+/* The instruction with this code. The result is its number. */
+static int readins(int c)
 {
-	int n, k, j;
+	int n, k, j, t;
 	struct ins *i;
-	i32 v;
 	char *s;
 
-	if (op[0] == 'L' || op[0] == 'S') {
-		n = newins(op[0] == 'L' ? LOAD : STORE, op[1]);
+	if (c < X_PLAIN) {
+		t = XTYPES[c & 7];
+		c >>= 3;
+		switch (c) {
+		case X_LOAD: case X_LOADV: case X_STORE: case X_STOREV:
+			n = newins(c == X_LOAD || c == X_LOADV ? LOAD : STORE, t);
+			i = &in[n];
+			if (c >= X_LOADV)
+				i->fl = VOLATILE;
+			if (i->op == LOAD)
+				i->d = num();
+			readaddr(i);
+			if (i->op == STORE)
+				i->a = num();
+			return n;
+		case X_NEG: case X_COM: case X_MV:
+			n = newins(c == X_MV ? MV : c - X_ADD + ADD, t);
+			in[n].d = num();
+			in[n].a = num();
+			return n;
+		case X_PUSH: case X_RET:
+			n = newins(c == X_PUSH ? PUSH : RET, t);
+			in[n].a = num();
+			return n;
+		case X_CALL: case X_CALLI:
+			n = newins(c == X_CALL ? CALL : CALLI, t);
+			i = &in[n];
+			i->d = num();
+			if (c == X_CALL) {
+				s = name_();
+				i->ms = sym(s, (int)strlen(s));
+			} else
+				i->a = num();
+			i->x = num();
+			return n;
+		case X_BR:
+			n = newins(BR, t);
+			in[n].k = *ip++;
+			in[n].a = num();
+			in[n].b = num();
+			k = labelblock(num());
+			in[n].x = k;
+			k = labelblock(num());
+			in[n].mo = k;
+			return n;
+		}
+		n = newins(c == X_WMUL ? WMUL : c - X_ADD + ADD, t);
 		i = &in[n];
-		if (op[2] == '!')
-			i->fl = VOLATILE;
-		if (op[0] == 'L')
-			i->d = (u16)num();
-		readaddr(i);
-		if (op[0] == 'S')
-			i->a = (u16)num();
+		i->d = num();
+		i->a = num();
+		i->b = num();
 		return n;
 	}
-	for (k = 0; strcmp(names[k].s, op); k++)
-		if (names[k].op == 0)
-			fatal("an unknown instruction");
-	n = newins(names[k].op, 0);
-	i = &in[n];
-	switch (names[k].op) {
-	case CW:
-		i->d = (u16)num();
-		i->mo = (i16)num();
-		break;
-	case CL:
-		i->d = (u16)num();
-		v = num();
-		i->x = (i16)(v >> 16);
-		i->mo = (i16)v;
-		break;
-	case CD:
-		i->d = (u16)num();
-		j = newdcon();
-		i->x = j;
-		for (k = 0; k < 4; k++)
-			dcon[j][k] = (i16)num();
-		break;
-	case LA:
-		i->d = (u16)num();
-		readaddr(i);
-		break;
-	case COPY:		/* the second address is a value of its own */
-		readaddr(i);
+	switch (c) {
+	case X_CW:
+		n = newins(CW, 0);
+		in[n].d = num();
+		in[n].mo = num();
+		return n;
+	case X_CL:
+		n = newins(CL, 0);
+		in[n].d = num();
+		in[n].x = num();
+		in[n].mo = num();
+		return n;
+	case X_CD:
+		n = newins(CD, 0);
+		in[n].d = num();
+		in[n].x = j = newdcon();
+		for (k = 0; k < 4; k++, ip += 2)
+			dcon[j][k] = ip[0] | ip[1] << 8;
+		return n;
+	case X_LA:
+		n = newins(LA, 0);
+		in[n].d = num();
+		readaddr(&in[n]);
+		return n;
+	case X_COPY:		/* the second address is a value of its own */
+		n = newins(COPY, 0);
+		readaddr(&in[n]);
 		k = newins(LA, 'w');
 		readaddr(&in[k]);
 		in[n].a = k;	/* see readfunction() */
-		in[n].x = (i16)num();
-		break;
-	case CLEAR: case PUSHM: case RETM:
-		readaddr(i);
-		i->x = (i16)num();
-		break;
-	case NEG: case COM: case MV:
-		i->t = *word();
-		i->d = (u16)num();
-		i->a = (u16)num();
-		break;
-	case CV:
-		i->k = pair(convs, word());
-		i->d = (u16)num();
-		i->a = (u16)num();
-		break;
-	case PUSH: case RET:
-		i->t = *word();
-		i->a = (u16)num();
-		break;
-	case CALL: case CALLI:
-		i->t = *word();
-		i->d = (u16)num();
-		if (i->op == CALL) {
-			s = word();
-			i->ms = sym(s, (int)strlen(s));
-		} else
-			i->a = (u16)num();
-		i->x = (i16)num();
-		break;
-	case BR:
-		i->k = pair(conds, word());
-		i->t = *word();
-		i->a = (u16)num();
-		i->b = (u16)num();
-		k = labelblock((int)num());
+		in[n].x = num();
+		return n;
+	case X_CLEAR: case X_PUSHM: case X_RETM:
+		n = newins(c == X_CLEAR ? CLEAR : c == X_PUSHM ? PUSHM : RETM, 0);
+		readaddr(&in[n]);
+		in[n].x = num();
+		return n;
+	case X_CV:
+		n = newins(CV, 0);
+		in[n].k = *ip++;
+		in[n].d = num();
+		in[n].a = num();
+		return n;
+	case X_JP:
+		n = newins(JP, 0);
+		k = labelblock(num());
 		in[n].x = k;
-		k = labelblock((int)num());
-		in[n].mo = k;
-		break;
-	case JP:
-		i->x = labelblock((int)num());
-		break;
-	case JX:
-		i->x = (i16)num();
-		break;
-	case SW:
-		i->a = (u16)num();
-		i->x = labelblock((int)num());
-		k = (int)num();
-		i->mo = poolget(2 * k + 1);
-		pool[i->mo] = k;
-		for (j = 0; j < k; j++) {
-			if (!getline_())
-				fatal("the end");
-			lines++;
-			word();
-			v = num();
-			n = labelblock((int)num());
-			pool[i->mo + 2 * j + 1] = (i16)v;
-			pool[i->mo + 2 * j + 2] = n;
+		return n;
+	case X_JX:
+		n = newins(JX, 0);
+		in[n].x = num();
+		return n;
+	case X_SW:
+		n = newins(SW, 0);
+		in[n].a = num();
+		k = labelblock(num());
+		in[n].x = k;
+		k = num();
+		in[n].mo = t = poolget(2 * k + 1);
+		pool[t++] = k;
+		for (; k; k--) {
+			next();
+			items++;
+			pool[t++] = num();
+			j = labelblock(num());
+			pool[t++] = j;
 		}
-		n = i - in;
-		break;
-	default:
-		i->t = *word();
-		i->d = (u16)num();
-		i->a = (u16)num();
-		i->b = (u16)num();
+		return n;
 	}
-	return n;
+	fatal("an unknown item");
+	return 0;
 }
-
 
 struct context *newcontext(int nvalues, int nslots, int nlabels)
 {
@@ -398,9 +384,9 @@ static int callvalue[5], ncalls;	/* the value of each call that is a function in
 
 void readfunction(char *name)
 {
-	char *op;
-	int n, k, d, b, ended = 0;
+	int c, n, k, d, b, ended = 0;
 	unsigned mark;
+	u8 *from;
 
 	tables();
 	source = 0;
@@ -427,24 +413,22 @@ void readfunction(char *name)
 					changed |= 1 << n;
 				}
 		} else {
-			enterlines();
+			entries();
 			ended = 1;
 		}
 	}
 	for (;;) {
-		if (!getline_())
-			fatal("a function without an end");
-		if (source == 0 && cur->body == 0)
-			lines++;
-		if (p[0] == 'n' && p[1] == ' ') {
-			if (piece && lines == cut)
+		c = next();
+		from = ip - 1;
+		if (cur->body == 0)
+			items++;
+		if (c == X_BETWEEN) {
+			skip(c);
+			if (piece && items == cut)
 				break;
 			continue;
 		}
-		if (small_ && cur->body == 0 && p[0] != 'E')
-			(*expand->keep)(name);
-		op = word();
-		if (op[0] == 'E') {
+		if (c == X_END) {
 			if (cur->body == 0)
 				break;
 			/* back behind the call */
@@ -456,8 +440,9 @@ void readfunction(char *name)
 			bl[b].next = n;
 			b = n;
 			ended = 0;
-			source = cur->rest;
+			ip = cur->rest;
 			cur = cur->up;
+			source = cur->body != 0;
 			if (k) {
 				n = newins(LOAD, d);
 				in[n].mk = 's';
@@ -468,39 +453,44 @@ void readfunction(char *name)
 				ncalls--;
 			continue;
 		}
-		if (op[0] == 'l' && op[1] == 0) {
+		if (c == X_SLOT) {
 			struct ins i;
 
+			i.mb = num();
+			k = num();
+			c = *ip++;
 			if (piece && inlining && cur->body == 0)
 				continue;	/* info[] has it */
 			i.mk = 's';
-			i.mb = (u16)num();
 			slotof(&i);
-			sl[i.mb].size = (u16)num();
-			sl[i.mb].t = *word();
-			while (*p)
-				if (*(op = word()) == 'a')
-					sl[i.mb].fl |= ALWAYS | TAKEN;
-				else {
-					sl[i.mb].fl |= INREG;
-					sl[i.mb].size = *op - '0';
-				}
+			sl[i.mb].size = k;
+			sl[i.mb].t = XTYPES[c & 7];
+			if (c & X_ALWAYS)
+				sl[i.mb].fl |= ALWAYS | TAKEN;
+			if (c >= X_INREG) {
+				sl[i.mb].fl |= INREG;
+				sl[i.mb].size = c / X_INREG;
+			}
+			if (small_ && cur->body == 0)
+				(*expand->keep)(from, 0, name);
 			continue;
 		}
-		if (op[0] == 'P') {
+		if (c == X_PIECE) {
 			/* a piece for the code generator, or the end of one */
-			waiting = (int)num();
-			argalways = (int)num();
+			waiting = num();
+			argalways = num();
 			if (piece)
 				break;
 			piece = 1;
 			nshared = nsl;
-			enterlines();
+			entries();
 			ended = 1;
 			continue;
 		}
-		if (op[0] == ':') {
-			n = labelblock((int)num());
+		if (c == X_LABEL) {
+			n = labelblock(num());
+			if (small_ && cur->body == 0)
+				(*expand->keep)(from, 0, name);
 			if (!ended)
 				jumpto(b, n);
 			bl[b].next = n;
@@ -508,19 +498,25 @@ void readfunction(char *name)
 			ended = 0;
 			continue;
 		}
-		if (ended)	/* no way leads to this line */
+		if (ended) {	/* no way leads to this item */
+			skip(c);
 			continue;
-		if (op[0] == 'a' && op[1] == 's' && op[2] == 0) {
+		}
+		if (c == X_ASM) {
 			/* a call of a function without arguments, whose name is '"' and the text */
+			char *s = name_();
+
+			small_ = 0;
 			n = newins(CALL, 'v');
-			p[-1] = '"';
-			in[n].ms = sym(p - 1, (int)strlen(p) + 1);
+			in[n].ms = sym(s, (int)strlen(s));
 			addlast(b, n);
 			continue;
 		}
 		if (nin >= maxread)
 			longjmp(start, spent ? 1 : 2);	/* 2: without other functions in it too */
-		n = readins(op);
+		n = readins(c);
+		if (small_ && cur->body == 0)
+			(*expand->keep)(from, n, name);
 		if (piece && inlining && cur->body == 0) {
 			rebase(n);
 			if (in[n].op == COPY)
@@ -593,7 +589,7 @@ void readfunction(char *name)
 		(*expand->close)(name);
 	cur = 0;
 	workfree(mark);
-	/* a length of 0 is the complete variable: its line can come later */
+	/* a length of 0 is the complete variable: its slot can come later */
 	for (n = 1; n < nin; n++)
 		if (in[n].op == CLEAR && in[n].x == 0)
 			in[n].x = sl[in[n].mb].size;
@@ -601,31 +597,45 @@ void readfunction(char *name)
 
 /* ---- The file ---- */
 
-static void copylines(void)
+static void copyitem(int c)
 {
+	u8 *from = ip - 1;
+
+	skip(c);
+	fwrite((char *)from, 1, ip - from, stdout);
+}
+
+static void copyfunction(void)
+{
+	int c;
+
 	do {
-		if (!getline_())
+		c = next();
+		if (c == X_EOF)
 			fatal("a function without an end");
-		puts(p);
-	} while (p[0] != 'E' || p[1]);
+		copyitem(c);
+	} while (c != X_END);
 }
 
 void filter(void)
 {
-	static long at;
+	static i32 at;
 	static char name[NAME];	/* static: longjmp() must not change these */
 	static int tried, again;
-	static char seen[NAME];		/* the last symbol that other files see: its line comes before the function */
+	static char seen[NAME];		/* the last symbol that other files see: this item comes before the function */
+	int c;
+	char *s;
 
-	for (at = ftell(stdin); getline_(); at = ftell(stdin)) {
-		if (p[0] != 'F') {
-			puts(p);
-			if (p[0] == 'x')
-				strncpy(seen, p + 2, NAME - 1);
+	xout = stdout;
+	for (at = place(); (c = next()) != X_EOF; at = place()) {
+		if (c != X_FUNC) {
+			s = (char *)ip;
+			copyitem(c);
+			if (c == X_SEES)
+				strncpy(seen, s, NAME - 1);
 			continue;
 		}
-		word();
-		strncpy(name, word(), NAME - 1);
+		strncpy(name, name_(), NAME - 1);
 		isglobal = strcmp(name, seen) == 0;
 		piece = argalways = 0;
 		nshared = 1;
@@ -635,16 +645,15 @@ void filter(void)
 				exit(3);	/* kb11cc runs the optimizer again, with another option */
 			/* too large: once more without the functions in it, and then only a copy */
 			source = 0;
-			if (at < 0 || fseek(stdin, at, 0) < 0)
-				fatal("the input must be a file");
+			goback(at);
 			if (inlining && again == 1 && !tried) {
 				tried = 1;
 				inlining = 2;
-				getline_();	/* its first line */
+				skip(next());	/* its name */
 				readfunction(name);
 				function(name);
 			} else if (large == 0 || !(*large)(name))
-				copylines();
+				copyfunction();
 			if (inlining)
 				inlining = 1;
 		} else {
