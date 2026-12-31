@@ -1,5 +1,5 @@
 /* Functions in the place of their calls: the reader reads the items of a small function again, where another one calls it. */
-#include "ir.h"
+#include "k2.h"
 #include "read.h"
 
 /* A small function, for later calls. */
@@ -28,7 +28,7 @@ static int ntext, weight;
 static char kinds[ARGS];
 static int rtype;
 
-static void openbody(void)
+void openbody(void)
 {
 	if (text == 0)
 		text = (u8 *)table(MAXTEXT, 1);
@@ -67,7 +67,7 @@ static void argumentof(struct ins *i)
 }
 
 /* One more item: a variable, a label, or the instruction n. small_ becomes 0 if the function cannot be in the place of a call. */
-static void keepitem(u8 *from, int n, char *name)
+void keepitem(u8 *from, int n, char *name)
 {
 	struct ins *i = &in[n];
 	int k = ip - from;
@@ -76,7 +76,7 @@ static void keepitem(u8 *from, int n, char *name)
 		weight += weightof(i);
 		if (weight > DEAR || i->op == SW || i->op == RETM)
 			small_ = 0;
-		if (i->op == CALL && (strcmp(syms[i->ms], name) == 0 || strcmp(syms[i->ms], "setjmp") == 0 || strcmp(syms[i->ms], "_setjmp") == 0))
+		if (i->op == CALL && (syms[i->ms][0] == '"' || strcmp(syms[i->ms], name) == 0 || strcmp(syms[i->ms], "setjmp") == 0 || strcmp(syms[i->ms], "_setjmp") == 0))
 			small_ = 0;
 		if (i->op == RET && i->t != 'v') {
 			if (rtype != 'v' && rtype != i->t)
@@ -95,7 +95,7 @@ static void keepitem(u8 *from, int n, char *name)
 	}
 }
 
-static void closebody(char *name)
+void closebody(char *name)
 {
 	struct body *b;
 
@@ -121,8 +121,8 @@ static int kindof(int t)
 	return t == 'l' ? 'l' : t == 'd' || t == 'f' ? 'd' : 'w';
 }
 
-/* The call n is at the end of the block b. If its function is a small one, the next items are those of this function. */
-static int enter(int n, int b)
+/* The call n is at the end of its block. If its function is a small one, the next items are those of this function. */
+int entercall(int n)
 {
 	struct body *f;
 	struct context *c;
@@ -184,12 +184,11 @@ static int enter(int n, int b)
 	ip = f->text;
 	source = 1;
 	cur = c;
-	(void)b;
 	return 1;
 }
 
 /* An access to an argument of such a function: its slot has the type of the call. */
-static int argument(int b, int n)
+int argument(int b, int n)
 {
 	struct ins *i = &in[n];
 	int t = i->t, k;
@@ -212,5 +211,3 @@ static int argument(int b, int n)
 	before(n, k);
 	return n;
 }
-
-struct expand calls = {openbody, keepitem, closebody, enter, argument};

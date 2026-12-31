@@ -1,6 +1,36 @@
 /* The optimizer: the items of docs/ir.md to better ones. */
 #include "ir.h"
 
+/* read2.c. A large function comes in pieces */
+extern int places;		/* the numbers of the places are below this one */
+extern u8 *lab;			/* for each label its piece, and ENTRY if another piece jumps to it */
+#define ENTRY 128
+extern int cut;			/* the item behind the piece, or 0 */
+extern int vbase;		/* the values of the piece are above this one */
+#define NREG 2
+extern int inreg[NREG];		/* the variables (numbers in info[]) that are in r4 and r3 in all pieces, or 0 */
+extern int naming;		/* the size of a variable is its number in info[] */
+struct slotinfo {
+	u16 size, uses;		/* the weight of all accesses */
+	small map;		/* its number in all pieces, or 0 */
+	u8 t, fl;
+};
+extern struct slotinfo *info;	/* for each variable of the front end, and from ARGINFO on for the words of the arguments */
+#define ARGINFO 230
+#define ARGWORDS 20
+
+/* change.c */
+int room(int n);		/* if n more instructions have a place */
+int poolroom(int n);
+void recycle(void);
+void before(int at, int i);
+void after(int at, int i);
+void append(int b, int i);	/* before the jump */
+void drop(int i);
+void moveto(int b, int i);	/* the end of another block */
+void movebefore(int at, int i);
+void setsucc(int b, int n, int to);
+
 /* ssa.c */
 extern u16 *rep;		/* the value that replaces another one, or 0 */
 int find(int v);
@@ -22,7 +52,7 @@ void optimize(void);
 void writefunction(char *name);
 
 /* piece.c */
-int pieces(char *name);
+int pieces(char *name);	/* reads a large function and does it in pieces. The result is 0 if that is not possible */
 extern int smallest, largest;
 
 /* inline.c */

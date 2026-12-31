@@ -16,11 +16,10 @@ int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
  * same. With the option -big they are BIG times larger.
  */
 int big = 1;
+int inlining;		/* only in the optimizer, 1: small functions replace their calls, 2: not in this function */
 int maxin = 800, maxbl = 260;
 int maxread = 640;		/* instructions in the input; the rest of the table is for the passes */
-#define MAXPOOL (maxpool * big)
-int ownabi, isglobal, cutting, inmemory, tight;
-int (*large)();
+int ownabi, isglobal, cutting, whole, inmemory, tight;
 int maxpool = 1800;		/* k4 has no PHI and needs less */
 int maxslot = 150;
 #define MAXSYM (200 * big)
@@ -30,7 +29,7 @@ static struct ins nothing;
 u16 *stack, *at;		/* two numbers for each block, for one function at a time */
 jmp_buf start;
 int piece, nshared = 1;
-static int insize;	/* the places in in[] */
+int insize;		/* the places in in[] */
 unsigned worked_;
 int nfree;		/* a list of places for instructions that are free again */
 
@@ -98,7 +97,7 @@ void options(int argc, char **argv)
 		else if (strcmp(argv[argc - 1], "-p") == 0)
 			profile = 1;
 		else if (strcmp(argv[argc - 1], "-whole") == 0)
-			large = 0;
+			whole = 1;
 		else if (strcmp(argv[argc - 1], "-cut") == 0)
 			cutting = 1;
 		else if (strcmp(argv[argc - 1], "-mem") == 0)
@@ -156,22 +155,12 @@ int newins(int op, int t)
 	return n;
 }
 
-int room(int n)
-{
-	return nin + n < insize;
-}
-
 int newblk(void)
 {
 	if (nbl >= maxbl)
 		giveup();
 	memset((char *)&bl[nbl], 0, sizeof(struct blk));
 	return nbl++;
-}
-
-int poolroom(int n)
-{
-	return npool + n <= MAXPOOL;
 }
 
 int newslot(void)
@@ -246,20 +235,6 @@ int isvalue(int n)
 
 /* ---- Lists of instructions ---- */
 
-void before(int at, int i)
-{
-	struct blk *b = &bl[in[at].blk];
-
-	in[i].blk = in[at].blk;
-	in[i].next = at;
-	in[i].prev = in[at].prev;
-	if (in[at].prev)
-		in[in[at].prev].next = i;
-	else
-		b->first = i;
-	in[at].prev = i;
-}
-
 void addlast(int b, int i)	/* at the end */
 {
 	in[i].blk = b;
@@ -270,11 +245,6 @@ void addlast(int b, int i)	/* at the end */
 	else
 		bl[b].first = i;
 	bl[b].last = i;
-}
-
-void append(int b, int i)
-{
-	before(bl[b].last, i);
 }
 
 /* ---- The flow graph ---- */

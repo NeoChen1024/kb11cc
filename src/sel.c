@@ -39,6 +39,22 @@ struct opnd *opnd(int m, int s, int r, int o)
 	return q;
 }
 
+/* The most common operands. A call with one argument needs less text. */
+static struct opnd *R(int r)
+{
+	return opnd(M_REG, 0, r, 0);
+}
+
+static struct opnd *number(int n)
+{
+	return opnd(M_IMM, 0, 0, n);
+}
+
+static struct opnd *stacktop(int m)	/* M_PUSH, M_POP or M_TOP */
+{
+	return opnd(m, 0, 0, 0);
+}
+
 void ocopy(struct opnd *to, struct opnd *from)
 {
 	to->m = from->m;
@@ -108,11 +124,15 @@ static int put(int op, struct opnd *s, struct opnd *d)
 }
 
 #define NO ((struct opnd *)0)
-#define R(r) opnd(M_REG, 0, (r), 0)
-#define N(n) opnd(M_IMM, 0, 0, (int)(n))
+#define N(n) number((int)(n))
 #define R0 0
 #define R1 1
 #define AC0 8
+
+static void mov(struct opnd *s, struct opnd *d)
+{
+	put(I_MOV, s, d);
+}
 
 static void one(int op, struct opnd *o)	/* an instruction with one operand */
 {
@@ -176,7 +196,7 @@ static int wreg(int v)		/* a word in a register */
 	if (o->m == M_REG)
 		return o->r;
 	r = newv(0);
-	put(I_MOV, o, R(r));
+	mov(o, R(r));
 	return r;
 }
 
@@ -254,11 +274,11 @@ static void address(struct opnd *o, struct opnd *to_)	/* the address of an opera
 
 	ocopy(&a, o);
 	if (a.m == M_IDX) {
-		put(I_MOV, R(a.r), to_);
+		mov(R(a.r), to_);
 		if (a.s || a.o)
 			put(I_ADD, opnd(M_IMM, a.s, 0, a.o), to_);
 	} else if (a.r == B_SYM)
-		put(I_MOV, opnd(M_IMM, a.s, 0, a.o), to_);
+		mov(opnd(M_IMM, a.s, 0, a.o), to_);
 	else
 		put(I_LEA, &a, to_);
 }
@@ -276,7 +296,7 @@ static void complement(int v, struct opnd *to_)	/* to_ &= v */
 		put(I_BIC, N(~i->mo), &a);
 	else {
 		r = newv(0);
-		put(I_MOV, w(v), R(r));
+		mov(w(v), R(r));
 		one(I_COM, R(r));
 		put(I_BIC, R(r), &a);
 	}
@@ -323,24 +343,24 @@ static void shift(struct ins *i)
 	struct opnd a, *q;
 
 	if (i->op == USR && c < 0) {
-		put(I_MOV, w((int)i->a), R(R1));
+		mov(w((int)i->a), R(R1));
 		one(I_CLR, R(R0));
 		r = newv(0);
-		put(I_MOV, w((int)i->b), R(r));
+		mov(w((int)i->b), R(r));
 		one(I_NEG, R(r));
 		put(I_ASHC, R(r), R(R0));
-		put(I_MOV, R(R1), to((int)i->d, 'w'));
+		mov(R(R1), to((int)i->d, 'w'));
 		return;
 	}
 	q = w((int)i->a);
 	ocopy(&a, to((int)i->d, 'w'));
-	put(I_MOV, q, &a);
+	mov(q, &a);
 	if (c < 0) {
 		if (i->op == SHL)
 			put(I_ASH, w((int)i->b), &a);
 		else {
 			r = newv(0);
-			put(I_MOV, w((int)i->b), R(r));
+			mov(w((int)i->b), R(r));
 			one(I_NEG, R(r));
 			put(I_ASH, R(r), &a);
 		}
@@ -412,7 +432,7 @@ static void words(struct ins *i)
 	case HSB:
 		q = w((int)i->a);
 		ocopy(&o, to((int)i->d, 'w'));
-		put(I_MOV, q, &o);
+		mov(q, &o);
 		mi[put(I_SUB, w((int)i->b), &o)].x = 1;		/* `ror` needs the carry */
 		put(I_ROR, NO, &o);
 		return;
@@ -421,17 +441,17 @@ static void words(struct ins *i)
 		return;
 	case DIV:
 	case REM:
-		put(I_MOV, w((int)i->a), R(R1));
+		mov(w((int)i->a), R(R1));
 		put(I_EXT, R(R1), R(R0));
 		put(I_DIV, w((int)i->b), R(R0));
-		put(I_MOV, R(i->op == DIV ? R0 : R1), to((int)i->d, 'w'));
+		mov(R(i->op == DIV ? R0 : R1), to((int)i->d, 'w'));
 		return;
 	case UDV:
 	case URM:
-		put(I_MOV, w((int)i->a), R(R0));
-		put(I_MOV, w((int)i->b), R(R1));
+		mov(w((int)i->a), R(R0));
+		mov(w((int)i->b), R(R1));
 		library(i->op == UDV ? "~udiv" : "~urem", 3);
-		put(I_MOV, R(R0), to((int)i->d, 'w'));
+		mov(R(R0), to((int)i->d, 'w'));
 		return;
 	case MUL:
 		if (better(i))
@@ -440,7 +460,7 @@ static void words(struct ins *i)
 		ocopy(&o, to((int)i->d, 'w'));
 		if (o.r >= VREG && ndef[i->d] == 1)
 			vmask[o.r] &= 10;
-		put(I_MOV, q, &o);
+		mov(q, &o);
 		put(I_MUL, w((int)i->b), &o);
 		return;
 	case ADD: case AND: case OR: case XOR:
@@ -449,7 +469,7 @@ static void words(struct ins *i)
 	}
 	q = w((int)i->a);
 	ocopy(&o, to((int)i->d, 'w'));
-	put(I_MOV, q, &o);
+	mov(q, &o);
 	combine((int)i->op, (int)i->b, &o);
 }
 
@@ -487,7 +507,7 @@ static void half(int op, struct opnd *b_, struct opnd *o_)
 		return;
 	}
 	r = newv(0);
-	put(I_MOV, &b, R(r));
+	mov(&b, R(r));
 	if (op == AND)
 		one(I_COM, R(r));
 	put(op == AND ? I_BIC : I_XOR, R(r), &o);
@@ -514,8 +534,8 @@ static void combinel(int op, int v, struct opnd *hi_, struct opnd *lo_)
 
 static void pushl(int v)
 {
-	put(I_MOV, l(v, 1), opnd(M_PUSH, 0, 0, 0));
-	put(I_MOV, l(v, 0), opnd(M_PUSH, 0, 0, 0));
+	mov(l(v, 1), stacktop(M_PUSH));
+	mov(l(v, 0), stacktop(M_PUSH));
 }
 
 static void popped(int n)	/* removes n bytes from the stack */
@@ -526,8 +546,8 @@ static void popped(int n)	/* removes n bytes from the stack */
 
 static void fromcall(int v)
 {
-	put(I_MOV, R(R0), to(v, 'l'));
-	put(I_MOV, R(R1), tolow(v));
+	mov(R(R0), to(v, 'l'));
+	mov(R(R1), tolow(v));
 }
 
 static void shiftl(struct ins *i)
@@ -537,11 +557,11 @@ static void shiftl(struct ins *i)
 
 	if (c < 0 && i->op == USR) {
 		r = newv(0);
-		put(I_MOV, w((int)i->b), R(r));
+		mov(w((int)i->b), R(r));
 		one(I_NEG, R(r));
-		put(I_MOV, R(r), opnd(M_PUSH, 0, 0, 0));
-		put(I_MOV, l(a, 0), R(R0));
-		put(I_MOV, l(a, 1), R(R1));
+		mov(R(r), stacktop(M_PUSH));
+		mov(l(a, 0), R(R0));
+		mov(l(a, 1), R(R1));
 		library("~ulsh", 3);
 		popped(2);
 		fromcall(v);
@@ -551,7 +571,7 @@ static void shiftl(struct ins *i)
 	ocopy(&hi, R(half1[v]));
 	ocopy(&lo, R(half2[v]));
 	if (c >= 16 && i->op == SHL) {
-		put(I_MOV, l(a, 1), &hi);
+		mov(l(a, 1), &hi);
 		if (c > 16)
 			put(I_ASH, N(c - 16), &hi);
 		one(I_CLR, &lo);
@@ -560,10 +580,10 @@ static void shiftl(struct ins *i)
 	if (c >= 16) {
 		if (c == 31 && i->op == SHR) {
 			put(I_EXT, l(a, 0), &hi);
-			put(I_MOV, &hi, &lo);
+			mov(&hi, &lo);
 			return;
 		}
-		put(I_MOV, l(a, 0), &lo);
+		mov(l(a, 0), &lo);
 		if (i->op == SHR)
 			put(I_EXT, &lo, &hi);
 		else
@@ -576,8 +596,8 @@ static void shiftl(struct ins *i)
 		return;
 	}
 	if (c >= 0 && c <= 3) {
-		put(I_MOV, l(a, 0), &hi);
-		put(I_MOV, l(a, 1), &lo);
+		mov(l(a, 0), &hi);
+		mov(l(a, 1), &lo);
 		for (k = 0; k < c; k++)
 			if (i->op == SHL) {
 				one(I_ASL, &lo);
@@ -590,8 +610,8 @@ static void shiftl(struct ins *i)
 			}
 		return;
 	}
-	put(I_MOV, l(a, 0), R(R0));
-	put(I_MOV, l(a, 1), R(R1));
+	mov(l(a, 0), R(R0));
+	mov(l(a, 1), R(R1));
 	if (c >= 0) {
 		put(I_ASHC, N(i->op == SHL ? c : -c), R(R0));
 		if (i->op == USR)
@@ -600,7 +620,7 @@ static void shiftl(struct ins *i)
 		put(I_ASHC, w((int)i->b), R(R0));
 	else {
 		r = newv(0);
-		put(I_MOV, w((int)i->b), R(r));
+		mov(w((int)i->b), R(r));
 		one(I_NEG, R(r));
 		put(I_ASHC, R(r), R(R0));
 	}
@@ -624,7 +644,7 @@ static void longs(struct ins *i)
 		fromcall(v);
 		return;
 	case WMUL:
-		put(I_MOV, w((int)i->a), R(R0));
+		mov(w((int)i->a), R(R0));
 		put(I_MULP, w((int)i->b), R(R0));
 		fromcall(v);
 		return;
@@ -636,9 +656,9 @@ static void longs(struct ins *i)
 	ocopy(&hi, R(half1[v]));
 	ocopy(&lo, R(half2[v]));
 	q = l((int)i->a, 1);
-	put(I_MOV, q, &lo);
+	mov(q, &lo);
 	q = l((int)i->a, 0);
-	put(I_MOV, q, &hi);
+	mov(q, &hi);
 	combinel((int)i->op, (int)i->b, &hi, &lo);
 }
 
@@ -662,18 +682,18 @@ static void fromdouble(struct ins *i)
 	case DU:
 		q = dreg(a);
 		mode(I_SETL);
-		put(I_MOVFI, q, opnd(M_PUSH, 0, 0, 0));
+		put(I_MOVFI, q, stacktop(M_PUSH));
 		mode(I_SETI);
 		popped(2);
-		put(I_MOV, opnd(M_POP, 0, 0, 0), to(v, 'w'));
+		mov(stacktop(M_POP), to(v, 'w'));
 		return;
 	case DL:
 		q = dreg(a);
 		mode(I_SETL);
-		put(I_MOVFI, q, opnd(M_PUSH, 0, 0, 0));
+		put(I_MOVFI, q, stacktop(M_PUSH));
 		mode(I_SETI);
-		put(I_MOV, opnd(M_POP, 0, 0, 0), to(v, 'l'));
-		put(I_MOV, opnd(M_POP, 0, 0, 0), tolow(v));
+		mov(stacktop(M_POP), to(v, 'l'));
+		mov(stacktop(M_POP), tolow(v));
 		return;
 	case DN: {
 		/* a number from 2**31 on has no form with sign: subtract that, and set the bit again */
@@ -696,21 +716,21 @@ static void fromdouble(struct ins *i)
 		put(I_JMP, NO, opnd(M_NONE, 0, 0, big));
 		cb = big;
 		put(I_SUBF, N(050000), R(t));
-		put(I_MOV, N(-32768), R(h));
+		mov(N(-32768), R(h));
 		put(I_JMP, NO, opnd(M_NONE, 0, 0, rest));
 		cb = rest;
 		mode(I_SETL);
-		put(I_MOVFI, R(t), opnd(M_PUSH, 0, 0, 0));
+		put(I_MOVFI, R(t), stacktop(M_PUSH));
 		mode(I_SETI);
-		put(I_MOV, opnd(M_POP, 0, 0, 0), R(half1[v]));
-		put(I_MOV, opnd(M_POP, 0, 0, 0), R(half2[v]));
+		mov(stacktop(M_POP), R(half1[v]));
+		mov(stacktop(M_POP), R(half2[v]));
 		put(I_ADD, R(h), R(half1[v]));
 		return;
 	}
 	case DF:
 		q = dreg(a);
-		put(I_MOVFO, q, opnd(M_PUSH, 0, 0, 0));
-		put(I_MOVOF, opnd(M_POP, 0, 0, 0), to(v, 'd'));
+		put(I_MOVFO, q, stacktop(M_PUSH));
+		put(I_MOVOF, stacktop(M_POP), to(v, 'd'));
 	}
 }
 
@@ -727,7 +747,7 @@ static void convert(struct ins *i)
 	case CW_:
 		q = w(a);
 		ocopy(&o, to(v, 'w'));
-		put(I_MOV, q, &o);
+		mov(q, &o);
 		put(I_BIC, N(-256), &o);
 		return;
 	case WL:
@@ -737,7 +757,7 @@ static void convert(struct ins *i)
 			half2[v] = q->r;
 		else {
 			half2[v] = newv(0);
-			put(I_MOV, q, R(half2[v]));
+			mov(q, R(half2[v]));
 		}
 		if (i->k == UL)
 			half1[v] = ZERO;
@@ -751,16 +771,16 @@ static void convert(struct ins *i)
 		if (q->m == M_REG && def[a])
 			half1[v] = q->r;
 		else
-			put(I_MOV, q, to(v, 'w'));
+			mov(q, to(v, 'w'));
 		return;
 	case WD:
 		put(I_MOVIF, w(a), to(v, 'd'));
 		return;
 	case UD:
-		put(I_MOV, w(a), opnd(M_PUSH, 0, 0, 0));
-		one(I_CLR, opnd(M_PUSH, 0, 0, 0));
+		mov(w(a), stacktop(M_PUSH));
+		one(I_CLR, stacktop(M_PUSH));
 		mode(I_SETL);
-		put(I_MOVIF, opnd(M_POP, 0, 0, 0), to(v, 'd'));
+		put(I_MOVIF, stacktop(M_POP), to(v, 'd'));
 		mode(I_SETI);
 		return;
 	case LD:
@@ -768,7 +788,7 @@ static void convert(struct ins *i)
 			ocopy(&o, ea(defof(a), 0));
 		else {
 			pushl(a);
-			ocopy(&o, opnd(M_POP, 0, 0, 0));
+			ocopy(&o, stacktop(M_POP));
 		}
 		mode(I_SETL);
 		put(I_MOVIF, &o, to(v, 'd'));
@@ -895,7 +915,7 @@ static void branch(struct ins *i)
 				one(I_TST, l((int)i->a, 1));
 			else {
 				r = newv(0);
-				put(I_MOV, q, R(r));
+				mov(q, R(r));
 				put(I_BIS, l((int)i->a, 1), R(r));
 				one(I_TST, R(r));
 			}
@@ -998,7 +1018,7 @@ static void switch_(struct ins *i)
 	}
 	if (n >= 5 && (i32)cases[n - 1].v - cases[0].v < (i32)3 * n) {
 		k = newv(0);
-		put(I_MOV, R(r), R(k));
+		mov(R(r), R(k));
 		if (cases[0].v)
 			put(I_SUB, N(cases[0].v), R(k));
 		put(I_CMP, R(k), N(cases[n - 1].v - cases[0].v));
@@ -1039,7 +1059,7 @@ static void copywords(struct opnd *from_, struct opnd *to_, int n)
 	else
 		address(&b, R(R0));
 	r = newv(0);
-	put(I_MOV, N(n / 2), R(r));
+	mov(N(n / 2), R(r));
 	mi[put(I_COPY, R(r), NO)].x = n & 1;
 }
 
@@ -1058,7 +1078,7 @@ static void clear(struct ins *i)
 	ocopy(&a, ea(i, 0));
 	address(&a, R(R0));
 	r = newv(0);
-	put(I_MOV, N((u16)n / 2), R(r));
+	mov(N((u16)n / 2), R(r));
 	mi[put(I_CLEAR, R(r), NO)].x = n & 1;
 }
 
@@ -1070,7 +1090,7 @@ static void pushes(int op, struct opnd *o)
 {
 	if (pushed == 0)
 		top = 1;
-	put(op, o, opnd(pushed ? M_PUSH : M_TOP, 0, 0, 0));
+	put(op, o, stacktop(pushed ? M_PUSH : M_TOP));
 	pushed += 2;
 }
 
@@ -1108,7 +1128,7 @@ static void store(struct ins *i)
 			put(I_BICB, N(~defof((int)x->b)->mo & 0377), &a);
 		else {
 			v = newv(0);
-			put(I_MOV, w((int)x->b), R(v));
+			mov(w((int)x->b), R(v));
 			one(I_COM, R(v));
 			put(I_BICB, R(v), &a);
 		}
@@ -1117,13 +1137,13 @@ static void store(struct ins *i)
 	switch (t) {
 	case 'w':
 		q = w(v);
-		put(I_MOV, q, ea(i, 0));
+		mov(q, ea(i, 0));
 		return;
 	case 'l':
 		q = l(v, 0);
-		put(I_MOV, q, ea(i, 0));
+		mov(q, ea(i, 0));
 		q = l(v, 1);
-		put(I_MOV, q, ea(i, 2));
+		mov(q, ea(i, 2));
 		return;
 	case 'f':
 		q = dreg(v);
@@ -1169,15 +1189,15 @@ static void one_(struct ins *i)		/* MV, NEG, COM */
 
 	if (t == 'l') {
 		q = l((int)i->a, 0);
-		put(I_MOV, q, to(v, 'l'));
+		mov(q, to(v, 'l'));
 		q = l((int)i->a, 1);
-		put(I_MOV, q, tolow(v));
+		mov(q, tolow(v));
 	} else if (t == 'd') {
 		q = d((int)i->a);
 		put(I_MOVF, q, to(v, 'd'));
 	} else {
 		q = w((int)i->a);
-		put(I_MOV, q, to(v, 'w'));
+		mov(q, to(v, 'w'));
 	}
 	if (i->op == MV)
 		return;
@@ -1207,7 +1227,7 @@ static int forregister(struct ins *i)		/* PUSH: 1 if the function wants this arg
 		ocopy(&passed[k], q);
 	else {
 		ocopy(&passed[k], R(newv(0)));
-		put(I_MOV, q, &passed[k]);
+		mov(q, &passed[k]);
 	}
 	return 1;
 }
@@ -1232,7 +1252,7 @@ static void argument(struct ins *i)		/* PUSH, PUSHM */
 			push(l((int)i->a, 0));
 		} else {
 			q = dreg((int)i->a);
-			put(I_MOVF, q, opnd(M_PUSH, 0, 0, 0));
+			put(I_MOVF, q, stacktop(M_PUSH));
 			pushed += 8;
 		}
 		return;
@@ -1242,13 +1262,13 @@ static void argument(struct ins *i)		/* PUSH, PUSHM */
 	if (k <= 16) {
 		for (k -= 2; k >= 0; k -= 2) {
 			q = ea(i, k);
-			put(I_MOV, q, opnd(M_PUSH, 0, 0, 0));
+			mov(q, stacktop(M_PUSH));
 		}
 		return;
 	}
 	popped(-k);
 	ocopy(&o, ea(i, 0));
-	copywords(&o, opnd(M_TOP, 0, 0, 0), k);
+	copywords(&o, stacktop(M_TOP), k);
 }
 
 static void call(struct ins *i)
@@ -1260,7 +1280,7 @@ static void call(struct ins *i)
 		regs = INREGS(syms[i->ms]);
 		ocopy(&o, opnd(M_IMM, (int)i->ms, 0, 0));
 		for (k = 0; k < regs; k++)
-			put(I_MOV, &passed[k], R(k));
+			mov(&passed[k], R(k));
 	} else
 		ocopy(&o, w((int)i->a));
 	mi[put(I_JSR, &o, NO)].x = regs == 2 ? 3 : regs;
@@ -1273,7 +1293,7 @@ static void call(struct ins *i)
 	else if (t == 'l')
 		fromcall(v);
 	else
-		put(I_MOV, R(R0), to(v, 'w'));
+		mov(R(R0), to(v, 'w'));
 }
 
 static void result(struct ins *i)		/* RET, RETM */
@@ -1296,13 +1316,13 @@ static void result(struct ins *i)		/* RET, RETM */
 		k = 4;
 	} else if (t == 'l') {
 		q = l((int)i->a, 0);
-		put(I_MOV, q, R(R0));
+		mov(q, R(R0));
 		q = l((int)i->a, 1);
-		put(I_MOV, q, R(R1));
+		mov(q, R(R1));
 		k = 3;
 	} else if (t != 'v') {
 		q = w((int)i->a);
-		put(I_MOV, q, R(R0));
+		mov(q, R(R0));
 		k = 1;
 	}
 	mi[put(I_RET, NO, NO)].x = k;
@@ -1412,7 +1432,7 @@ void select_(void)
 	for (n = 0; n < argregs && !piece; n++) {
 		cb = 1;
 		argvalue[n] = newv(0);
-		put(I_MOV, R(n), R(argvalue[n]));
+		mov(R(n), R(argvalue[n]));
 	}
 	/* in this order, the definition of a value is before its uses */
 	for (k = 1; k <= nrpo; k++) {

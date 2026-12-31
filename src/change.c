@@ -1,6 +1,18 @@
 /* What only the optimizer does to the lists of instructions and to the flow graph. */
 #include "k2.h"
 
+/* ---- Room ---- */
+
+int room(int n)
+{
+	return nin + n < insize;
+}
+
+int poolroom(int n)
+{
+	return npool + n <= MAXPOOL;
+}
+
 /* The places of dropped instructions can have new ones. No list can have their numbers any more. */
 void recycle(void)
 {
@@ -12,6 +24,27 @@ void recycle(void)
 			in[n].next = nfree;
 			nfree = n;
 		}
+}
+
+/* ---- Lists of instructions ---- */
+
+void before(int at, int i)
+{
+	struct blk *b = &bl[in[at].blk];
+
+	in[i].blk = in[at].blk;
+	in[i].next = at;
+	in[i].prev = in[at].prev;
+	if (in[at].prev)
+		in[in[at].prev].next = i;
+	else
+		b->first = i;
+	in[at].prev = i;
+}
+
+void append(int b, int i)
+{
+	before(bl[b].last, i);
 }
 
 void after(int at, int i)

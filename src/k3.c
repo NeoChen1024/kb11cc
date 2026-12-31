@@ -12,8 +12,7 @@ void fatal(char *s);
 char *symbol(char *s, int n);
 extern int profile;
 void tails(void);		/* tails.c */
-void countcalls(char *name);
-void ownframe(void);
+extern char ownframe[], mcount1[], mcount2[];
 
 char *pass = "k3";
 static int floats;		/* the file has floating point */
@@ -813,11 +812,12 @@ static void function(char *name)
 	argregs = INREGS(name);
 	printf("~~%s:", PLAINNAME(name));
 	if (argregs)
-		ownframe();
+		printf("%s", ownframe);
 	else
 		printf("jsr\tr5,csv\n");
 	printf("sub\t$LF%d,sp\n", ++number);
-	countcalls(name);
+	if (profile)
+		printf("%s%s%s", mcount1, symbol(name, (int)strlen(name)), mcount2);
 	frame = nvalues = 0;
 	slots[0] = room(4);
 	for (k = 0; k < argregs; k++)

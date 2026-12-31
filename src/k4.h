@@ -66,6 +66,7 @@ extern int frame, nhomes;
 extern struct opnd *homes;	/* the places of values without a register: M_MEM with B_HOME (o: below r5) or B_ARG */
 #define MAXHOME (200 * big)
 
+extern int waiting;		/* read4.c: the entries of the next piece, or 0 */
 int isfp(int r);
 int newv(int fp);
 int minsert(int at, int op, struct opnd *s, struct opnd *d);	/* before `at` */

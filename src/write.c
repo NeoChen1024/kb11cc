@@ -235,10 +235,8 @@ void function(char *name)
 int main(int argc, char **argv)
 {
 	worksize = 24100;
-	large = pieces;
-	expand = &calls;
 	options(argc, argv);
-	most = large ? 480 * big : 32767;
+	most = whole ? 32767 : 480 * big;
 	if (cutting) {
 		/* a test: all functions in small pieces */
 		smallest = 8;

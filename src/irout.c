@@ -1,13 +1,7 @@
 /* The writer of the files between the passes. */
 #include "irfile.h"
 
-FILE *xout;
 char xcodes[] = {4, 0, 2, 0, 3, 0, 0, 0, 0, 0, 1, 7, 0, 0, 0, 0, 0, 0, 0, 5, 6, 0};	/* from the letters b to w to XTYPES */
-
-void putop(int c)
-{
-	putc(c, xout);
-}
 
 /* -16 to 207: one byte; up to 4095: two; or 240 and the number. */
 void putnum(int n)

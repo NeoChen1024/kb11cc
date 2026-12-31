@@ -39,13 +39,13 @@ PASSES = [
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -lto", "-O -lto -size"]
 SOURCES = {
     "kcpp": ["kcpp", "kmac"],
-    "k1": "lex type dfloat expr gen decl stmt irout".split(),
-    "k2": "ir read change calls mem irin irout flow ssa simple opt loop inline piece write".split(),
+    "k1": "lex type dfloat expr gen decl stmt irout xout".split(),
+    "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
-    "k4": "ir read mem asm irin irout flow fold sel ra emit".split(),
+    "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
     "kas": ["kas"],
     "kld": ["kld", "ldfile", "ldout", "ldlto"],
-    "klto": ["klto", "ldfile", "irin", "irout"],
+    "klto": ["klto", "ldfile", "irin", "irout", "xout"],
     "kb11cc": ["kb11cc"],
 }
 

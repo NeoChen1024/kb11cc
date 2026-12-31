@@ -4,13 +4,13 @@ CFLAGS=	-O
 DEST=	/usr/local
 
 KCPP=	kcpp.o kmac.o
-K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o irout.o
-K2=	ir.o read.o change.o calls.o mem.o irin.o irout.o flow.o ssa.o simple.o opt.o loop.o inline.o \
+K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o irout.o xout.o
+K2=	ir.o read.o read2.o change.o calls.o mem.o irin.o irout.o out.o flow.o ssa.o simple.o opt.o loop.o inline.o \
 	piece.o write.o
 K3=	k3.o tails.o mem.o asm.o irin.o
-K4=	ir.o read.o mem.o asm.o irin.o irout.o flow.o fold.o sel.o ra.o emit.o
+K4=	ir.o read.o read4.o mem.o asm.o irin.o out.o flow.o fold.o sel.o ra.o emit.o
 KLD=	kld.o ldfile.o ldout.o ldlto.o
-KLTO=	klto.o ldfile.o irin.o irout.o
+KLTO=	klto.o ldfile.o irin.o irout.o xout.o
 ALL=	kcpp k1 k2 k3 k4 kas kld klto kb11cc
 
 all:	${ALL}

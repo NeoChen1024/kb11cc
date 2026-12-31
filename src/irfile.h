@@ -38,11 +38,14 @@ enum { X_S, X_P, X_G, X_V };
 
 #define X_LONGEST 340		/* bytes of an item, or of a line of X_TEXT */
 
+void putop(int c);		/* one byte of the output: out.c or xout.c */
+extern FILE *xout;		/* xout.c: the file that gets the items */
+void flushout(void);		/* out.c */
+void puttext(char *s);
+
 /* irout.c */
-extern FILE *xout;		/* gets the items */
 extern char xcodes[];
 #define TY(op, letter) ((op) << 3 | xcodes[(letter) - 'b'])
-void putop(int c);		/* one byte */
 void putnum(int n);		/* 16 bits */
 void putnums(int a, int b);
 void putname(char *s);

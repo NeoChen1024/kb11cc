@@ -9,6 +9,31 @@ static void use(int v)
 		uses[v]++;
 }
 
+/* Which slots and arguments a pointer can reach; uses[] has the number of uses of each LA. */
+static void taken(u8 *uses)
+{
+	int n;
+
+	argtaken = argalways;
+	for (n = 1; n < nsl; n++)
+		if (!(sl[n].fl & ALWAYS))
+			sl[n].fl &= ~TAKEN;
+	/* an address that only a COPY reads from is not taken */
+	for (n = 1; n < nin; n++)
+		if (in[n].op == COPY)
+			uses[in[n].a]--;
+	for (n = 1; n < nin; n++)
+		if (in[n].op == LA && uses[n]) {
+			if (in[n].mk == 's')
+				sl[in[n].mb].fl |= TAKEN;
+			else if (in[n].mk == 'p')
+				argtaken = 1;
+		}
+	for (n = 1; n < nin; n++)
+		if (in[n].op == COPY)
+			uses[in[n].a]++;
+}
+
 void countuses(void)
 {
 	int n, k;

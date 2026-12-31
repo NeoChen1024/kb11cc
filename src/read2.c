@@ -1,0 +1,367 @@
+/* The reader of the optimizer: it reads the items of a small function in the place of its call, and large functions in pieces. */
+#include <setjmp.h>
+#include "k2.h"
+#include "read.h"
+
+extern jmp_buf start;		/* ir.c */
+
+int small_;
+int spent;
+#define MAXLABEL (300 * big)
+#define MAXVARS 256
+#define MAXVALUE (900 * big)	/* the numbers of the front end; not all of them have an instruction */
+
+struct context *cur;
+
+/* ---- Pieces ---- */
+
+int inreg[NREG];
+int places, cut, vbase, naming;
+u8 *lab;
+struct slotinfo *info;
+static int outs;		/* the blocks that leave the piece, at the end of the text */
+
+static int leaving(int place)	/* a new one of them */
+{
+	int b = newblk(), n = newins(JX, 0);
+
+	in[n].x = place;
+	addlast(b, n);
+	bl[b].next = outs;
+	outs = b;
+	return b;
+}
+
+int labelblock(int l)
+{
+	if (l >= (piece ? places : MAXLABEL))
+		giveup();
+	if (cur->labels[l] == 0)
+		cur->labels[l] = piece && cur->body == 0 && (lab[l] & ~ENTRY) != piece ? leaving(l) : newblk();
+	if (l > cur->nlabels)
+		cur->nlabels = l;
+	return cur->labels[l];
+}
+
+/*
+ * A variable that is in a register in all pieces is a normal variable in each one. It gets its value from the register at
+ * each entry, and gives it back at each place that leaves the piece, if the piece changes it.
+ */
+static int changed;		/* bits for the variables of inreg[] that the piece changes */
+
+static void access_(int b, int op, int t, int kind, int s, int o, int v)
+{
+	int n = newins(op, t);
+
+	in[n].mk = kind;
+	in[n].mb = s;
+	in[n].mo = o;
+	in[n].a = v;
+	if (op == STORE)
+		in[n].k = 1;		/* the value has the type already */
+	if (bl[b].last)
+		append(b, n);
+	else
+		addlast(b, n);
+}
+
+static int fromregisters(int to, int start)
+{
+	int b = newblk(), k, v, t, s;
+
+	jumpto(b, to);
+	for (k = 0; k < NREG; k++)
+		if ((v = inreg[k]) != 0 && (s = cur->slots[v]) != 0) {
+			t = info[v].t;
+			if (start && v >= ARGINFO)
+				access_(b, LOAD, t, 'p', 0, 2 * (v - ARGINFO), 0);
+			else
+				access_(b, LOAD, 'w', 's', (int)info[v].map, 0, 0);
+			access_(b, STORE, t, 's', s, 0, nin - 1);
+		}
+	bl[b].next = bl[1].next;
+	bl[1].next = b;
+	return b;
+}
+
+static void toregisters(void)
+{
+	int b, k, v;
+
+	for (b = outs; b; b = bl[b].next)
+		for (k = 0; k < NREG; k++)
+			if (changed >> k & 1) {
+				v = inreg[k];
+				access_(b, LOAD, (int)info[v].t, 's', (int)cur->slots[v], 0, 0);
+				access_(b, STORE, 'w', 's', (int)info[v].map, 0, nin - 1);
+			}
+}
+
+/* The optimizer: all labels of the piece to which another one jumps. `first` is the block at its start. */
+static void enterlabels(int first)
+{
+	int l, n = 0, k, any = 0;
+
+	for (k = 0; k < NREG; k++)
+		any |= inreg[k] && cur->slots[inreg[k]];
+	for (l = 1; l < places; l++)
+		n += lab[l] == (piece | ENTRY) && cur->labels[l];
+	/* the first block of the text is that of the first entry */
+	k = dispatch(n, 0);
+	for (l = 1; l < places; l++)
+		if (lab[l] == (piece | ENTRY) && cur->labels[l]) {
+			pool[k++] = l;
+			pool[k++] = any ? fromregisters(cur->labels[l], 0) : cur->labels[l];
+		}
+	in[bl[1].last].x = any ? fromregisters(first, piece == 1) : first;
+}
+
+struct context *newcontext(int nvalues, int nslots, int nlabels)
+{
+	struct context *c = (struct context *)alloc((int)sizeof(struct context));
+	char *q;
+	int n;
+
+	c->up = cur;
+	n = (nlabels + 1) * 2 + (nslots + 1) * (int)sizeof(small);
+	q = cur ? alloc(n) : zeros(n, 1);
+	c->labels = (i16 *)q;
+	c->slots = (small *)(q + (nlabels + 1) * 2);
+	n = (nvalues + 1) * 2;
+	c->values = (u16 *)(cur ? alloc(n) : work_(n, 1));
+	c->values[0] = 0;
+	return c;
+}
+
+/* ---- A function ---- */
+
+static u16 *valueof(u16 *v)
+{
+	if (*v)
+		*v = cur->values[*v];
+	return v;
+}
+
+static void slotof(struct ins *i)
+{
+	int n;
+
+	if (i->mk != 's')
+		return;
+	if ((int)i->mb >= MAXVARS)
+		giveup();
+	if (cur->slots[i->mb] == 0) {
+		if (piece && cur->body == 0 && info[i->mb].map && !(info[i->mb].fl & INREG))
+			cur->slots[i->mb] = info[i->mb].map;
+		else {
+			cur->slots[i->mb] = n = newslot();
+			if (piece && cur->body == 0) {
+				sl[n].size = naming ? (int)i->mb : info[i->mb].fl & INREG ? 2 : info[i->mb].size;
+				sl[n].t = info[i->mb].t;
+			}
+		}
+	}
+	if ((int)i->mb > cur->nslots)
+		cur->nslots = i->mb;
+	i->mb = cur->slots[i->mb];
+}
+
+/* The numbers of the values of a piece start at 1. */
+static void rebase(int n)
+{
+	struct ins *i = &in[n];
+
+	if (i->d)
+		i->d -= vbase;
+	if (i->a && i->op != COPY)
+		i->a -= vbase;
+	if (i->b)
+		i->b -= vbase;
+	if (i->mk == 'v')
+		i->mb -= vbase;
+}
+
+static int callvalue[5], ncalls;	/* the value of each call that is a function in its place */
+
+void readfunction(char *name)
+{
+	int c, n, k, d, b, ended = 0;
+	unsigned mark;
+	u8 *from;
+
+	tables();
+	source = 0;
+	ncalls = 0;
+	cur = 0;
+	mark = workmark();
+	cur = newcontext(MAXVALUE, MAXVARS - 1, piece ? places : MAXLABEL);
+	spent = 0;
+	openbody();
+	b = newblk();
+	if (piece) {
+		small_ = outs = changed = 0;
+		b = bl[1].next = newblk();
+		for (n = 0; piece == 1 && n < NREG; n++)
+			if (inreg[n] >= ARGINFO) {
+				/* the first piece brings the argument to its register */
+				struct ins i;
+
+				i.mk = 's';
+				i.mb = inreg[n];
+				slotof(&i);
+				changed |= 1 << n;
+			}
+	}
+	for (;;) {
+		c = next();
+		from = ip - 1;
+		if (cur->body == 0)
+			items++;
+		if (c == X_BETWEEN) {
+			skip(c);
+			if (piece && items == cut)
+				break;
+			continue;
+		}
+		if (c == X_END) {
+			if (cur->body == 0)
+				break;
+			/* back behind the call */
+			if (!ended)
+				jumpto(b, cur->end);
+			n = cur->end;
+			k = cur->result;
+			d = cur->t;
+			bl[b].next = n;
+			b = n;
+			ended = 0;
+			ip = cur->rest;
+			cur = cur->up;
+			source = cur->body != 0;
+			if (k) {
+				n = newins(LOAD, d);
+				in[n].mk = 's';
+				in[n].mb = k;
+				addlast(b, n);
+				cur->values[callvalue[--ncalls]] = n;
+			} else
+				ncalls--;
+			continue;
+		}
+		if (c == X_SLOT) {
+			struct ins i;
+
+			i.mb = num();
+			k = num();
+			c = *ip++;
+			if (piece && cur->body == 0)
+				continue;	/* info[] has it */
+			i.mk = 's';
+			slotof(&i);
+			sl[i.mb].size = k;
+			sl[i.mb].t = XTYPES[c & 7];
+			if (small_ && cur->body == 0)
+				keepitem(from, 0, name);
+			continue;
+		}
+		if (c == X_LABEL) {
+			n = labelblock(num());
+			if (small_ && cur->body == 0)
+				keepitem(from, 0, name);
+			if (!ended)
+				jumpto(b, n);
+			bl[b].next = n;
+			b = n;
+			ended = 0;
+			continue;
+		}
+		if (ended) {	/* no way leads to this item */
+			skip(c);
+			continue;
+		}
+		if (nin >= maxread)
+			longjmp(start, spent ? 1 : 2);	/* 2: also without the functions in it */
+		n = readins(c);
+		if (small_ && cur->body == 0)
+			keepitem(from, n, name);
+		if (piece && cur->body == 0) {
+			rebase(n);
+			if (in[n].op == COPY)
+				rebase((int)in[n].a);
+			if (in[n].mk == 'p' && (in[n].op == LOAD || in[n].op == STORE) && in[n].mo < 2 * ARGWORDS && info[ARGINFO + in[n].mo / 2].fl & INREG) {
+				in[n].mk = 's';
+				in[n].mb = ARGINFO + in[n].mo / 2;
+				in[n].mo = 0;
+			}
+			if (in[n].op == STORE && in[n].mk == 's' && info[in[n].mb].fl & INREG)
+				changed |= 1 << (inreg[1] == (int)in[n].mb);
+		}
+		slotof(&in[n]);
+		if (in[n].op == COPY) {
+			k = in[n].a;
+			slotof(&in[k]);
+			if (in[k].mk == 'v')
+				valueof(&in[k].mb);
+			addlast(b, k);
+		}
+		d = isvalue(n) ? in[n].d : 0;
+		if (d > nval && cur->body == 0)
+			nval = d;
+		if (d >= MAXVALUE)
+			giveup();
+		if (d > cur->nvalues)
+			cur->nvalues = d;
+		if (in[n].op != COPY)
+			valueof(&in[n].a);
+		valueof(&in[n].b);
+		if (in[n].mk == 'v')
+			valueof(&in[n].mb);
+		if (cur->body && in[n].op == RET) {
+			if (in[n].t != 'v' && cur->result) {
+				in[n].op = STORE;
+				in[n].mk = 's';
+				in[n].mb = cur->result;
+				addlast(b, n);
+			}
+			jumpto(b, cur->end);
+			ended = 1;
+			continue;
+		}
+		addlast(b, n);
+		if (cur->body && in[n].mk == 'p')
+			n = argument(b, n);
+		if (d)
+			cur->values[d] = n;
+		if (in[n].op >= BR)
+			ended = 1;
+		if (in[n].op == CALL && ncalls < 5) {
+			callvalue[ncalls] = d;
+			if (entercall(n))
+				ncalls++;
+		}
+	}
+	if (piece) {
+		if (!ended)
+			jumpto(b, leaving(places + piece + 1));
+		bl[b].next = outs;
+		toregisters();
+		enterlabels(2);
+	} else if (small_)
+		closebody(name);
+	cur = 0;
+	workfree(mark);
+	lengths();
+}
+
+/* The function name again, if it was too large: `first` without the functions in it, then in pieces, or it stays as it is. */
+void toolarge(char *name, int first)
+{
+	if (first) {
+		inlining = 2;
+		skip(next());	/* its name */
+		readfunction(name);
+		function(name);
+	} else if (whole || !pieces(name))
+		copyfunction();
+	inlining = 1;
+}

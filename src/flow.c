@@ -122,31 +122,6 @@ void loopdepth(void)
 
 int argtaken;			/* a pointer can have the address of an argument */
 
-/* Which slots and arguments a pointer can reach; uses[] has the number of uses of each LA. */
-void taken(u8 *uses)
-{
-	int n;
-
-	argtaken = argalways;
-	for (n = 1; n < nsl; n++)
-		if (!(sl[n].fl & ALWAYS))
-			sl[n].fl &= ~TAKEN;
-	/* an address that only a COPY reads from is not taken */
-	for (n = 1; n < nin; n++)
-		if (in[n].op == COPY)
-			uses[in[n].a]--;
-	for (n = 1; n < nin; n++)
-		if (in[n].op == LA && uses[n]) {
-			if (in[n].mk == 's')
-				sl[in[n].mb].fl |= TAKEN;
-			else if (in[n].mk == 'p')
-				argtaken = 1;
-		}
-	for (n = 1; n < nin; n++)
-		if (in[n].op == COPY)
-			uses[in[n].a]++;
-}
-
 int length(struct ins *i)
 {
 	return i->op == COPY || i->op == CLEAR ? (u16)i->x : (u16)bytes((int)i->t);

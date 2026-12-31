@@ -10,8 +10,7 @@ void release(void);
 void fatal(char *s);
 char *symbol(char *s, int n);	/* the name in the assembler */
 extern int profile;		/* -p */
-void countcalls(char *name);
-void ownframe(void);
+extern char ownframe[], mcount1[], mcount2[];
 
 /*
  * A function that is too large comes in pieces (docs/design.md, "Large functions"). `piece` is the number of the one in the
@@ -19,27 +18,9 @@ void ownframe(void);
  * case has the number of the place. JX leaves the piece, to the place x. The variables below nshared are those of all pieces.
  */
 extern int piece, nshared;
-extern int places;		/* the numbers of the places are below this one */
-extern u8 *lab;			/* the optimizer: for each label its piece, and ENTRY if another piece jumps to it */
-#define ENTRY 128
-extern int cut;			/* the item behind the piece, or 0 */
 extern int argalways;		/* another piece takes the address of an argument */
-extern int waiting;		/* the code generator: the entries of the next piece, or 0 */
 extern unsigned worked_;	/* the optimizer: the tables of all pieces are below this */
-extern int items, vbase;	/* of the function that are read, and of the values */
-#define NREG 2
-extern int inreg[NREG];		/* the variables (numbers in info[]) that are in r4 and r3 in all pieces, or 0 */
-extern int naming;		/* the size of a variable is its number in info[] */
-extern int (*large)(char *name);	/* reads a large function and does it in pieces. The result is 0 if that is not possible */
-struct slotinfo {
-	u16 size, uses;		/* the weight of all accesses */
-	small map;		/* its number in all pieces, or 0 */
-	u8 t, fl;
-};
-extern struct slotinfo *info;	/* for each variable of the front end, and from ARGINFO on for the words of the arguments */
-#define ARGINFO 230
-#define ARGWORDS 20
-
+extern int items;		/* of the function that are read */
 /* Copies all items of a file. For each function it calls function(), or it copies the function if that is too large. */
 void filter(void);
 void options(int argc, char **argv);	/* sets the limits */
@@ -119,11 +100,11 @@ void tables(void);
 int newslot(void);
 int newdcon(void);
 void addlast(int b, int i);
-int room(int n);		/* if n more instructions have a place */
-void recycle(void);
 extern int maxpool, maxslot;
+#define MAXPOOL (maxpool * big)
+extern int insize;		/* the places in in[] */
 
-extern int cutting, inmemory;	/* -cut, -mem */
+extern int cutting, whole, inmemory;	/* -cut, -whole, -mem */
 extern int tight;		/* -size: the number of bytes is more important than the time */
 extern int ownabi;		/* the calls of functions in this program need no frame of csv: 1 for all, 2 for those without X_SEES */
 extern int isglobal;		/* other files see the function */
@@ -134,18 +115,10 @@ unsigned workmark(void);
 void workfree(unsigned mark);
 int newins(int op, int t);
 int newblk(void);
-void before(int at, int i);
-void after(int at, int i);
-void append(int b, int i);	/* before the jump */
-void drop(int i);
-void moveto(int b, int i);	/* the end of another block */
-void movebefore(int at, int i);
 int nsucc(int b);
 int succ(int b, int n);
-void setsucc(int b, int n, int to);
 void findorder(void);		/* order, rpo, pred */
 int poolget(int n);
-int poolroom(int n);
 char *table(int n, int size);	/* memory that stays */
 int sym(char *s, int n);
 int bytes(int t);
@@ -156,6 +129,5 @@ void dominators(void);
 int dominates(int a, int b);	/* blocks */
 int loopbody(int h);
 void loopdepth(void);
-void taken(u8 *uses);
 int length(struct ins *i);	/* the bytes that it reads or writes */
 int mayalias(struct ins *i, struct ins *j);

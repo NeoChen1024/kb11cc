@@ -129,9 +129,10 @@ A loop gets a second copy of its test before the loop only if the test is small.
 | `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
 | `src/dfloat.c` | Numbers in the D format for the front end |
 | `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | The files between the passes: the writer, the reader, and the tool that prints them |
-| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `mem.c` | For `k2` and `k4`: the tables of a function, its instructions from the items, the flow graph with dominators and loops |
-| `src/k2.h`, `change.c`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
-| `src/k4.h`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
+| `src/out.c`, `xout.c` | The output: a small buffer for `k2` and `k4`, which have no room for stdio, and the files of `k1` and `klto` |
+| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `mem.c` | For `k2` and `k4`: the tables of a function, its instructions from the items, the flow graph with dominators and loops. `read2.c` and `read4.c` have the rest of the reader for each one |
+| `src/k2.h`, `read2.c`, `change.c`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
+| `src/k4.h`, `read4.c`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
 | `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
 | `src/kas.c` | The assembler |
 | `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | The linker: the options with the first pass and the addresses, the files that it reads, and the second pass with the output |
