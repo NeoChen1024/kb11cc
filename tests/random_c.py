@@ -34,6 +34,7 @@ class Function:
     def __init__(self, r, number, types):
         self.r, self.number, self.names, self.loops = r, number, list("abcxyzs"), 0
         self.types = types  # the types of the arguments of each function so far
+        self.small = []  # the names and the types of functions without an effect that an expression can call
 
     def expression(self, depth):
         r = self.r
@@ -62,6 +63,9 @@ class Function:
             return f"({t}){r.choice('-~!')}{a}"
         if k < 0.83:
             return f"({t})(S32)((double){part('S16')} {r.choice('+-*')} (double){part('S16')})"
+        if k < 0.88 and self.small:
+            name, types = r.choice(self.small)
+            return f"({t})(S32){name}({', '.join(f'({u}){part()}' if u in BITS else f'({u}){part("S16")}' for u in types)})"
         compare = self.condition(depth - 1)
         return f"({t})({compare} ? {part()} : {part()})" if k < 0.93 else f"({t})({compare})"
 
@@ -167,12 +171,41 @@ class Function:
         return proto, "\n".join(lines)
 
 
+def small_functions(r):
+    """Functions that a compiler can put in the place of their calls. Later ones call the ones before them."""
+    text, made = "", []
+    for n in range(r.randrange(2, 6)):
+        kind = r.choice([*BITS, *BITS, "double"])
+        types = [r.choice([*BITS, *BITS, "float", "double"]) for _ in range(r.randrange(0, 4))]
+        f = Function(r, 0, [])
+        f.small = made[-2:]
+        whole = [v for v, t in zip("abc", types) if t in BITS] or ["7"]
+        f.names = whole
+        body = f"{kind} v = ({kind}){'(S16)' if kind == 'double' else ''}({f.expression(2)}); "
+        if r.random() < 0.5:
+            body += f"if ({f.condition(1)}) return ({kind}){'(S16)' if kind == 'double' else ''}({f.expression(1)}); "
+        if whole != ["7"] and r.random() < 0.4:
+            t = types["abc".index(whole[0])]
+            body += f"{whole[0]} = ({t})({f.expression(1)}); v {r.choice(['+=', '-='])} ({kind}){'(S16)' if kind == 'double' else ''}{whole[0]}; "
+        for v, t in zip("abc", types):
+            if t not in BITS:
+                body += f"if ({v} {r.choice(COMPARE)} (double){r.randrange(-300, 300)}) v {r.choice(['+=', '-='])} ({kind})(S32){v}; "
+        names = "abc"[: len(types)]
+        text += f"static {kind} s{n}({', '.join(f'{t} {v}' for t, v in zip(types, names)) or 'void'}) {{ {body}return v; }}\n"
+        made.append((f"s{n}", types))
+    return text, made
+
+
 def program(seed, functions):
     """It prints one line for each function, with a hash of its results."""
     r = random.Random(seed)
-    types = []
-    made = [Function(r, n, types).text() for n in range(functions)]
-    text = HEAD + "int calls;\nstruct st change(struct st v, S16 k) { v.w += k; v.l -= v.w; v.b[1] ^= k; return v; }\n"
+    types, made = [], []
+    small, names = small_functions(r)
+    for n in range(functions):
+        f = Function(r, n, types)
+        f.small = names
+        made.append(f.text())
+    text = HEAD + small + "int calls;\nstruct st change(struct st v, S16 k) { v.w += k; v.l -= v.w; v.b[1] ^= k; return v; }\n"
     text += "".join(p for p, _ in made) + "extern U32 (*table[])();\n" + "".join(t for _, t in made)
     text += f"U32 (*table[])() = {{ {', '.join(f'(U32 (*)())f{n}' for n in range(functions))} }};\n"
     text += "int main()\n{\n    U16 i, j; U32 h;\n"

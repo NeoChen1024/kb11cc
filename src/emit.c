@@ -3,7 +3,7 @@
 
 char *pass = "k4";
 int frame;
-static int base, highest, number, tables;	/* of the labels, of this function, and of its tables */
+static int base, highest, number, ntables;	/* of the labels, of this function, and of its ntables */
 static u16 *order_;			/* the blocks in the order of the text */
 static int norder;
 static u8 reach[2];			/* what else the function needs: constants, floating point */
@@ -439,8 +439,8 @@ static void put(int n)
 		printf("sob\tr%d,LM%d\n", i->s.r, base + i->d.o);
 		return;
 	case I_SWITCH:
-		tables++;
-		printf("asl\tr%d\njmp\t*LT%d(r%d)\n.data\n.even\nLT%d:", i->s.r, tables, i->s.r, tables);
+		ntables++;
+		printf("asl\tr%d\njmp\t*LT%d(r%d)\n.data\n.even\nLT%d:", i->s.r, ntables, i->s.r, ntables);
 		for (k = 1; k <= pool[i->d.o]; k++)
 			printf("LM%d\n", base + pool[i->d.o + k]);
 		printf(".text\n");

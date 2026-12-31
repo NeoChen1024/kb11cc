@@ -150,32 +150,11 @@ static void writefunction(char *name)
 	puts("E");
 }
 
-/* Instructions of the front end that give no value have none; all others get the number of their place. */
-static void link_(void)
-{
-	int n;
-
-	if (rep == 0)
-		rep = (u16 *)table(maxin, 2);
-	for (n = 1; n < nin; n++)
-		if (isvalue(n) && in[n].d) {
-			if ((int)in[n].d >= maxin)
-				giveup();
-			rep[in[n].d] = n;
-		}
-	for (n = 1; n < nin; n++) {
-		if (in[n].a && in[n].op != COPY)
-			in[n].a = rep[in[n].a];
-		if (in[n].b)
-			in[n].b = rep[in[n].b];
-		if (in[n].mk == 'v')
-			in[n].mb = rep[in[n].mb];
-	}
-}
-
 void function(char *name)
 {
-	link_();
+	if (rep == 0)
+		rep = (u16 *)table(maxin, 2);
+	memset((char *)rep, 0, maxin * 2);
 	threads();
 	findorder();
 	dominators();
@@ -194,6 +173,7 @@ void function(char *name)
 int main(int argc, char **argv)
 {
 	options(argc, argv);
+	inlining = 1;
 	filter();
 	return 0;
 }

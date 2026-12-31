@@ -478,6 +478,14 @@ static int call(struct node *n)
 	return i;
 }
 
+static int noeffect(struct node *n)
+{
+	return n == 0 || n->op != O_CALL && n->op != O_ASSIGN && n->op != O_ASGOP && n->op != O_POST && !(n->t->q & Q_VOLATILE) && noeffect(n->l) &&
+	    noeffect(n->r);
+}
+
+static int isboth(struct node *n);
+
 /* A value that comes from two ways through the function goes through a slot. */
 static int choice(struct node *n)
 {
@@ -573,6 +581,8 @@ int gen(struct node *n)
 	case O_ANDAND: case O_OROR: case O_NOT:
 		return choice(n);
 	}
+	if (isboth(n) && class(n->t) == 'w')
+		return choice(n);
 	v = gen(n->l);
 	return operate(n->op, n->t, v, gen(n->r));
 }
@@ -623,12 +633,30 @@ void genvoid(struct node *n)
 	gen(n);
 }
 
+/* A value that is 0 or 1. */
+static int isbool(struct node *n)
+{
+	while (n->op == O_CAST && isint(n->t) && isint(n->l->t))
+		n = n->l;
+	return n->op >= O_EQ && n->op <= O_NOT;
+}
+
+/* `a & b` and `a | b` of two conditions are the same as && and ||, if b has no effect. */
+static int isboth(struct node *n)
+{
+	return (n->op == O_AND || n->op == O_OR) && isbool(n->l) && isbool(n->r) && noeffect(n->r);
+}
+
 void gencond(struct node *n, int yes, int no)
 {
 	static char *names[] = {"eq", "ne", "lt", "le", "gt", "ge", "eq", "ne", "lo", "ls", "hi", "hs"};
 	int a, b, c;
 
-	switch (n->op) {
+	if (n->op == O_CAST && isbool(n) && n->t->k != K_VOID) {
+		gencond(n->l, yes, no);
+		return;
+	}
+	switch (isboth(n) ? n->op == O_AND ? O_ANDAND : O_OROR : n->op) {
 	case O_CON:
 		jump(n->v ? yes : no);
 		return;

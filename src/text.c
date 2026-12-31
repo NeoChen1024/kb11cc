@@ -74,8 +74,21 @@ static int read_(char *to)
 	return 1;
 }
 
+char *source;
+
 int getline_(void)
 {
+	int n;
+
+	if (source) {
+		for (n = 0; *source && *source != '\n'; )
+			line[n++] = *source++;
+		if (*source)
+			source++;
+		line[n] = 0;
+		p = line;
+		return 1;
+	}
 	if (isahead)
 		strcpy(line, ahead);
 	else if (!read_(line))

@@ -8,8 +8,8 @@ PYTHON  ?= python3
 export KB11_EXEC KB11_ROOT
 
 K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c
-K2 = src/ir.c src/text.c src/flow.c src/ssa.c src/opt.c src/loop.c src/inline.c src/write.c
-K4 = src/ir.c src/text.c src/flow.c src/sel.c src/ra.c src/emit.c
+K2 = src/ir.c src/read.c src/text.c src/flow.c src/ssa.c src/opt.c src/loop.c src/inline.c src/write.c
+K4 = src/ir.c src/read.c src/text.c src/flow.c src/sel.c src/ra.c src/emit.c
 
 all: build/k1 build/k2 build/k3 build/k4 build/kb11cc
 build/k1: $(K1) src/k1.h src/port.h

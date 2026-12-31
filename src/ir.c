@@ -18,16 +18,14 @@ int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
 int big = 1;
 int maxin = 900, maxbl = 260;
 int maxread = 700;		/* instructions in the input; the rest of the table is for the passes */
-#define MAXSL (120 * big)
+#define MAXSL (150 * big)
 #define MAXPOOL (1800 * big)
 #define MAXSYM (200 * big)
 #define MAXPRED (600 * big)
 #define MAXD (60 * big)
-#define MAXLABEL (500 * big)
-static i16 *labels;
 u16 *stack, *at;		/* two numbers for each block, for one function at a time */
-static jmp_buf start;
-static int nfree;		/* a list of places for instructions that are free again */
+jmp_buf start;
+int nfree;		/* a list of places for instructions that are free again */
 
 /* The function is too large: filter() copies it as it is. */
 void giveup(void)
@@ -54,7 +52,7 @@ void options(int argc, char **argv)
 	maxbl *= big;
 }
 
-static void tables(void)
+void tables(void)
 {
 	if (bl == 0) {
 		bl = (struct blk *)table(maxbl, (int)sizeof(struct blk));
@@ -67,16 +65,16 @@ static void tables(void)
 		stack = (u16 *)table(maxbl, (int)sizeof(u16));
 		at = (u16 *)table(maxbl, (int)sizeof(u16));
 	}
-	if (in == 0) {
+	if (in == 0)
 		in = (struct ins *)table(maxin, (int)sizeof(struct ins));
-		labels = (i16 *)table(MAXLABEL, (int)sizeof(i16));
-	}
+	nin = nbl = nsl = npool = nsyms = ndcon = 1;
+	nval = 0;
+	nfree = 0;
 }
 
 /* The code generator does not need the instructions of docs/ir.md any more. */
 void freeins(void)
 {
-	free((char *)labels);
 	free((char *)in);
 	in = 0;
 }
@@ -127,6 +125,23 @@ int newblk(void)
 int poolroom(int n)
 {
 	return npool + n <= MAXPOOL;
+}
+
+int newslot(void)
+{
+	if (nsl >= MAXSL)
+		giveup();
+	sl[nsl].size = 0;
+	sl[nsl].t = 'm';
+	sl[nsl].fl = 0;
+	return nsl++;
+}
+
+int newdcon(void)
+{
+	if (ndcon >= MAXD)
+		giveup();
+	return ndcon++;
 }
 
 int poolget(int n)
@@ -212,7 +227,7 @@ void before(int at, int i)
 	in[at].prev = i;
 }
 
-static void add(int b, int i)	/* at the end */
+void addlast(int b, int i)	/* at the end */
 {
 	in[i].blk = b;
 	in[i].prev = bl[b].last;
@@ -342,280 +357,4 @@ void findorder(void)
 						giveup();
 				}
 		}
-}
-
-/* ---- Reading ---- */
-
-static struct { char s[4]; char op; } names[] = {
-	{"cw", CW}, {"cl", CL}, {"cd", CD}, {"la", LA}, {"mc", COPY}, {"mz", CLEAR}, {"add", ADD}, {"sub", SUB}, {"mul", MUL},
-	{"div", DIV}, {"rem", REM}, {"and", AND}, {"or", OR}, {"xor", XOR}, {"shl", SHL}, {"shr", SHR}, {"udv", UDV}, {"urm", URM},
-	{"usr", USR}, {"neg", NEG}, {"com", COM}, {"cv", CV}, {"mv", MV}, {"wml", WMUL}, {"ps", PUSH}, {"pm", PUSHM}, {"cg", CALL}, {"ci", CALLI},
-	{"br", BR}, {"jp", JP}, {"sw", SW}, {"rt", RET}, {"rm", RETM}, {"", 0}
-};
-static char conds[] = "eqneltlegtgelolshihs", convs[] = "bwcwwlullwwdudldnddwdudldndf";
-
-static int pair(char *list, char *s)
-{
-	int i;
-
-	for (i = 0; list[i]; i += 2)
-		if (list[i] == s[0] && list[i + 1] == s[1])
-			return i / 2;
-	fatal("a wrong name");
-	return 0;
-}
-
-static void readaddr(struct ins *i)
-{
-	char *s = word(), *q;
-	int n = 0;
-
-	i->mk = *s++;
-	for (q = s; *q && *q != '+' && *q != '-' && *q != ':'; q++)
-		n = n * 10 + *q - '0';
-	if (i->mk == 'g')
-		i->ms = sym(s, (int)(q - s));
-	else if (i->mk == 'p')
-		i->mo = n;
-	else
-		i->mb = n;
-	if (*q == '+' || *q == '-')
-		i->mo += atoi(*q == '+' ? q + 1 : q);
-	while (*q && *q != ':')
-		q++;
-	if (*q) {
-		i->mk = 'v';
-		i->mb = atoi(q + 2);
-	}
-}
-
-static int labelblock(int l)
-{
-	if (l >= MAXLABEL)
-		giveup();
-	if (labels[l] == 0)
-		labels[l] = newblk();
-	return labels[l];
-}
-
-/* One line. The result is the number of the instruction. */
-static int readins(char *op)
-{
-	int n, k, j;
-	struct ins *i;
-	i32 v;
-	char *s;
-
-	if (op[0] == 'L' || op[0] == 'S') {
-		n = newins(op[0] == 'L' ? LOAD : STORE, op[1]);
-		i = &in[n];
-		if (op[2] == '!')
-			i->fl = VOLATILE;
-		if (op[0] == 'L')
-			i->d = (u16)num();
-		readaddr(i);
-		if (op[0] == 'S')
-			i->a = (u16)num();
-		return n;
-	}
-	for (k = 0; strcmp(names[k].s, op); k++)
-		if (names[k].op == 0)
-			fatal("an unknown instruction");
-	n = newins(names[k].op, 0);
-	i = &in[n];
-	switch (names[k].op) {
-	case CW:
-		i->d = (u16)num();
-		i->mo = (i16)num();
-		break;
-	case CL:
-		i->d = (u16)num();
-		v = num();
-		i->x = (i16)(v >> 16);
-		i->mo = (i16)v;
-		break;
-	case CD:
-		i->d = (u16)num();
-		if (ndcon >= MAXD)
-			giveup();
-		i->x = ndcon;
-		for (k = 0; k < 4; k++)
-			dcon[ndcon][k] = (i16)num();
-		ndcon++;
-		break;
-	case LA:
-		i->d = (u16)num();
-		readaddr(i);
-		break;
-	case COPY:		/* the second address is a value of its own */
-		readaddr(i);
-		k = newins(LA, 'w');
-		readaddr(&in[k]);
-		in[n].a = k;	/* see readfunction() */
-		in[n].x = (i16)num();
-		break;
-	case CLEAR: case PUSHM: case RETM:
-		readaddr(i);
-		i->x = (i16)num();
-		break;
-	case NEG: case COM: case MV:
-		i->t = *word();
-		i->d = (u16)num();
-		i->a = (u16)num();
-		break;
-	case CV:
-		i->k = pair(convs, word());
-		i->d = (u16)num();
-		i->a = (u16)num();
-		break;
-	case PUSH: case RET:
-		i->t = *word();
-		i->a = (u16)num();
-		break;
-	case CALL: case CALLI:
-		i->t = *word();
-		i->d = (u16)num();
-		if (i->op == CALL) {
-			s = word();
-			i->ms = sym(s, (int)strlen(s));
-		} else
-			i->a = (u16)num();
-		i->x = (i16)num();
-		break;
-	case BR:
-		i->k = pair(conds, word());
-		i->t = *word();
-		i->a = (u16)num();
-		i->b = (u16)num();
-		k = labelblock((int)num());
-		in[n].x = k;
-		k = labelblock((int)num());
-		in[n].mo = k;
-		break;
-	case JP:
-		i->x = labelblock((int)num());
-		break;
-	case SW:
-		i->a = (u16)num();
-		i->x = labelblock((int)num());
-		k = (int)num();
-		i->mo = poolget(2 * k + 1);
-		pool[i->mo] = k;
-		for (j = 0; j < k; j++) {
-			if (!getline_())
-				fatal("the end");
-			word();
-			v = num();
-			n = labelblock((int)num());
-			pool[i->mo + 2 * j + 1] = (i16)v;
-			pool[i->mo + 2 * j + 2] = n;
-		}
-		n = i - in;
-		break;
-	default:
-		i->t = *word();
-		i->d = (u16)num();
-		i->a = (u16)num();
-		i->b = (u16)num();
-	}
-	return n;
-}
-
-static void readfunction(void)
-{
-	char *op;
-	int n, b, ended = 0, order;
-
-	tables();
-	nin = nbl = nsl = npool = nsyms = ndcon = 1;
-	nval = 0;
-	nfree = 0;
-	memset((char *)labels, 0, MAXLABEL * sizeof(i16));
-	b = order = newblk();
-	for (;;) {
-		if (!getline_())
-			fatal("a function without an end");
-		op = word();
-		if (op[0] == 'E')
-			break;
-		if (op[0] == 'l' && op[1] == 0) {
-			n = (int)num();
-			if (n >= MAXSL)
-				giveup();
-			while (nsl <= n)
-				sl[nsl++].size = 0;
-			sl[n].size = (u16)num();
-			sl[n].t = *word();
-			sl[n].fl = 0;
-			continue;
-		}
-		if (op[0] == ':') {
-			n = labelblock((int)num());
-			if (!ended) {
-				b = n;
-				n = newins(JP, 0);
-				in[n].x = b;
-				add(order, n);
-				n = b;
-			}
-			bl[order].next = n;
-			b = order = n;
-			ended = 0;
-			continue;
-		}
-		if (ended)	/* no way leads to this line */
-			continue;
-		if (nin >= maxread)
-			giveup();
-		n = readins(op);
-		if (in[n].op == COPY)
-			add(b, (int)in[n].a);
-		add(b, n);
-		if (in[n].d > (u16)nval)
-			nval = in[n].d;
-		if (in[n].op >= BR)
-			ended = 1;
-	}
-	/* a length of 0 is the complete variable: its line can come later */
-	for (n = 1; n < nin; n++)
-		if (in[n].op == CLEAR && in[n].x == 0)
-			in[n].x = sl[in[n].mb].size;
-}
-
-/* ---- The file ---- */
-
-static void copylines(void)
-{
-	do {
-		if (!getline_())
-			fatal("a function without an end");
-		puts(p);
-	} while (p[0] != 'E' || p[1]);
-}
-
-void filter(void)
-{
-	long at;
-	char *name;
-
-	for (at = ftell(stdin); getline_(); at = ftell(stdin)) {
-		if (p[0] != 'F') {
-			puts(p);
-			continue;
-		}
-		word();
-		name = word();
-		name = strcpy(alloc((int)strlen(name) + 1), name);
-		if (setjmp(start) == 0) {
-			readfunction();
-			function(name);
-		} else {
-			if (at < 0 || fseek(stdin, at, 0) < 0)
-				fatal("the input must be a file");
-			copylines();
-		}
-		release();
-	}
-	if (fflush(stdout) != 0 || ferror(stdout))
-		fatal("the output is not complete");
 }

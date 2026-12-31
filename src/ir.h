@@ -8,6 +8,7 @@
 extern char *p;			/* the rest of the line */
 extern char *pass;		/* the name for messages */
 int getline_(void);
+extern char *source;		/* the next lines, or 0: they are in the file */
 char *word(void);
 i32 num(void);
 char *alloc(int n);
@@ -77,11 +78,16 @@ extern u16 *preds;		/* the lists of predecessors, see blk.pred */
 extern i16 (*dcon)[4];		/* the words of CD */
 extern char **syms;
 extern int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
-extern int maxin, maxbl, maxread, big;
+extern int maxin, maxbl, maxread, big, inlining;
 #define BIG 8
 
 int isvalue(int i);		/* the class of the value that an instruction gives, or 0 */
 void giveup(void);
+extern int nfree;
+void tables(void);
+int newslot(void);
+int newdcon(void);
+void addlast(int b, int i);
 int room(int n);		/* if n more instructions have a place */
 void recycle(void);
 void freeins(void);

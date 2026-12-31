@@ -25,9 +25,9 @@ PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("
 LEVELS = ["-O0", "-O1", "-O", "-O -big"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
-    "k2": "ir text flow ssa opt loop inline write".split(),
+    "k2": "ir read text flow ssa opt loop inline write".split(),
     "k3": ["k3", "text"],
-    "k4": "ir text flow sel ra emit".split(),
+    "k4": "ir read text flow sel ra emit".split(),
     "kb11cc": ["kb11cc"],
 }
 
