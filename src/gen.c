@@ -290,7 +290,7 @@ static int conv(int v, struct type *f, struct type *t)
 
 static u16 mask(struct sym *m)
 {
-	return m->bits == 16 ? 0177777 : ((u16)1 << m->bits) - 1;
+	return m->bits_ == 16 ? 0177777 : ((u16)1 << m->bits_) - 1;
 }
 
 /* The word of a field, which is volatile if the field is. */
@@ -305,9 +305,9 @@ static int loadfield(struct addr *a, struct sym *m, struct type *t)
 {
 	int v = load(a, t);
 
-	if (m->bit)
-		v = two("usr", 'w', v, constword(m->bit));
-	if (m->bits + m->bit < 16)
+	if (m->bit_)
+		v = two("usr", 'w', v, constword(m->bit_));
+	if (m->bits_ + m->bit_ < 16)
 		v = two("and", 'w', v, constword((int)mask(m)));
 	return v;
 }
@@ -317,11 +317,11 @@ static int storefield(struct addr *a, struct sym *m, int v, struct type *t)
 {
 	int w, r;
 
-	r = m->bits < 16 ? two("and", 'w', v, constword((int)mask(m))) : v;
-	v = m->bit ? two("shl", 'w', r, constword(m->bit)) : r;
-	if (m->bits < 16) {
+	r = m->bits_ < 16 ? two("and", 'w', v, constword((int)mask(m))) : v;
+	v = m->bit_ ? two("shl", 'w', r, constword(m->bit_)) : r;
+	if (m->bits_ < 16) {
 		w = load(a, t);
-		w = two("and", 'w', w, constword((int)~(mask(m) << m->bit)));
+		w = two("and", 'w', w, constword((int)~(mask(m) << m->bit_)));
 		v = two("or", 'w', w, v);
 	}
 	store(a, t, v);
@@ -349,7 +349,7 @@ static struct type *middle(struct type *a, struct type *b, int op)
 	if (isfloat(a) || isfloat(b))
 		return &tdouble;
 	if (a->k < K_INT)
-		a = a->k == K_USHORT ? &tuint : &tint;
+		a = wider(a);
 	if (op == O_SHL || op == O_SHR)
 		return basic[a->k];
 	return basic[a->k > b->k ? a->k : b->k];

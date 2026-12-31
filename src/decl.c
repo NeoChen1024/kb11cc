@@ -6,6 +6,8 @@
 static struct type *declarator(struct type *t, struct name **np);
 static struct type *specs(int *sc);
 
+static int inside;		/* a structure: `struct x;` is then no new tag */
+
 static struct type *structure(int isunion)
 {
 	struct sym *tag = 0, *m, **last;
@@ -20,15 +22,15 @@ static struct type *structure(int isunion)
 		next();
 	}
 	if (n)
-		tag = n->tag;
+		tag = tagof(n);
 	/* `struct x;` and a definition are for this block */
-	if (tag == 0 || (tok == '{' || tok == ';') && tag->level != level) {
+	if (tag == 0 || (tok == '{' || tok == ';' && !inside) && tag->level != level) {
 		if (n == 0)
 			tag = newsym(n, (struct type *)0, C_TAG);
 		else
 			tag = declare(n, (struct type *)0, C_TAG);
 		tag->type = newtype(K_STRUCT, (struct type *)0);
-		tag->type->mem = tag;
+		tag->type->u.tag = tag;
 		if (isunion)
 			tag->flags |= F_UNION;
 	}
@@ -41,6 +43,7 @@ static struct type *structure(int isunion)
 	if (tag->flags & F_DEFINED)
 		error("the second definition of ", n ? n->s : "a structure");
 	next();
+	inside++;
 	last = &tag->mem;
 	while (tok != '}' && tok != T_EOF) {
 		s = specs((int *)0);
@@ -50,6 +53,8 @@ static struct type *structure(int isunion)
 			if (t->k == K_FUNC)
 				error("a member cannot be a function: ", n ? n->s : "");
 			m = newsym(n, t, C_MEMBER);
+			m->outer = members;
+			members = m;
 			if (isunion)
 				off = bit = 0;
 			if (accept(':')) {
@@ -65,8 +70,8 @@ static struct type *structure(int isunion)
 					bit = 0;
 				}
 				m->off = off;
-				m->bit = bit;
-				m->bits = (u8)bits;
+				m->bit_ = bit;
+				m->bits_ = (u8)bits;
 				bit += (int)bits;
 				sz = 2;
 				if (bit == 16) {
@@ -100,6 +105,7 @@ static struct type *structure(int isunion)
 			need(';');
 	}
 	need('}');
+	inside--;
 	tag->off = (most + 1) & ~1;
 	tag->flags |= F_DEFINED;
 	return tag->type;
@@ -112,7 +118,7 @@ static struct type *enumeration(void)
 	struct sym *s;
 
 	if (tok == T_NAME) {
-		if (tokname->tag == 0 || peek() == '{')
+		if (tagof(tokname) == 0 || peek() == '{')
 			declare(tokname, &tint, C_TAG);
 		next();
 	}
@@ -205,6 +211,11 @@ static struct type *specs(int *sc)
 				k = 100;
 				break;
 			}
+			/* the old C: `unsigned` before the name of a type */
+			if (k < 0 && uns && traditional && tokname->sym && tokname->sym->sc == C_TYPEDEF && isint(tokname->sym->type)) {
+				k = tokname->sym->type->k;
+				break;
+			}
 			/* fall through */
 		default:
 			goto end;
@@ -230,7 +241,7 @@ end:
 		*u = *t;
 		u->ptr = 0;
 		u->q |= q;
-		t = u;
+		t = shared(u);
 	}
 	if (sc)
 		*sc = c;
@@ -254,7 +265,7 @@ static struct param *newparam(struct name *n, struct type *t)
 static struct type *arguments(void)
 {
 	struct type *f = newtype(K_FUNC, (struct type *)0), *t;
-	struct param *s, **last = &f->arg;
+	struct param *s, **last = &f->u.arg;
 	struct name *n;
 	int sc;
 
@@ -285,7 +296,7 @@ static struct type *arguments(void)
 		}
 		n = 0;
 		t = declarator(specs(&sc), &n);
-		if (t->k == K_VOID && n == 0 && f->arg == 0)
+		if (t->k == K_VOID && n == 0 && f->u.arg == 0)
 			break;
 		if (t->k == K_ARRAY)
 			t = ptrto(t->to);
@@ -315,10 +326,10 @@ static struct type *suffix(struct type *t)
 		if (t->k == K_FUNC || t->k == K_VOID)
 			error("no array of this type", (char *)0);
 		a = newtype(K_ARRAY, t);
-		a->n = (u16)n;
+		a->u.n = (u16)n;
 		if (n && t->k != K_FUNC && n * (i32)size(t) > 0xffffL)
 			error("an array is too large", (char *)0);
-		return a;
+		return shared(a);
 	}
 	if (accept('(')) {
 		a = arguments();
@@ -326,7 +337,7 @@ static struct type *suffix(struct type *t)
 		if (t->k == K_FUNC || t->k == K_ARRAY)
 			error("a function cannot return this", (char *)0);
 		a->to = t;
-		return a;
+		return a->u.arg ? a : shared(a);
 	}
 	return t;
 }
@@ -453,7 +464,7 @@ static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 			heldoff = off;
 			heldword = 0;
 		}
-		heldword |= ((u16)n->v & (field->bits == 16 ? 0177777 : ((u16)1 << field->bits) - 1)) << field->bit;
+		heldword |= ((u16)n->v & (field->bits_ == 16 ? 0177777 : ((u16)1 << field->bits_) - 1)) << field->bit_;
 		return;
 	}
 	fill(off);
@@ -492,12 +503,12 @@ static void initial(struct type *t, struct sym *field, u16 off)
 	if (t->k == K_ARRAY) {
 		if (t->to->k <= K_UCHAR && (tok == T_STR || tok == '{' && peek() == T_STR)) {
 			brace = accept('{');
-			if (t->n == 0)
-				t->n = toklen;
-			if (toklen - 1 > (int)t->n)
+			if (t->u.n == 0)
+				t->u.n = toklen;
+			if (toklen - 1 > (int)t->u.n)
 				error("a string is too long for its array", (char *)0);
 			mark(&m);
-			for (i = 0; i < toklen && i < (int)t->n; i++)
+			for (i = 0; i < toklen && i < (int)t->u.n; i++)
 				if (autovar == 0 || tokstr[i]) {
 					put(t->to, (struct sym *)0, off + i, con((i32)tokstr[i], &tint));
 					release(&m);
@@ -510,22 +521,22 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			return;
 		}
 		brace = accept('{');
-		if (!brace && t->n == 0)
-			error("this needs {", (char *)0);
+		if (!brace && t->u.n == 0)
+			only("this needs {", (char *)0);
 		while (tok != '}' && tok != T_EOF) {
-			if (t->n && n >= t->n) {
+			if (t->u.n && n >= t->u.n) {
 				error("too many values", (char *)0);
 				break;
 			}
 			initial(t->to, (struct sym *)0, off + n * size(t->to));
 			n++;
-			if (!brace && n >= t->n)
-				return;
+			if (!brace && n >= t->u.n)
+				break;
 			if (!accept(','))
 				break;
 		}
-		if (t->n == 0)
-			t->n = n;
+		if (t->u.n == 0)
+			t->u.n = n;
 		if (brace)
 			need('}');
 		return;
@@ -544,9 +555,9 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			error("this needs {", (char *)0);
 			return;
 		}
-		for (s = t->mem->mem; s && tok != '}' && tok != T_EOF; ) {
-			initial(s->type, s->bits ? s : (struct sym *)0, off + s->off);
-			s = t->mem->flags & F_UNION ? 0 : s->next;
+		for (s = t->u.tag->mem; s && tok != '}' && tok != T_EOF; ) {
+			initial(s->type, s->bits_ ? s : (struct sym *)0, off + s->off);
+			s = t->u.tag->flags & F_UNION ? 0 : s->next;
 			if (!brace && s == 0)
 				return;
 			if (!accept(','))
@@ -586,7 +597,7 @@ static struct type *own(struct type *t)
 {
 	struct type *u;
 
-	if (t->k != K_ARRAY || t->n)
+	if (t->k != K_ARRAY || t->u.n)
 		return t;
 	u = newtype(K_ARRAY, t->to);
 	u->q = t->q;
@@ -704,7 +715,7 @@ static struct sym *filename(struct name *n, struct type *t, int sc)
 	} else if (s->sc == C_EXTERN && sc == C_NONE)
 		s->sc = C_NONE;
 	/* the more complete type */
-	if (t->k == K_ARRAY && s->type->n == 0 || t->k == K_FUNC && (s->type->q & Q_OLD) && !(t->q & Q_OLD))
+	if (t->k == K_ARRAY && s->type->u.n == 0 || t->k == K_FUNC && (s->type->q & Q_OLD) && !(t->q & Q_OLD))
 		s->type = t;
 	return s;
 }
@@ -715,12 +726,13 @@ static void function(struct sym *f, struct type *t)
 	struct param *p;
 	struct name *n;
 	struct type *base, *u;
+	struct sym *before = members;
 	int off = 0, sc;
 
 	if (f->flags & F_DEFINED)
 		error("the second definition of ", f->name->s);
 	f->flags |= F_DEFINED;
-	inblock = 1;
+	startblock();
 	enter();
 	/* the declarations of the arguments in the old style */
 	while (tok != '{' && isdecl()) {
@@ -728,7 +740,7 @@ static void function(struct sym *f, struct type *t)
 		do {
 			n = 0;
 			u = declarator(base, &n);
-			for (p = t->arg; p && p->name != n; p = p->next)
+			for (p = t->u.arg; p && p->name != n; p = p->next)
 				;
 			if (p == 0)
 				error("this is not an argument: ", n ? n->s : "");
@@ -737,7 +749,7 @@ static void function(struct sym *f, struct type *t)
 		} while (accept(','));
 		need(';');
 	}
-	for (p = t->arg; p; p = p->next) {
+	for (p = t->u.arg; p; p = p->next) {
 		if (p->name == 0) {
 			error("an argument without a name", (char *)0);
 			break;
@@ -756,9 +768,9 @@ static void function(struct sym *f, struct type *t)
 	genend();
 	leave();
 	if (t->q & Q_OLD)
-		t->arg = 0;	/* the types of the old style do not check a call */
-	inblock = 0;
+		t->u.arg = 0;	/* the types of the old style do not check a call */
 	freeblock();
+	members = before;
 }
 
 void program(void)
@@ -799,7 +811,7 @@ void program(void)
 					s->sc = C_NONE;
 				if (s->flags & F_GLOBAL)
 					fprintf(data, "x %s\n", n->s);
-				if (t->k == K_ARRAY && t->n == 0)
+				if (t->k == K_ARRAY && t->u.n == 0)
 					s->type = t;
 				object(s);
 			} else if (t->k != K_FUNC && sc != C_TYPEDEF && sc != C_EXTERN)
@@ -812,8 +824,8 @@ void program(void)
 	}
 	for (s = filenames(); s; s = s->next)
 		if ((s->flags & (F_TENTATIVE | F_DEFINED)) == F_TENTATIVE) {
-			if (s->type->k == K_ARRAY && s->type->n == 0)
-				s->type->n = 1;
+			if (s->type->k == K_ARRAY && s->type->u.n == 0)
+				s->type->u.n = 1;
 			fprintf(data, "%c %s %u\n", s->flags & F_GLOBAL ? 'C' : 'B', s->name->s, size(s->type));
 		}
 }

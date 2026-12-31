@@ -38,6 +38,8 @@ static char *passes = PASSES;
 static int failed, verbose;
 static int optimize;		/* 1: only k2; 2: all */
 static int ownabi;		/* no frames of csv */
+static int profile;
+static int old;			/* the C of before C89 */
 static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
 
 static void clean(void)
@@ -177,6 +179,10 @@ static int pass(char *name, char *in, char *out)
 	add(join(passes, name));
 	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-big");
+	if (old && strcmp(name, "k1") == 0)
+		add("-traditional");
+	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
+		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)
 		add("-private");
 	return run(in, out);
@@ -216,7 +222,7 @@ static int compile(char *file, int last, char *output)
 
 int main(int argc, char **argv)
 {
-	int i, n = 0, nd = 0, no = 0, last = 0, sources = 0, profile = 0;
+	int i, n = 0, nd = 0, no = 0, last = 0, sources = 0;
 	char *output = 0, *s, *base;
 
 	for (i = 1; i < argc; i++) {
@@ -238,7 +244,13 @@ int main(int argc, char **argv)
 			if (kind(output) == 'c')
 				fatal("-o would destroy ", output);
 			break;
-		case 'D': case 'U': case 'I':
+		case 't':
+			if (strcmp(s, "-traditional") == 0)
+				old = 1;
+			else
+				files[n++] = s;
+			break;
+		case 'C': case 'D': case 'I': case 'U':
 			defs[nd++] = s;
 			break;
 		case 'B':

@@ -94,6 +94,13 @@ static void times(u16 *a, u16 k, u16 more)
 	}
 }
 
+static void largest(u16 *r)
+{
+	only("a floating constant is too large", (char *)0);
+	r[0] = 077777;
+	r[1] = r[2] = r[3] = 0177777;
+}
+
 /* The number sign * a * 2**e. `more`: the true number is a little larger than a. */
 static void pack(int sign, u16 *a, int e, u16 *r)
 {
@@ -114,8 +121,10 @@ static void pack(int sign, u16 *a, int e, u16 *r)
 	if (e <= 0)
 		return;
 	if (e > 255) {
-		error("a floating constant is too large", (char *)0);
-		e = 255;
+		largest(r);
+		if (sign)
+			r[0] |= 0100000;
+		return;
 	}
 	for (i = 0; i < 4; i++)
 		r[3 - i] = a[i];
@@ -198,8 +207,8 @@ void d_parse(char *s, u16 *r)
 		return;
 	}
 	if (e + digits > 45) {
-		error("a floating constant is too large", (char *)0);
-		e = 0;
+		largest(r);
+		return;
 	}
 	if (e >= 0) {
 		while (e--)

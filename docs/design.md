@@ -29,7 +29,8 @@ different optimizations, and each one needs a measurement on real programs.
 4. **The ABI is that of `cc`** ("The ABI"), so that objects, libraries, overlays and debuggers work together.
 5. **The option `-private` gives a part of the ABI up** ("Functions without a frame").
 6. **The language is C89,** with definitions in the old style, and from C99: comments with `//`, declarations between
-   statements and in `for`, and `inline`. `long double` is `double`.
+   statements and in `for`, `inline` and `restrict`. `long double` is `double`. `-traditional` is the C of before C89 that the
+   programs of 2.11BSD need. The few files that need more get a change.
 7. **No constant depends on the computer.** The compiler calculates all numbers with 16 and 32 bits, and floating constants
    with its own functions.
 8. **A function that is too large for the tables of a pass stays as it is.** `k3` takes functions of all sizes, with simple
@@ -158,11 +159,6 @@ clocks of a loop.
 
 ## To find out
 
-- **`unsigned char` in an expression:** C89 makes it an `int`. The `cc` of 2.11BSD makes it an `unsigned`, so `c << 8` as a
-  `long` and a comparison with a negative number differ. The compiler follows C89. The old programs can need an option.
-- **The C of 2.11BSD:** the front end takes 888 of the 984 files in `bin`, `ucb` and `usr.bin` **[measured]** (2026-12-31).
-  Most of the others use a member of another structure, or need a header that their build makes. Stage 3 needs a decision: an
-  option for the old C, or changes in these files.
 - **Large functions:** with the tables for a PDP-11, 90 of the 4682 functions in these files are too large for `k2` or `k4`
   **[measured]** (2026-12-31).
 - **The room in each program with overlays, and in each overlay of the kernel:** this decides if the code can be larger than

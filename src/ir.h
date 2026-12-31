@@ -15,6 +15,8 @@ char *alloc(int n);
 void release(void);
 void fatal(char *s);
 char *symbol(char *s, int n);	/* the name in the assembler */
+extern int profile;		/* -p */
+void countcalls(char *name);
 
 /* Copies all items of a file. For each function it calls function(), or it copies the function if that is too large. */
 void filter(void);

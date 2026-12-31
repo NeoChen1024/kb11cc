@@ -686,7 +686,7 @@ static void frameless(void)
 	char *s;
 
 	bare = saved = fixed = depth = wide = 0;
-	if (isglobal && !ownabi)
+	if (isglobal && !ownabi || profile)
 		return;
 	for (k = 0; k < norder; k++) {
 		for (n = mfirst[order_[k]]; n; n = i->next) {
@@ -730,6 +730,7 @@ static void enter(char *name)
 	printf("T %d\n.text\n.even\n%s:", reach[1], symbol(name, (int)strlen(name)));
 	if (!bare) {
 		printf("jsr\tr5,csv\n");
+		countcalls(name);
 		stackpointer(-(frame - 8));
 		return;
 	}

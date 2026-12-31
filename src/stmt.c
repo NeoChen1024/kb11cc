@@ -17,18 +17,22 @@ static void statement(void);
 
 static int target(struct name *n, int defined)
 {
-	if (n->label == 0) {
-		n->label = newsym(n, (struct type *)0, C_LABEL);
-		n->label->off = newlabel();
-		n->label->next = labels;
-		labels = n->label;
+	struct sym *l;
+
+	for (l = labels; l && l->name != n; l = l->next)
+		;
+	if (l == 0) {
+		l = newsym(n, (struct type *)0, C_LABEL);
+		l->off = newlabel();
+		l->next = labels;
+		labels = l;
 	}
 	if (defined) {
-		if (n->label->flags & F_DEFINED)
+		if (l->flags & F_DEFINED)
 			error("the second label ", n->s);
-		n->label->flags |= F_DEFINED;
+		l->flags |= F_DEFINED;
 	}
-	return n->label->off;
+	return l->off;
 }
 
 static int nodes(struct node *n)
@@ -321,18 +325,18 @@ void body(struct type *t)
 	need('{');
 	block();
 	genreturn((struct node *)0);
-	for (p = labels; p; p = p->next) {
+	for (p = labels; p; p = p->next)
 		if ((p->flags & F_DEFINED) == 0)
 			error("no label ", p->name->s);
-		p->name->label = 0;
-	}
 }
 
 /* k1 <the output of cpp >the lines of docs/ir.md */
-int main(void)
+int main(int argc, char **argv)
 {
 	int c;
 
+	if (argc > 1 && strcmp(argv[1], "-traditional") == 0)
+		traditional = 1;
 	out = stdout;
 	data = tmpfile();
 	strs = tmpfile();

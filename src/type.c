@@ -17,6 +17,21 @@ struct type *newtype(int k, struct type *to)
 	return t;
 }
 
+/* Headers have many functions and arrays of the same type. */
+struct type *shared(struct type *t)
+{
+	static struct type *known[32];
+	struct type **k = &known[((unsigned)((char *)t->to - (char *)0) >> 1) + t->k * 5 + t->u.n * 3 + t->q & 31], *o = *k;
+
+	if (o && o->k == t->k && o->q == t->q && o->to == t->to && o->u.tag == t->u.tag) {
+		unalloc((char *)t, (int)sizeof(struct type));
+		return o;
+	}
+	if (!inblock)
+		*k = t;
+	return t;
+}
+
 /* A type has only one pointer type, except for those with a const or volatile of their own. */
 struct type *ptrto(struct type *t)
 {
@@ -51,13 +66,13 @@ u16 size(struct type *t)
 {
 	switch (t->k) {
 	case K_ARRAY:
-		return t->n * size(t->to);
+		return t->u.n * size(t->to);
 	case K_FUNC:
 		return 1;
 	case K_STRUCT:
-		if ((t->mem->flags & F_DEFINED) == 0)
+		if ((t->u.tag->flags & F_DEFINED) == 0)
 			error("the contents of this structure are not known", (char *)0);
-		return t->mem->off;
+		return t->u.tag->off;
 	}
 	return sizes[t->k];
 }
@@ -82,20 +97,25 @@ int same(struct type *a, struct type *b)
 	case K_PTR:
 		return same(a->to, b->to);
 	case K_ARRAY:
-		return (a->n == b->n || a->n == 0 || b->n == 0) && same(a->to, b->to);
+		return (a->u.n == b->u.n || a->u.n == 0 || b->u.n == 0) && same(a->to, b->to);
 	case K_STRUCT:
-		return a->mem == b->mem;
+		return a->u.tag == b->u.tag;
 	case K_FUNC:
 		if (!same(a->to, b->to))
 			return 0;
 		if ((a->q | b->q) & Q_OLD)
 			return 1;
-		for (p = a->arg, q = b->arg; p && q; p = p->next, q = q->next)
+		for (p = a->u.arg, q = b->u.arg; p && q; p = p->next, q = q->next)
 			if (!same(p->type, q->type))
 				return 0;
 		return p == q;
 	}
 	return 1;
+}
+
+struct type *wider(struct type *t)
+{
+	return t->k == K_USHORT || t->k == K_UCHAR && traditional ? &tuint : &tint;
 }
 
 int letter(struct type *t)
@@ -111,7 +131,10 @@ int class(struct type *t)
 /* ---- The blocks ---- */
 
 int level;
+struct sym *members;
 static struct sym *block;	/* the names of this block */
+static struct sym *tags[16];	/* the last one first, in 16 lists */
+#define TAGS(n) (&tags[(unsigned)((char *)(n) - (char *)0) >> 1 & 15])
 static struct sym *blocks[40];
 
 void enter(void)
@@ -126,7 +149,7 @@ void leave(void)
 {
 	for (; block; block = block->next)
 		if (block->sc == C_TAG)
-			block->name->tag = block->outer;
+			*TAGS(block->name) = block->outer;
 		else
 			block->name->sym = block->outer;
 	block = blocks[--level];
@@ -148,14 +171,23 @@ struct sym *newsym(struct name *n, struct type *t, int sc)
 	return s;
 }
 
+struct sym *tagof(struct name *n)
+{
+	struct sym *s;
+
+	for (s = *TAGS(n); s && s->name != n; s = s->outer)
+		;
+	return s;
+}
+
 /* Puts a name into this block. C_TAG has names of its own. */
 struct sym *declare(struct name *n, struct type *t, int sc)
 {
 	struct sym *s = newsym(n, t, sc);
 
 	if (sc == C_TAG) {
-		s->outer = n->tag;
-		n->tag = s;
+		s->outer = *TAGS(n);
+		*TAGS(n) = s;
 	} else {
 		s->outer = n->sym;
 		n->sym = s;

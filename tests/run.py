@@ -183,14 +183,14 @@ def damaged(options):
 
 @Part("programs")
 def programs(options):
-    """tests/c: the same output as with the compilers in the first line of each file."""
+    """tests/c: the same output as with the compilers in the first line of each file. old.c needs -traditional."""
 
     def one(file):
         where, oracles = place(file.stem), file.read_text().split("oracle: ")[1].split(".")[0].split(", ")
         shutil.copy(file, where)
-        got = b""
+        got, old = b"", ["-traditional"] * (file.stem == "old")
         for level in LEVELS:
-            r = kb11cc(where, *level.split(), "-o", "new", file.name)
+            r = kb11cc(where, *old, *level.split(), "-o", "new", file.name)
             if r.returncode:
                 return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
             r = result(guest(["./new"], where))
@@ -262,8 +262,9 @@ def generation(options, name, compiler):
         kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
         for p, before in PASSES:
             text, out = where / f"{name}.{before}", f"{name}.{p}"
+            option = ["-traditional"] * (name == "c_old" and p == "k1")
             with open(text) as f, open(text) as g:
-                here, there = run([BUILD / p], where, stdin=f), guest([f"bin/{p}"], where, stdin=g)
+                here, there = run([BUILD / p, *option], where, stdin=f), guest([f"bin/{p}", *option], where, stdin=g)
             if here.returncode or there.returncode or here.stdout != there.stdout:
                 return f"{p} for {name}.c: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
             (where / out).write_bytes(here.stdout)

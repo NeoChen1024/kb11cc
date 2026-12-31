@@ -6,8 +6,8 @@ itself.
 It is made for [NeoKB11](https://github.com/NeoChen1024/NeoPDP), a PDP-11/70 with an out-of-order core in an FPGA. Its
 programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
 
-**State:** the compiler works on both computers, optimizes, and compiles itself. It does not yet compile all programs of
-2.11BSD, whose sources use C from before C89. [`docs/design.md`](docs/design.md) has the plan, what is built, and the
+**State:** the compiler works on both computers, optimizes, and compiles itself. The work on the programs of 2.11BSD has
+started. [`docs/design.md`](docs/design.md) has the plan, what is built, and the
 measurements.
 
 ## Build and test
@@ -24,8 +24,17 @@ These are its own:
 | Option | Meaning |
 |---|---|
 | `-O0`, `-O1`, `-O` | No optimizer, the optimizer with the simple code generator, or everything. Without an option it is `-O0` |
+| `-traditional` | The C of before C89, as the `cc` of 2.11BSD takes it (below) |
 | `-private` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
 | `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
+
+With `-traditional`:
+
+- `p->m` and `x.m` take a member `m` of another structure, if it is at the same place in all structures that have it. The
+  left side of `->` can be an integer.
+- An `unsigned char` becomes an `unsigned` in an expression, not an `int`.
+- `inline` is a name. `unsigned` can stand before the name of an integer type.
+- A constant that is too large gives a warning, not an error.
 
 `make` needs only a C compiler. For more than `-S`, and for the tests that run
 programs of 2.11BSD, two things from NeoPDP are necessary. Without them, these tests print SKIPPED:

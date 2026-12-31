@@ -16,6 +16,8 @@ char *alloc(int n);
 void release(void);
 void fatal(char *s);
 char *symbol(char *s, int n);
+extern int profile;
+void countcalls(char *name);
 
 char *pass = "k3";
 static int floats;		/* the file has floating point */
@@ -813,6 +815,7 @@ static void function(char *name)
 
 	start = ftell(stdin);
 	printf(".text\n.even\n%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", symbol(name, (int)strlen(name)), ++number);
+	countcalls(name);
 	frame = nvalues = 0;
 	nspare[0] = nspare[1] = nspare[2] = 0;
 	base = highest;
@@ -896,11 +899,13 @@ static void function(char *name)
 
 /* ---- The file ---- */
 
-int main(void)
+int main(int argc, char **argv)
 {
 	char *op, *s;
 	int first;
 
+	(void)argv;
+	profile = argc > 1;	/* -p */
 	while (getline_()) {
 		op = word();
 		switch (op[0]) {

@@ -150,3 +150,12 @@ char *symbol(char *s, int n)
 	}
 	return r;
 }
+
+int profile;
+
+/* With -p, a function first counts its calls. mcount is a part of the C library. */
+void countcalls(char *name)
+{
+	if (profile)
+		printf(".data\n1:%s+1\n.text\nmov\t$1b,r0\njsr\tpc,mcount\n", symbol(name, (int)strlen(name)));
+}

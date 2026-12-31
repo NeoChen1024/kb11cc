@@ -91,6 +91,8 @@ void options(int argc, char **argv)
 	for (; argc > 1; argc--)
 		if (strcmp(argv[argc - 1], "-big") == 0)
 			big = BIG;
+		else if (strcmp(argv[argc - 1], "-p") == 0)
+			profile = 1;
 		else
 			ownabi = 1;	/* -private */
 	maxin *= big;

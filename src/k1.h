@@ -12,7 +12,7 @@ enum {
 	T_ADDA, T_SUBA, T_MULA, T_DIVA, T_REMA, T_ANDA, T_ORA, T_XORA, T_SHLA, T_SHRA,
 	/* the words of the language */
 	T_AUTO, T_BREAK, T_CASE, T_CHAR, T_CONST, T_CONTINUE, T_DEFAULT, T_DO, T_DOUBLE, T_ELSE, T_ENUM, T_EXTERN,
-	T_FLOAT, T_FOR, T_GOTO, T_IF, T_INLINE, T_INT, T_LONG, T_REGISTER, T_RETURN, T_SHORT, T_SIGNED, T_SIZEOF,
+	T_FLOAT, T_FOR, T_GOTO, T_IF, T_INLINE, T_INT, T_LONG, T_REGISTER, T_RESTRICT, T_RETURN, T_SHORT, T_SIGNED, T_SIZEOF,
 	T_STATIC, T_STRUCT, T_SWITCH, T_TYPEDEF, T_UNION, T_UNSIGNED, T_VOID, T_VOLATILE, T_WHILE
 };
 
@@ -25,11 +25,13 @@ enum { K_CHAR, K_UCHAR, K_SHORT, K_USHORT, K_INT, K_UINT, K_LONG, K_ULONG, K_FLO
 
 struct type {
 	u8 k, q;
-	u16 n;			/* the elements of an array, 0: not known */
 	struct type *to;	/* of a pointer, an array, the result of a function */
-	struct sym *mem;	/* the tag of a structure */
-	struct param *arg;	/* the arguments of a function */
 	struct type *ptr;	/* the pointer to this type, if there is one */
+	union {
+		u16 n;		/* the elements of an array, 0: not known */
+		struct sym *tag;	/* of a structure */
+		struct param *arg;	/* the arguments of a function */
+	} u;
 };
 
 struct param {
@@ -39,7 +41,7 @@ struct param {
 };
 
 /* The storage classes. C_MEMBER and the later ones are not variables. */
-enum { C_NONE, C_AUTO, C_PARAM, C_EXTERN, C_STATIC, C_TYPEDEF, C_ENUM, C_MEMBER, C_TAG, C_LABEL };
+enum { C_NONE, C_AUTO, C_PARAM, C_EXTERN, C_STATIC, C_TYPEDEF, C_ENUM, C_MEMBER, C_TAG, C_LABEL, C_WORD };
 #define F_DEFINED 1
 #define F_TENTATIVE 2
 #define F_LOCAL 4		/* its symbol is a number: a static variable of a function */
@@ -49,19 +51,19 @@ enum { C_NONE, C_AUTO, C_PARAM, C_EXTERN, C_STATIC, C_TYPEDEF, C_ENUM, C_MEMBER,
 
 struct sym {
 	struct name *name;
-	struct sym *outer;	/* the one with the same name outside of this block */
+	struct sym *outer;	/* the one with the same name outside of this block; of a member: the last member before it */
 	struct sym *next;	/* in its block or its structure */
 	struct type *type;
 	u8 sc, level, flags;
-	u8 bits, bit;		/* of a bit field: the number of bits, and the lowest one */
-	i16 off;		/* a slot, an offset, a label, the value of an enum; the size of a structure */
+	i16 off;		/* a slot, an offset, a label, the value of an enum; the size of a structure; the token of a word */
 	struct sym *mem;	/* the members of a structure */
 };
+#define bits_ flags		/* of a member: the number of bits, or 0 */
+#define bit_ level		/* and the lowest one */
 
 struct name {
 	struct name *link;
-	struct sym *sym, *tag, *label;
-	i16 word;		/* the token of a word of the language, or 0 */
+	struct sym *sym;	/* what it is here. For tags and labels see tagof() */
 	char s[2];
 };
 
@@ -91,6 +93,7 @@ extern u16 tokf[4];
 extern char *tokstr;		/* the characters of a string */
 extern int toklen;		/* their number, with the 0 at the end */
 extern int errors;
+extern int traditional;		/* the C of before C89 (README.md) */
 void lexinit(void);
 void next(void);
 int peek(void);
@@ -98,6 +101,7 @@ struct name *peekname(void);	/* after peek() */
 void need(int t);
 int accept(int t);
 void error(char *text, char *arg);
+void only(char *text, char *arg);	/* an error, but only a warning with -traditional */
 void fatal(char *text);
 struct name *intern(char *s, int n);
 /*
@@ -113,6 +117,8 @@ struct mark {
 };
 void mark(struct mark *m);
 void release(struct mark *m);
+void unalloc(char *p, int n);	/* the last one of alloc() */
+void startblock(void);		/* what alloc() and intern() give from now on is only for this function */
 void freeblock(void);
 
 /* type.c */
@@ -134,9 +140,13 @@ int class(struct type *t);	/* in a value */
 extern int level;
 struct sym *declare(struct name *n, struct type *t, int sc);
 struct sym *newsym(struct name *n, struct type *t, int sc);
+struct sym *tagof(struct name *n);
+struct type *shared(struct type *t);	/* an older type that is the same, or t */
 void enter(void);
 void leave(void);
 struct sym *filenames(void);	/* the names that the complete file sees */
+extern struct sym *members;	/* of all structures, the last one first */
+struct type *wider(struct type *t);	/* the type of the value of a small integer */
 
 /* expr.c */
 struct node *mk(int op, struct type *t, struct node *l, struct node *r);

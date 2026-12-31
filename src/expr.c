@@ -134,7 +134,7 @@ static struct node *promote(struct node *n)
 {
 	n = value(n);
 	if (n->t->k < K_INT)
-		return cast(n, n->t->k == K_USHORT ? &tuint : &tint);
+		return cast(n, wider(n->t));
 	return n;
 }
 
@@ -397,7 +397,7 @@ static struct node *call(struct node *f)
 		t->q = Q_OLD;
 	} else
 		t = f->t->to;
-	p = t->q & Q_OLD ? 0 : t->arg;
+	p = t->q & Q_OLD ? 0 : t->u.arg;
 	/* the list has the last argument first */
 	while (tok != ')') {
 		a = value(assignment());
@@ -427,20 +427,34 @@ static struct node *call(struct node *f)
 	return n;
 }
 
+/* The old C: a member of any structure, if it is at the same place in all structures that have it. */
+static struct sym *anymember(struct name *name)
+{
+	struct sym *m, *first = 0;
+
+	for (m = members; m; m = m->outer)
+		if (m->name != name)
+			continue;
+		else if (first == 0)
+			first = m;
+		else if (m->off != first->off || m->bits_ != first->bits_ || m->bits_ && m->bit_ != first->bit_ || !same(m->type, first->type))
+			error("not the same in each structure: ", name->s);
+	return first;
+}
+
 static struct node *member(struct node *n, struct name *name)
 {
-	struct sym *m;
+	struct sym *m = 0;
 	struct node *p;
 	struct type *t;
 
-	if (n->t->k != K_STRUCT) {
-		error("this has no member ", name->s);
-		return con((i32)0, &tint);
-	}
-	for (m = n->t->mem->mem; m && m->name != name; m = m->next)
-		;
+	if (n->t->k == K_STRUCT)
+		for (m = n->t->u.tag->mem; m && m->name != name; m = m->next)
+			;
+	if (m == 0 && traditional && (n->t->k == K_STRUCT || isobject(n)))
+		m = anymember(name);
 	if (m == 0) {
-		error("no member ", name->s);
+		error(n->t->k == K_STRUCT ? "no member " : "this has no member ", name->s);
 		return con((i32)0, &tint);
 	}
 	t = m->type;
@@ -463,7 +477,7 @@ static struct node *member(struct node *n, struct name *name)
 			p = mk(O_ADD, p->t, p, con((i32)m->off, &tint));
 	}
 	n = mk(O_DEREF, t, p, (struct node *)0);
-	if (m->bits) {
+	if (m->bits_) {
 		n = mk(O_FIELD, t, n, (struct node *)0);
 		n->s = m;
 	}
@@ -486,7 +500,7 @@ static struct node *primary(void)
 		return n;
 	case T_STR:
 		n = mk(O_STR, newtype(K_ARRAY, &tchar), (struct node *)0, (struct node *)0);
-		n->t->n = toklen;
+		n->t->u.n = toklen;
 		n->v = strnode(tokstr, toklen);
 		next();
 		return n;
@@ -502,6 +516,7 @@ static struct node *primary(void)
 			struct type *t = newtype(K_FUNC, &tint);
 
 			t->q = Q_OLD;
+			t = shared(t);
 			if (tok != '(') {
 				error("not declared: ", name->s);
 				t = &tint;
@@ -533,6 +548,9 @@ static struct node *postfix(struct node *n)
 			n = call(n);
 			continue;
 		case T_ARROW:
+			n = value(n);
+			if (traditional && isint(n->t))
+				n = cast(n, ptrto(&tchar));
 			n = deref(n);
 			/* fall through */
 		case '.':
@@ -725,7 +743,10 @@ struct node *conditional(void)
 		t = l->t->to->k == K_VOID ? l->t : r->t;
 	else if (l->t->k == K_VOID || r->t->k == K_VOID)
 		t = &tvoid;
-	else {
+	else if (l->t->k == K_PTR && isint(r->t) || isint(l->t) && r->t->k == K_PTR) {
+		fprintf(stderr, "warning: a pointer and an integer at the two sides of :\n");
+		t = l->t->k == K_PTR ? l->t : r->t;
+	} else {
 		if (!same(l->t, r->t))
 			error("the two sides of : have different types", (char *)0);
 		t = plain(l->t);

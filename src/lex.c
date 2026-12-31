@@ -5,6 +5,7 @@
 #define STRMAX 2100
 
 int tok, errors, inblock;
+int traditional;
 struct name *tokname;
 i32 tokval;
 struct type *toktype;
@@ -12,7 +13,7 @@ u16 tokf[4];
 char *tokstr;
 int toklen;
 
-static struct name *names[HASH];
+static struct name *names[HASH], *before[HASH];	/* and those before the function */
 static char strbuf[STRMAX];
 static int c = '\n';		/* the next character */
 static int line = 1;
@@ -23,7 +24,7 @@ static struct { int tok; struct name *name; i32 val; struct type *type; } ahead;
 /* ---- The memory ---- */
 
 /* Three chains of blocks: for the complete file, for the function, and for the trees. */
-#define CHUNK 1000
+#define CHUNK 504
 #ifdef pdp11
 #define ALIGN 1
 #else
@@ -92,9 +93,31 @@ void release(struct mark *m)
 		m->k->used = m->used;
 }
 
+void unalloc(char *p, int n)
+{
+	struct chunk *k = chunks[inblock];
+
+	n = (n + ALIGN) & ~ALIGN;
+	if (p + n == (char *)k + HEAD + k->used)
+		k->used -= n;
+}
+
+void startblock(void)
+{
+	inblock = 1;
+	memcpy((char *)before, (char *)names, sizeof(names));
+}
+
 void freeblock(void)
 {
+	/* the token behind the function can have a name that is new */
+	if (tok == T_NAME)
+		strcpy(strbuf, tokname->s);
+	inblock = 0;
 	freeto(1, (struct chunk *)0);
+	memcpy((char *)names, (char *)before, sizeof(names));
+	if (tok == T_NAME)
+		tokname = intern(strbuf, (int)strlen(strbuf));
 }
 
 /* ---- Messages ---- */
@@ -104,6 +127,14 @@ void error(char *text, char *arg)
 	fprintf(stderr, "%s:%d: %s%s\n", file, line, text, arg ? arg : "");
 	if (++errors > 20)
 		exit(1);
+}
+
+void only(char *text, char *arg)
+{
+	if (traditional)
+		fprintf(stderr, "warning: %s:%d: %s%s\n", file, line, text, arg ? arg : "");
+	else
+		error(text, arg);
 }
 
 void fatal(char *text)
@@ -117,7 +148,7 @@ void fatal(char *text)
 struct name *intern(char *s, int n)
 {
 	unsigned h = 0;
-	int i, keep;
+	int i;
 	struct name *p;
 
 	for (i = 0; i < n; i++)
@@ -125,10 +156,7 @@ struct name *intern(char *s, int n)
 	for (p = names[h % HASH]; p; p = p->link)
 		if (strncmp(p->s, s, n) == 0 && p->s[n] == 0)
 			return p;
-	keep = inblock;
-	inblock = 0;
-	p = (struct name *)alloc((int)sizeof(struct name) + n);
-	inblock = keep;
+	p = (struct name *)alloc((int)sizeof(struct name) + n - 1);
 	strncpy(p->s, s, n);
 	p->link = names[h % HASH];
 	names[h % HASH] = p;
@@ -137,16 +165,21 @@ struct name *intern(char *s, int n)
 
 static char *words[] = {
 	"auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
-	"for", "goto", "if", "inline", "int", "long", "register", "return", "short", "signed", "sizeof", "static", "struct",
+	"for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct",
 	"switch", "typedef", "union", "unsigned", "void", "volatile", "while", 0
 };
 
 void lexinit(void)
 {
 	int i;
+	struct sym *s;
 
 	for (i = 0; words[i]; i++)
-		intern(words[i], (int)strlen(words[i]))->word = T_AUTO + i;
+		if (!traditional || i != T_INLINE - T_AUTO) {
+			s = newsym(intern(words[i], (int)strlen(words[i])), (struct type *)0, C_WORD);
+			s->name->sym = s;
+			s->off = T_AUTO + i;
+		}
 	next();
 }
 
@@ -301,7 +334,7 @@ static int number(void)
 			break;
 		}
 	if (big)
-		error("this number is too large: ", s);
+		only("this number is too large: ", s);
 	if (v & (u32)0x80000000L)
 		toktype = &tulong;
 	else if (lng || v > (u32)0xffffL)
@@ -409,7 +442,10 @@ static int lex(void)
 		if (s[0] == 'L' && n == 1 && (c == '\'' || c == '"'))
 			error("no wide characters", (char *)0);
 		tokname = intern(s, n);
-		return tokname->word ? tokname->word : T_NAME;
+		if (tokname->sym == 0 || tokname->sym->sc != C_WORD)
+			return T_NAME;
+		n = tokname->sym->off;
+		return n == T_RESTRICT ? lex() : n;	/* that one promises something, and changes no type */
 	}
 	if (c >= '0' && c <= '9')
 		return number();
