@@ -200,8 +200,8 @@ void readfunction(char *name)
 	openbody();
 	b = newblk();
 	if (piece) {
-		if (piece > 1)
-			srcline = firstline = carried;
+		if (piece > 1 && linelist)
+			addline((int)carried);
 		small_ = outs = changed = 0;
 		b = bl[1].next = newblk();
 		for (n = 0; piece == 1 && n < NREG; n++)
@@ -222,7 +222,7 @@ void readfunction(char *name)
 			items++;
 		if (c == X_LINE) {
 			/* a function in the place of its call has the line of the call */
-			readline();
+			addline(num());
 			continue;
 		}
 		if (c == X_BETWEEN) {
@@ -357,7 +357,8 @@ void readfunction(char *name)
 	} else if (small_)
 		closebody(name);
 	cur = 0;
-	carried = srcline;
+	if (linelist)
+		carried = linelist[srcline];
 	srcline = 0;
 	workfree(mark);
 	lengths();

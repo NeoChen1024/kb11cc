@@ -697,11 +697,11 @@ static int byconstant(struct mi *i)	/* I_ADD and I_SUB: 1 if there is a better i
  */
 static u16 shown;
 
-static void mark(u16 n)
+static void mark(int n)
 {
-	if (n && n != shown && linestart()) {
+	if (linelist && linelist[n] && linelist[n] != shown && linestart()) {
 		puttext("/#");
-		digits(shown = n);
+		digits(shown = linelist[n]);
 		putop('\n');
 	}
 }
@@ -1044,7 +1044,7 @@ void emit(char *name)
 	puttext(".text\n");
 	shown = 0;
 	if (name) {
-		mark(firstline);
+		mark(1);
 		fnumber = number;
 		frameless();
 		enter(name);
@@ -1072,7 +1072,7 @@ void emit(char *name)
 	for (depth = 0; k < norder; k++) {
 		b = order_[k];
 		if (mline && mfirst[b])
-			mark(mline[mfirst[b]]);
+			mark((int)mline[mfirst[b]]);
 		if ((int)bl[b].depth != depth)
 			/* for tails.c. Labels can be in front of this. */
 			say("\n=%\n", depth = bl[b].depth);
@@ -1085,7 +1085,7 @@ void emit(char *name)
 			say("LM%:", base + b);
 		for (n = mfirst[b]; n; n = mi[n].next) {
 			if (mline)
-				mark(mline[n]);
+				mark((int)mline[n]);
 			put(n);
 		}
 	}

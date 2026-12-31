@@ -220,7 +220,7 @@ void copyparts(i32 at, int forms)
 
 	header(at);
 	for (here = firstpart(at, membersize, &len); here; here = nextpart(at, membersize, here + len, &len)) {
-		if (partkind == SECOND && !forms)
+		if (partkind == SECOND ? !forms : !rflag)
 			continue;
 		end += end & 1;
 		outplace(OTREL, end);
@@ -345,7 +345,7 @@ void load(i32 at)
 	words(place, place + head.text + head.data, head.text, rtext, &out[within ? OOVERLAY : OTEXT], rflag ? &out[OTREL] : (struct out *)0);
 	place += head.text;
 	words(place, place + head.text + head.data, head.data, rdata, &out[ODATA], rflag ? &out[ODREL] : (struct out *)0);
-	if (!rflag)
+	if (!rgiven)
 		copylines(at);
 	atext += head.text;
 	adata += head.data;

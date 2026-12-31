@@ -21,7 +21,7 @@ static int nmembers, nextone;
 
 int xflag, Xflag, sflag, Sflag, rflag, trace;
 static int dflag, nflag, iflag, Oflag, quiet, map;
-static int keep;			/* -r is an option, not only the consequence of an error */
+int rgiven;
 static int forms = 1;			/* all objects have a second form (docs/linker.md) */
 int errors;
 static int leaves = 4;			/* the exit code of a fatal error */
@@ -334,9 +334,9 @@ static void addresses(struct header *h)
 	for (n = 0, y = sym; n < nsym; n++, y++)
 		switch (y->type) {
 		case EXT + UNDEF:
-			if (!keep)
+			if (!rgiven)
 				errors |= 1;
-			if ((!keep || dflag) && y->value == 0 && n != etext && n != edata && n != end && !quiet) {
+			if ((!rgiven || dflag) && y->value == 0 && n != etext && n != edata && n != end && !quiet) {
 				if (!unknown++)
 					printf("Undefined:\n");
 				printf("%s\n", y->name);
@@ -411,7 +411,8 @@ static void nameof(char *s)		/* the name of a file is a symbol too */
 	outsymbol(name, FILENAME, (int)cur.ov, atext);
 }
 
-static void second(char *name)
+/* The pass 2, or 3: what the files have behind their names goes behind the output. */
+static void second(char *name, int pass)
 {
 	i32 at;
 	int k = openfile(name, 2);
@@ -420,14 +421,22 @@ static void second(char *name)
 	if (k < 0)
 		return;
 	if (k == 0) {
-		s = strrchr(name, '/');
-		nameof(s ? s + 1 : name);
-		load((i32)0);
+		if (pass == 3)
+			copyparts((i32)0, forms);
+		else {
+			s = strrchr(name, '/');
+			nameof(s ? s + 1 : name);
+			load((i32)0);
+		}
 	} else
 		while ((at = members[nextone++]) != -1) {
 			member(at);
-			nameof(membername);
-			load(at + inside);
+			if (pass == 3)
+				copyparts(at + inside, forms);
+			else {
+				nameof(membername);
+				load(at + inside);
+			}
 		}
 	closefile();
 }
@@ -491,22 +500,6 @@ static void newoverlay(void)
 	within = 1;
 }
 
-/* What all files have behind their names goes behind the output. */
-static void allparts(char **p)
-{
-	char *s;
-
-	while ((s = *p++) != 0)
-		if (*s != '-') {
-			openfile(s, 2);
-			copyparts((i32)0, forms);
-			closefile();
-		} else
-			while (*++s && *s != 'L')
-				if (HASTEXT(*s))
-					p++;
-}
-
 /* All arguments, for one of the passes. */
 static void arguments(char **p, int pass)
 {
@@ -516,13 +509,13 @@ static void arguments(char **p, int pass)
 	while ((s = *p++) != 0) {
 		filename = 0;
 		membername[0] = 0;
-		if (trace)
+		if (trace && pass < 3)
 			printf("%s:\n", s);
 		if (*s != '-') {
 			if (pass == 1)
 				first(s, 1);
 			else
-				second(s);
+				second(s, pass);
 			continue;
 		}
 		while (*++s) {
@@ -537,7 +530,7 @@ static void arguments(char **p, int pass)
 				if (pass == 1)
 					first(name, 0);
 				else
-					second(name);
+					second(name, pass);
 				free(name);
 				goto next;
 			case 'o':
@@ -562,6 +555,8 @@ static void arguments(char **p, int pass)
 					}
 				continue;
 			case 'Y':
+				if (pass == 3)
+					continue;
 				if (!within)
 					error(FATAL, "-Y: Not in overlay");
 				if (pass == 1) {
@@ -574,6 +569,8 @@ static void arguments(char **p, int pass)
 				overlay = within = 0;
 				continue;
 			case 'Z':
+				if (pass == 3)
+					continue;
 				if (pass == 1) {
 					if (within)
 						ovhead[overlay] = tsize;
@@ -604,7 +601,7 @@ static void arguments(char **p, int pass)
 				case 'x': xflag = 1; break;
 				case 'X': Xflag = 1; break;
 				case 'S': Sflag = 1; break;
-				case 'r': rflag = keep = 1; break;
+				case 'r': rflag = rgiven = 1; break;
 				case 's': sflag = xflag = 1; break;
 				case 'n': nflag = 1; break;
 				case 'd': dflag = 1; break;
@@ -653,8 +650,10 @@ int main(int argc, char **argv)
 			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
 	outend(&h, noverlays ? ovhead : (u16 *)0);
 	endlines(&h, noverlays ? ovhead : (u16 *)0);
-	if (keep && !sflag)
-		allparts(argv + 1);
+	if (rgiven && !sflag) {
+		nextone = 0;
+		arguments(argv + 1, 3);
+	}
 	if (strcmp(output, "l.out") == 0) {
 		if (rename("l.out", "a.out") < 0)
 			error(FATAL, "cannot move l.out to a.out");

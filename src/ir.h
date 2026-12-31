@@ -59,7 +59,7 @@ struct ins {
 	u16 d;			/* the number of the value in the text */
 	u16 a, b;		/* values */
 	u16 next, prev, blk;
-	u8 mk, pad;
+	u8 mk, line;		/* line: its place in linelist[], or 0 */
 	u16 mb, ms;
 	i16 mo;			/* also: CW, the low word of CL, the false label of BR, the table of SW */
 	i16 x;			/* the high word of CL, bytes of a call or copy, a label, the arguments of PHI */
@@ -114,9 +114,9 @@ char *work_(int n, int size);	/* memory for a part of the pass */
 char *zeros(int n, int size);	/* the same, and all bytes are 0 */
 unsigned workmark(void);
 void workfree(unsigned mark);
-extern u16 *lines;		/* X_LINE of each instruction, or 0 if the input has none */
-extern u16 srcline, firstline;	/* that of the next instruction, and that of the function */
-void readline(void);
+extern u16 *linelist;		/* the lines of the function, from 1 on (X_LINE), or 0 if the input has none */
+extern int srcline;		/* the place there for a new instruction */
+void addline(int n);
 int newins(int op, int t);
 int newblk(void);
 int nsucc(int b);

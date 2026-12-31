@@ -145,10 +145,11 @@ void error(int how, char *text);
 #define FATAL 1
 extern int errors;
 extern int xflag, Xflag, sflag, Sflag, rflag, trace;
+extern int rgiven;		/* -r is an option, also if the output has no relocation because of its overlays */
 extern int overlay, within;	/* the overlay of the files that come now, and if there is one */
 extern u16 atext, adata, abss;	/* pass 2: the addresses for the next object */
 void load(i32 at);		/* pass 2 */
-void copyparts(i32 at, int forms);	/* behind the output: what an object has behind its names, also the second forms */
+void copyparts(i32 at, int forms);	/* pass 3: behind the output, what an object has behind its names, also the second forms */
 extern char *output;
 void endlines(struct header *h, u16 *overlays);	/* PROGRAM.kdbg, if there are lines */
 char **lto(int argc, char **argv);	/* ldlto.c */

@@ -751,7 +751,9 @@ def lines(options):
         if way == "-r":
             for n in LINES:
                 kb11cc(where, *level.split(), "-g", "-trad", "-c", f"{n}.c")
-            r = run([BUILD / "kld", "-r", "-o", "all.o", *(f"{n}.o" for n in LINES)], where)
+            guest(["ar", "r", "libmore.a", "more.o"], where)  # the name has letters of options
+            guest(["ranlib", "libmore.a"], where)
+            r = run([BUILD / "kld", "-r", "-o", "all.o", "main.o", "-L.", "-lmore", "two.o"], where)
             r = r if r.returncode else kb11cc(where, "-i", "-o", "p", "all.o", "w.s")
             error = r.returncode and (r.stdout + r.stderr).decode()[:500]
         else:

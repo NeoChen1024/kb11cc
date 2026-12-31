@@ -105,6 +105,15 @@ void options(int argc, char **argv)
 	worksize *= big == 1 ? 1 : big * 4;	/* some tables grow with the square */
 }
 
+/*
+ * The lines of a function, for -g. An instruction has room for the place of its line in this list. So all other tables, and the
+ * text, are the same as without -g. A function with more lines has the last one of the list for the rest.
+ */
+#define MAXLINES 255
+u16 *linelist;
+int srcline;
+static int nlines;
+
 void tables(void)
 {
 	if (bl == 0) {
@@ -126,7 +135,9 @@ void tables(void)
 	nsl = nshared;
 	nval = 0;
 	nfree = 0;
-	srcline = firstline = 0;
+	srcline = nlines = 0;
+	if (linelist)
+		linelist[1] = 0;
 }
 
 /* A new instruction that is in no block. */
@@ -143,21 +154,17 @@ int newins(int op, int t)
 	in[n] = nothing;
 	in[n].op = op;
 	in[n].t = t;
-	if (lines)
-		lines[n] = srcline;
+	in[n].line = srcline;
 	return n;
 }
 
-/* With -g, the numbers of the lines are in a table of their own. So the instructions, and the text, are the same as without it. */
-u16 *lines, srcline, firstline;
-
-void readline(void)
+void addline(int n)
 {
-	if (lines == 0)
-		lines = (u16 *)table(maxin, 2);
-	srcline = num();
-	if (firstline == 0)
-		firstline = srcline;
+	if (linelist == 0)
+		linelist = (u16 *)table(MAXLINES + 1, 2);
+	if (nlines < MAXLINES)
+		linelist[++nlines] = n;
+	srcline = nlines;
 }
 
 int newblk(void)

@@ -76,7 +76,7 @@ void readfunction(char *name)
 			ended = 1;
 			continue;
 		case X_LINE:
-			readline();
+			addline(num());
 			continue;
 		case X_LABEL:
 			n = labelblock(num());

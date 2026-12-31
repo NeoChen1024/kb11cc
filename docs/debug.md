@@ -18,6 +18,7 @@ where the program was built.
 - A few instructions behind a label can have the line of the instructions before it.
 - An instruction can have no line: the code in assembly, the thunks of overlays, and a line above 16383.
 - A function can have the lines of a maximum of four files. `yacc` writes the lines of the grammar into `yyparse`.
+- The optimizer has room for 255 changes of the line in a function, or in a piece of a large one. The rest has the last of these lines.
 
 The names of the files are those of the command and of `#include`, so a path can start at the directory of the compiler.
 
@@ -26,11 +27,11 @@ The names of the files are those of the command and of `#include`, so a path can
 | Pass | What it does |
 |---|---|
 | `k1 -g` | Writes `ln` before each statement, and `f` behind a function ([`ir.md`](ir.md)) |
-| `k2`, `k4` | Keep the line of each instruction in a table of its own. So the limits of the passes and their output do not change |
+| `k2`, `k4` | Keep the lines of a function in a list, and with each instruction its place in this list. So the limits of the passes and their output do not change |
 | `k3` | Writes the comments `/#LINE` and `/#"FILE"`. `as` skips them |
 | `kas -g` | Makes the table of an object from these comments |
 | `klto` | Copies `ln` and `f` with a function, so `-lto` keeps the lines |
-| `kld` | Collects the tables. With `-r`, they stay behind the names of the new object |
+| `kld` | Collects the tables. With `-r`, they stay behind the names of the new object. With `-r` and overlays there is no table |
 
 ## The files
 

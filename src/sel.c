@@ -64,7 +64,7 @@ void ocopy(struct opnd *to, struct opnd *from)
 }
 
 static struct mi nothing;
-u16 *mline;
+u8 *mline;
 
 static int fill(int op, struct opnd *s, struct opnd *d)
 {
@@ -1426,9 +1426,9 @@ void select_(void)
 		mfirst = (u16 *)table(maxbl, 2);
 		mlast = (u16 *)table(maxbl, 2);
 	}
-	if (lines && mline == 0)
-		mline = (u16 *)table(MAXMI, 2);
-	srcline = firstline;
+	if (linelist && mline == 0)
+		mline = (u8 *)table(MAXMI, 1);
+	srcline = linelist != 0;
 	nmi = 1;
 	nv = VREG;
 	irblocks = nbl;
@@ -1448,8 +1448,8 @@ void select_(void)
 	for (k = 1; k <= nrpo; k++) {
 		cb = rpo[k];
 		for (n = bl[cb].first; n; n = in[n].next) {
-			if (lines && lines[n])
-				srcline = lines[n];
+			if (in[n].line)
+				srcline = in[n].line;
 			item(n);
 		}
 	}
