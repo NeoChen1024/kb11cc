@@ -9,7 +9,7 @@
 
 The speed on the core of NeoKB11 comes before the size of the code and before the time of a compilation. On 2.11BSD, the
 passes need 1.4 to 1.9 times the instructions of `cc -O` for three files of the compiler **[measured]** (2026-12-31, passes that
-`kb11cc -O -private` compiled).
+`kb11cc -O -priv` compiled).
 
 **[measured]** 2026-12-31, on the RTL model of that core, clocks of the user mode. GCC 16 `-O2` gives CoreMark 3.9 times the
 speed of `cc -O`. For nine programs of 2.11BSD (`compress`, `grep`, `wc`, `tr`, `expand`, `od`, `diffh`, `deroff`, `col`), it
@@ -27,9 +27,9 @@ different optimizations, and each one needs a measurement on real programs.
    and write them.
 3. **`cpp`, `as` and `ld` are those of the system.**
 4. **The ABI is that of `cc`** ("The ABI"), so that objects, libraries, overlays and debuggers work together.
-5. **The option `-private` gives a part of the ABI up** ("Functions without a frame").
+5. **The option `-priv` gives a part of the ABI up** ("Functions without a frame").
 6. **The language is C89,** with definitions in the old style, and from C99: comments with `//`, declarations between
-   statements and in `for`, `inline` and `restrict`. `long double` is `double`. `-traditional` is the C of before C89 that the
+   statements and in `for`, `inline` and `restrict`. `long double` is `double`. `-trad` is the C of before C89 that the
    programs of 2.11BSD need. The few files that need more get a change.
 7. **No constant depends on the computer.** The compiler calculates all numbers with 16 and 32 bits, and floating constants
    with its own functions.
@@ -60,7 +60,7 @@ Two parts of the system need this frame:
 ## Functions without a frame
 
 `csv` and `cret` have 14 % of the clocks of the user mode with `cc` **[measured]** (2026-12-31, five programs). With
-`-private`, a function has no frame of `csv`. It keeps only the registers of `r2` to `r4` that it uses, and its variables have
+`-priv`, a function has no frame of `csv`. It keeps only the registers of `r2` to `r4` that it uses, and its variables have
 a distance from `sp`. It does not change `r5`, so the chain of the frames has no hole. The arguments and the results are those
 of the ABI.
 
@@ -107,7 +107,7 @@ The stages 1 and 2 are complete.
 **[measured]** 2026-12-31, on the RTL model of the core, clocks of the user mode, against `cc -O`. The libraries are those of
 2.11BSD for all compilers.
 
-| Program | GCC 16 `-O2` | `-O` | `-O -private` |
+| Program | GCC 16 `-O2` | `-O` | `-O -priv` |
 |---|---|---|---|
 | CoreMark | 3.89 | 3.92 | 4.11 |
 | `mnist` | 1.86 | 1.48 | 1.65 |
@@ -124,7 +124,7 @@ The stages 1 and 2 are complete.
 | `diff` | | 1.06 | 1.09 |
 | The first pass of `cc` | | 1.08 | 1.17 |
 
-These numbers are with `-big`. The geometric mean is 1.24, and 1.30 with `-private`. The measurements decide how much work stage
+These numbers are with `-big`. The geometric mean is 1.24, and 1.30 with `-priv`. The measurements decide how much work stage
 3 gets.
 
 **Not planned at first:** optimization of more than one file at a time, because functions of one file can be sufficient; and

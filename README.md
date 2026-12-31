@@ -24,11 +24,11 @@ These are its own:
 | Option | Meaning |
 |---|---|
 | `-O0`, `-O1`, `-O` | No optimizer, the optimizer with the simple code generator, or everything. Without an option it is `-O0` |
-| `-traditional` | The C of before C89, as the `cc` of 2.11BSD takes it (below) |
-| `-private` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
+| `-trad` | The C of before C89, as the `cc` of 2.11BSD takes it (below) |
+| `-priv` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
 | `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
 
-With `-traditional`:
+With `-trad`:
 
 - `p->m` and `x.m` take a member `m` of another structure, if it is at the same place in all structures that have it. The
   left side of `->` can be an integer.

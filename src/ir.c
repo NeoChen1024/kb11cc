@@ -94,7 +94,7 @@ void options(int argc, char **argv)
 		else if (strcmp(argv[argc - 1], "-p") == 0)
 			profile = 1;
 		else
-			ownabi = 1;	/* -private */
+			ownabi = 1;	/* -priv */
 	maxin *= big;
 	maxread *= big;
 	maxbl *= big;

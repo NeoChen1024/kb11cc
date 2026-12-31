@@ -1,4 +1,4 @@
-/* The C of before C89, with -traditional. oracle: cc. */
+/* The C of before C89, with -trad. oracle: cc. */
 #include <stdio.h>
 
 struct pair { char low, high; };

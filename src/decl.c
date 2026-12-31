@@ -88,8 +88,10 @@ static struct type *structure(int isunion)
 					off = (off + 1) & ~1;
 				m->off = off;
 				sz = size(t);
-				if (sz == 0)
+				if (sz == 0) {
 					error("a member without a size: ", n ? n->s : "");
+					m->type = &tint;	/* a structure must not contain itself */
+				}
 				off += sz;
 				sz = 0;
 			}

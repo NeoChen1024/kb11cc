@@ -335,7 +335,7 @@ int main(int argc, char **argv)
 {
 	int c;
 
-	if (argc > 1 && strcmp(argv[1], "-traditional") == 0)
+	if (argc > 1 && strcmp(argv[1], "-trad") == 0)
 		traditional = 1;
 	out = stdout;
 	data = tmpfile();

@@ -101,7 +101,7 @@ struct name *peekname(void);	/* after peek() */
 void need(int t);
 int accept(int t);
 void error(char *text, char *arg);
-void only(char *text, char *arg);	/* an error, but only a warning with -traditional */
+void only(char *text, char *arg);	/* an error, but only a warning with -trad */
 void fatal(char *text);
 struct name *intern(char *s, int n);
 /*

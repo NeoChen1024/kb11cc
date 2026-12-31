@@ -22,7 +22,7 @@ EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
 # not -O1: GCC 16.2.1 then forgets the second condition of `b == a && (unsigned char)a == b`
 HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O0", "-fwrapv", "-fsigned-char"]
 PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("k3", "k4")]  # and the pass whose output it reads
-LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -private"]
+LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
     "k2": "ir read text flow ssa simple opt loop inline write".split(),
@@ -139,6 +139,7 @@ char *s = "abc
 int x; char x;
 int f(void) { return *5; }
 int n; int a[n];
+struct s { struct s a; } x = { 1 };
 void f(void) { int x = f(); }
 int f(void) { return 100000000000; }""".split("\n")
 
@@ -183,12 +184,12 @@ def damaged(options):
 
 @Part("programs")
 def programs(options):
-    """tests/c: the same output as with the compilers in the first line of each file. old.c needs -traditional."""
+    """tests/c: the same output as with the compilers in the first line of each file. old.c needs -trad."""
 
     def one(file):
         where, oracles = place(file.stem), file.read_text().split("oracle: ")[1].split(".")[0].split(", ")
         shutil.copy(file, where)
-        got, old = b"", ["-traditional"] * (file.stem == "old")
+        got, old = b"", ["-trad"] * (file.stem == "old")
         for level in LEVELS:
             r = kb11cc(where, *old, *level.split(), "-o", "new", file.name)
             if r.returncode:
@@ -262,7 +263,7 @@ def generation(options, name, compiler):
         kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
         for p, before in PASSES:
             text, out = where / f"{name}.{before}", f"{name}.{p}"
-            option = ["-traditional"] * (name == "c_old" and p == "k1")
+            option = ["-trad"] * (name == "c_old" and p == "k1")
             with open(text) as f, open(text) as g:
                 here, there = run([BUILD / p, *option], where, stdin=f), guest([f"bin/{p}", *option], where, stdin=g)
             if here.returncode or there.returncode or here.stdout != there.stdout:
@@ -281,7 +282,7 @@ def native(options):
 @Part("compiled by itself")
 def itself(options):
     """The compiler compiles itself."""
-    return generation(options, "itself", lambda where, *arguments: kb11cc(where, "-private", *arguments))
+    return generation(options, "itself", lambda where, *arguments: kb11cc(where, "-priv", *arguments))
 
 
 @Part("the command on 2.11BSD")

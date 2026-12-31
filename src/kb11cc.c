@@ -180,11 +180,11 @@ static int pass(char *name, char *in, char *out)
 	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-big");
 	if (old && strcmp(name, "k1") == 0)
-		add("-traditional");
+		add("-trad");
 	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
 		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)
-		add("-private");
+		add("-priv");
 	return run(in, out);
 }
 
@@ -245,7 +245,7 @@ int main(int argc, char **argv)
 				fatal("-o would destroy ", output);
 			break;
 		case 't':
-			if (strcmp(s, "-traditional") == 0)
+			if (strcmp(s, "-trad") == 0)
 				old = 1;
 			else
 				files[n++] = s;
@@ -260,7 +260,7 @@ int main(int argc, char **argv)
 			verbose = 1;
 			break;
 		case 'p':
-			if (strcmp(s, "-private") == 0)
+			if (strcmp(s, "-priv") == 0)
 				ownabi = 1;
 			else
 				profile = 1;
@@ -274,7 +274,7 @@ int main(int argc, char **argv)
 		case 'O':
 			optimize = s[2] ? s[2] - '0' : 2;
 			break;
-		case 'g': case 'w':
+		case 'd': case 'g': case 'w':
 			break;
 		default:
 			files[n++] = s;	/* for ld, in its order */
