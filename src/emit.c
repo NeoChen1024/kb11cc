@@ -544,6 +544,9 @@ static void stackpointer(int n)
 		printf("cmp\t(sp)+,(sp)+\n");
 	else if (n == -2)
 		printf("tst\t-(sp)\n");
+	else if (n == -4)
+		/* not `sub`: the kernel makes the stack longer only for an access at sp, and (sp)+ is not at sp behind it */
+		printf("cmp\t-(sp),-(sp)\n");
 	else if (n < 0)
 		printf("sub\t$%d.,sp\n", -n);
 	else if (n)
