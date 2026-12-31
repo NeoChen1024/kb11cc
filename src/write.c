@@ -152,9 +152,12 @@ static void writefunction(char *name)
 
 void function(char *name)
 {
+	static int top;		/* the part of rep[] that the last function used; all of it if it was too large */
+
 	if (rep == 0)
 		rep = (u16 *)table(maxin, 2);
-	memset((char *)rep, 0, maxin * 2);
+	memset((char *)rep, 0, top * 2);
+	top = maxin;
 	threads();
 	findorder();
 	dominators();
@@ -171,6 +174,7 @@ void function(char *name)
 	leavessa();
 	findorder();
 	writefunction(name);
+	top = nin;
 }
 
 int main(int argc, char **argv)

@@ -65,11 +65,18 @@ int dominates(int a, int b)
 	return bl[a].in <= bl[b].in && bl[b].in <= bl[a].out;
 }
 
-/* If a loop starts at the block h: at[b] is 1 for each block b of it. */
+/* If a loop starts at the block h: at[b] is 1 for each block b of it, and 0 for the others. */
 int loopbody(int h)
 {
 	int k, b, q, n = 0;
 
+	for (k = 0; k < (int)bl[h].npred; k++) {
+		q = preds[bl[h].pred + k];
+		if (q == h || dominates(h, q))
+			break;
+	}
+	if (k == (int)bl[h].npred)
+		return 0;
 	for (b = 1; b < nbl; b++)
 		at[b] = 0;
 	at[h] = 1;

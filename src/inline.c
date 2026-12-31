@@ -108,5 +108,6 @@ void threads(void)
 	}
 	for (n = 1; n < nsl; n++)
 		sl[n].fl = 0;
-	memset((char *)rep, 0, maxin * 2);
+	if (made)
+		memset((char *)rep, 0, nin * 2);
 }

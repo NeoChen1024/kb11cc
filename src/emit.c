@@ -282,14 +282,46 @@ static int stacked(struct mi *i)
 
 static int size_;		/* that of the instruction that put() prints */
 
+/* printf() is slow on 2.11BSD: the most common texts do not use it. */
+static void text(char *s)
+{
+	while (*s)
+		putchar(*s++);
+}
+
+static void number_(int k)
+{
+	char s[8];
+	int n = 0;
+	unsigned u = k;
+
+	if (k < 0) {
+		putchar('-');
+		u = -k;
+	}
+	do
+		s[n++] = '0' + u % 10;
+	while ((u /= 10) != 0);
+	while (n)
+		putchar(s[--n]);
+	putchar('.');
+}
+
+static void around(int r)
+{
+	putchar('(');
+	putchar('r');
+	putchar('0' + r);
+	putchar(')');
+}
+
 static void atframe(int k)	/* a distance from r5 with the frame of csv */
 {
-	if (!bare)
-		printf("%d.(r5)", k);
-	else if ((k = distance(k)) == 0)
-		printf("(sp)");
-	else
-		printf("%d.(sp)", k);
+	if (bare)
+		k = distance(k);
+	if (!bare || k)
+		number_(k);
+	text(bare ? "(sp)" : "(r5)");
 }
 
 static void operand(struct opnd *o)
@@ -300,23 +332,26 @@ static void operand(struct opnd *o)
 		putchar(m == M_REG ? '(' : '*');
 	switch (m) {
 	case M_REG:
-		printf(o->m & DEFER ? "r%d)" : "r%d", o->r >= 8 ? o->r - 8 : o->r);
+		putchar('r');
+		putchar('0' + (o->r & 7));
+		if (o->m & DEFER)
+			putchar(')');
 		return;
 	case M_IMM:
 		putchar('$');
 		if (o->s) {
-			printf("%s", symbol(syms[o->s], (int)strlen(syms[o->s])));
+			text(symbol(syms[o->s], (int)strlen(syms[o->s])));
 			if (k)
 				printf("+%d.", k);
 		} else
-			printf("%d.", k);
+			number_(k);
 		return;
 	case M_MEM:
 		if (o->r == B_SYM) {
 			if (o->s == 0)
 				printf("*$%d.", k);
 			else {
-				printf("%s", symbol(syms[o->s], (int)strlen(syms[o->s])));
+				text(symbol(syms[o->s], (int)strlen(syms[o->s])));
 				if (k)
 					printf("+%d.", k);
 			}
@@ -331,21 +366,23 @@ static void operand(struct opnd *o)
 		if (o->s)
 			printf("%s+%d.", symbol(syms[o->s], (int)strlen(syms[o->s])), k);
 		else if (k)
-			printf("%d.", k);
-		printf("(r%d)", o->r);
+			number_(k);
+		around(o->r);
 		return;
 	case M_INC:
-		printf("(r%d)+", o->r);
+		around(o->r);
+		putchar('+');
 		return;
 	case M_DEC:
-		printf("-(r%d)", o->r);
+		putchar('-');
+		around(o->r);
 		return;
 	case M_PUSH:
-		printf("-(sp)");
+		text("-(sp)");
 		depth += size_;
 		return;
 	case M_POP:
-		printf("(sp)+");
+		text("(sp)+");
 		depth -= size_;
 		return;
 	case M_TOP:
@@ -363,7 +400,8 @@ static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos",
 
 static void line(char *op, struct opnd *s, struct opnd *d)
 {
-	printf("%s\t", op);
+	text(op);
+	putchar('\t');
 	if (s && s->m) {
 		operand(s);
 		putchar(',');

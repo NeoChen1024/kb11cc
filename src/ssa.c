@@ -120,12 +120,61 @@ static int memory(int t)		/* the class of a value for a type in the memory */
 	return t == 'b' || t == 'u' || t == 'w' ? 'w' : t == 'l' ? 'l' : 'd';
 }
 
+/* The access k of a variable of the type t that has the value v goes away. The result is the value after it. */
+static int accessed(int k, int t, int v)
+{
+	struct ins *x = &in[k];
+
+	if (x->op == STORE && (t == 'b' || t == 'u' || t == 'f')) {
+		/* the store of a small type is a conversion */
+		x->op = CV;
+		x->k = t == 'b' ? BW : t == 'u' ? CW_ : DF;
+		x->t = 0;
+		x->mk = 0;
+		x->mb = x->mo = 0;
+		return k;
+	}
+	if (x->op == STORE)
+		v = x->a;
+	else {
+		if (v == 0)
+			v = undefined(memory(t));
+		rep[k] = v;
+	}
+	drop(k);
+	return v;
+}
+
+/* If each block writes the variable before it reads it, no block needs a value of another one. */
+static int local(int start, int t)
+{
+	int k, b = 0, v = 0, next;
+
+	for (k = start; k; k = list[k])
+		if ((int)in[k].blk != b) {
+			b = in[k].blk;
+			if (in[k].op != STORE)
+				return 0;
+		}
+	b = 0;
+	for (k = start; k; k = next) {
+		next = list[k];
+		if ((int)in[k].blk != b) {
+			b = in[k].blk;
+			v = 0;
+		}
+		v = accessed(k, t, v);
+	}
+	return 1;
+}
+
 /* The variable s (> 0), or the argument at the distance -s - 1. */
 static void promote(int s, int t)
 {
 	int i, k, b, q, n = 0, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
-	struct ins *x;
 
+	if (local(start, t))
+		return;
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
 		flag[b] = 0;
@@ -188,27 +237,8 @@ join:
 		if (flag[b] & JOIN)
 			v = newphi(b, c, (int)bl[b].npred);
 		for (; start && (int)in[start].blk == b; start = w) {
-			k = start;
-			w = list[k];
-			x = &in[k];
-			if (x->op == STORE && (t == 'b' || t == 'u' || t == 'f')) {
-				/* the store of a small type is a conversion */
-				x->op = CV;
-				x->k = t == 'b' ? BW : t == 'u' ? CW_ : DF;
-				x->t = 0;
-				x->mk = 0;
-				x->mb = x->mo = 0;
-				v = k;
-				continue;
-			}
-			if (x->op == STORE)
-				v = x->a;
-			else {
-				if (v == 0)
-					v = undefined(c);
-				rep[k] = v;
-			}
-			drop(k);
+			w = list[start];
+			v = accessed(start, t, v);
 		}
 		now[b] = v;
 	}
