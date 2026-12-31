@@ -422,18 +422,12 @@ static void branch(struct ins *i)
 		jump("jbr", no);
 }
 
-static void item(struct ins *i)
+static void memory(struct ins *i)	/* load and store */
 {
-	static int results;
-	int t = i->t[0], k;
+	int t = i->op[1];
 
-	switch (i->op[0]) {
-	case ':':
-		printf("L%d:", base + i->d);
-		return;
-	case 'L':
-		prep(i->m, "r4");
-		t = i->op[1];
+	prep(i->m, "r4");
+	if (i->op[0] == 'L') {
 		if (t == 'u')
 			printf("clr\tr0\n");
 		printf(t == 'b' ? "movb\t" : t == 'u' ? "bisb\t" : t == 'f' ? "movof\t" : t == 'd' ? "movf\t" : "mov\t");
@@ -447,19 +441,91 @@ static void item(struct ins *i)
 		}
 		op2(t == 'f' || t == 'd' ? "movf" : "mov", "r0", i->d, 0);
 		return;
-	case 'S':
-		prep(i->m, "r4");
-		t = i->op[1];
-		op1(t == 'f' || t == 'd' ? "movf" : "mov", i->d, 0, "r0");
-		printf(t == 'b' || t == 'u' ? "movb\tr0," : t == 'f' ? "movfo\tr0," : t == 'd' ? "movf\tr0," : "mov\tr0,");
-		ea(i->m, "r4", 0);
+	}
+	op1(t == 'f' || t == 'd' ? "movf" : "mov", i->d, 0, "r0");
+	printf(t == 'b' || t == 'u' ? "movb\tr0," : t == 'f' ? "movfo\tr0," : t == 'd' ? "movf\tr0," : "mov\tr0,");
+	ea(i->m, "r4", 0);
+	putchar('\n');
+	if (t == 'l') {
+		op1("mov", i->d, 2, "r0");
+		printf("mov\tr0,");
+		ea(i->m, "r4", 2);
 		putchar('\n');
-		if (t == 'l') {
-			op1("mov", i->d, 2, "r0");
-			printf("mov\tr0,");
-			ea(i->m, "r4", 2);
-			putchar('\n');
+	}
+}
+
+static int passing(struct ins *i)	/* arguments, calls and results; 0: it is another instruction */
+{
+	int t = i->t[0];
+	static int results;
+
+	switch (i->op[0] << 8 | i->op[1]) {
+	case 'p' << 8 | 's':
+		if (t == 'd') {
+			op1("movf", i->d, 0, "r0");
+			printf("movf\tr0,-(sp)\n");
+			return 1;
 		}
+		if (t == 'l')
+			op1("mov", i->d, 2, "-(sp)");
+		op1("mov", i->d, 0, "-(sp)");
+		return 1;
+	case 'p' << 8 | 'm':
+		loadaddr(i->m, "r1");
+		printf("sub\t$%d.,sp\nmov\tsp,r0\n", i->d);
+		copy((u16)i->d);
+		return 1;
+	case 'c' << 8 | 'g':
+	case 'c' << 8 | 'i':
+		if (i->op[1] == 'g')
+			printf("jsr\tpc,%s\n", (char *)i->w);
+		else {
+			op1("mov", i->a, 0, "r0");
+			printf("jsr\tpc,(r0)\n");
+		}
+		if (i->b)
+			printf("add\t$%d.,sp\n", i->b);
+		if (t == 'd')
+			op2("movf", "r0", i->d, 0);
+		else if (t != 'v') {
+			op2("mov", "r0", i->d, 0);
+			if (t == 'l')
+				op2("mov", "r1", i->d, 2);
+		}
+		return 1;
+	case 'r' << 8 | 't':
+		if (t == 'd')
+			op1("movf", i->d, 0, "r0");
+		else if (t != 'v') {
+			op1("mov", i->d, 0, "r0");
+			if (t == 'l')
+				op1("mov", i->d, 2, "r1");
+		}
+		printf("jmp\tcret\n");
+		return 1;
+	case 'r' << 8 | 'm':
+		results++;
+		printf(".bss\n.even\nLR%d:.=.+%d.\n.text\n", results, i->d);
+		loadaddr(i->m, "r1");
+		printf("mov\t$LR%d,r0\n", results);
+		copy((u16)i->d);
+		printf("mov\t$LR%d,r0\njmp\tcret\n", results);
+		return 1;
+	}
+	return 0;
+}
+
+static void item(struct ins *i)
+{
+	static int results;
+	int t = i->t[0], k;
+
+	switch (i->op[0]) {
+	case ':':
+		printf("L%d:", base + i->d);
+		return;
+	case 'L': case 'S':
+		memory(i);
 		return;
 	}
 	switch (i->op[0] << 8 | i->op[1]) {
@@ -538,59 +604,9 @@ static void item(struct ins *i)
 		}
 		jump("jbr", i->a);
 		return;
-	case 'p' << 8 | 's':
-		if (t == 'd') {
-			op1("movf", i->d, 0, "r0");
-			printf("movf\tr0,-(sp)\n");
-			return;
-		}
-		if (t == 'l')
-			op1("mov", i->d, 2, "-(sp)");
-		op1("mov", i->d, 0, "-(sp)");
-		return;
-	case 'p' << 8 | 'm':
-		loadaddr(i->m, "r1");
-		printf("sub\t$%d.,sp\nmov\tsp,r0\n", i->d);
-		copy((u16)i->d);
-		return;
-	case 'c' << 8 | 'g':
-	case 'c' << 8 | 'i':
-		if (i->op[1] == 'g')
-			printf("jsr\tpc,%s\n", (char *)i->w);
-		else {
-			op1("mov", i->a, 0, "r0");
-			printf("jsr\tpc,(r0)\n");
-		}
-		if (i->b)
-			printf("add\t$%d.,sp\n", i->b);
-		if (t == 'd')
-			op2("movf", "r0", i->d, 0);
-		else if (t != 'v') {
-			op2("mov", "r0", i->d, 0);
-			if (t == 'l')
-				op2("mov", "r1", i->d, 2);
-		}
-		return;
-	case 'r' << 8 | 't':
-		if (t == 'd')
-			op1("movf", i->d, 0, "r0");
-		else if (t != 'v') {
-			op1("mov", i->d, 0, "r0");
-			if (t == 'l')
-				op1("mov", i->d, 2, "r1");
-		}
-		printf("jmp\tcret\n");
-		return;
-	case 'r' << 8 | 'm':
-		results++;
-		printf(".bss\n.even\nLR%d:.=.+%d.\n.text\n", results, i->d);
-		loadaddr(i->m, "r1");
-		printf("mov\t$LR%d,r0\n", results);
-		copy((u16)i->d);
-		printf("mov\t$LR%d,r0\njmp\tcret\n", results);
-		return;
 	}
-	arith(i);
+	if (!passing(i))
+		arith(i);
 }
 
 /* ---- A function ---- */

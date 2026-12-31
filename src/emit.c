@@ -283,10 +283,15 @@ static int stacked(struct mi *i)
 static int size_;		/* that of the instruction that put() prints */
 
 /* printf() is slow on 2.11BSD: the most common texts do not use it. */
+static void ch(int c)			/* the macro is long */
+{
+	putchar(c);
+}
+
 static void text(char *s)
 {
 	while (*s)
-		putchar(*s++);
+		ch(*s++);
 }
 
 static void number_(int k)
@@ -296,23 +301,23 @@ static void number_(int k)
 	unsigned u = k;
 
 	if (k < 0) {
-		putchar('-');
+		ch('-');
 		u = -k;
 	}
 	do
 		s[n++] = '0' + u % 10;
 	while ((u /= 10) != 0);
 	while (n)
-		putchar(s[--n]);
-	putchar('.');
+		ch(s[--n]);
+	ch('.');
 }
 
 static void around(int r)
 {
-	putchar('(');
-	putchar('r');
-	putchar('0' + r);
-	putchar(')');
+	ch('(');
+	ch('r');
+	ch('0' + r);
+	ch(')');
 }
 
 static void atframe(int k)	/* a distance from r5 with the frame of csv */
@@ -329,16 +334,16 @@ static void operand(struct opnd *o)
 	int k = o->o, m = o->m & ~DEFER;
 
 	if (o->m & DEFER)
-		putchar(m == M_REG ? '(' : '*');
+		ch(m == M_REG ? '(' : '*');
 	switch (m) {
 	case M_REG:
-		putchar('r');
-		putchar('0' + (o->r & 7));
+		ch('r');
+		ch('0' + (o->r & 7));
 		if (o->m & DEFER)
-			putchar(')');
+			ch(')');
 		return;
 	case M_IMM:
-		putchar('$');
+		ch('$');
 		if (o->s) {
 			text(symbol(syms[o->s], (int)strlen(syms[o->s])));
 			if (k)
@@ -371,10 +376,10 @@ static void operand(struct opnd *o)
 		return;
 	case M_INC:
 		around(o->r);
-		putchar('+');
+		ch('+');
 		return;
 	case M_DEC:
-		putchar('-');
+		ch('-');
 		around(o->r);
 		return;
 	case M_PUSH:
@@ -401,13 +406,13 @@ static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos",
 static void line(char *op, struct opnd *s, struct opnd *d)
 {
 	text(op);
-	putchar('\t');
+	ch('\t');
 	if (s && s->m) {
 		operand(s);
-		putchar(',');
+		ch(',');
 	}
 	operand(d);
-	putchar('\n');
+	ch('\n');
 }
 
 static void stackpointer(int n)
@@ -448,6 +453,70 @@ static void leave(void)
 	printf("rts\tpc\n");
 }
 
+static void lea(struct mi *i)
+{
+	int k;
+
+	k = i->s.r == B_ARG ? i->s.o + 4 : i->s.r == B_SLOT ? i->s.o - (int)sl[i->s.s].size : i->s.o;
+	if (i->s.r == B_RET) {
+		printf("mov\t$LS%d,", number);
+		operand(&i->d);
+		ch('\n');
+		return;
+	}
+	printf(bare ? "mov\tsp," : "mov\tr5,");
+	operand(&i->d);
+	if (bare)
+		k = distance(k);
+	printf(k < 0 ? "\nsub\t$%d.," : "\nadd\t$%d.,", k < 0 ? -k : k);
+	operand(&i->d);
+	ch('\n');
+}
+
+static void jsr(struct mi *i)
+{
+	if (i->s.m == M_IMM && i->s.s) {
+		char *s = syms[i->s.s];
+
+		printf("jsr\tpc,%s\n", *s == '~' ? s + 1 : symbol(s, (int)strlen(s)));
+		return;
+	}
+	printf("jsr\tpc,");
+	if (i->s.m == M_IMM)
+		printf("*$%d.", i->s.o);
+	else if (i->s.m == M_REG)
+		printf("(r%d)", i->s.r);
+	else {
+		i->s.m |= DEFER;
+		operand(&i->s);
+	}
+	ch('\n');
+}
+
+static int byconstant(struct mi *i)	/* I_ADD and I_SUB: 1 if there is a better instruction, and it is done */
+{
+	int op = i->op, k;
+
+	if (i->s.m == M_IMM && i->s.s == 0 && i->x == 0) {
+		k = op == I_ADD ? i->s.o : -i->s.o;
+		if (k == 1 || k == -1) {
+			line(k == 1 ? "inc" : "dec", (struct opnd *)0, &i->d);
+			return 1;
+		}
+		if (k < 0 && k != -32767 - 1) {
+			i->s.o = -k;
+			line("sub", &i->s, &i->d);
+			return 1;
+		}
+		if (op == I_SUB) {
+			i->s.o = k;
+			line("add", &i->s, &i->d);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static void put(int n)
 {
 	struct mi *i = &mi[n], *p_ = &mi[i->prev];
@@ -483,23 +552,8 @@ static void put(int n)
 		break;
 	case I_ADD:
 	case I_SUB:
-		if (i->s.m == M_IMM && i->s.s == 0 && i->x == 0) {
-			k = op == I_ADD ? i->s.o : -i->s.o;
-			if (k == 1 || k == -1) {
-				line(k == 1 ? "inc" : "dec", (struct opnd *)0, &i->d);
-				return;
-			}
-			if (k < 0 && k != -32767 - 1) {
-				i->s.o = -k;
-				line("sub", &i->s, &i->d);
-				return;
-			}
-			if (op == I_SUB) {
-				i->s.o = k;
-				line("add", &i->s, &i->d);
-				return;
-			}
-		}
+		if (byconstant(i))
+			return;
 		break;
 	case I_EXT:
 		if (!(i->prev && prop[p_->op] & P_CC && same(&p_->d, &i->s) && (p_->op != I_MOVB || p_->d.m == M_REG)))
@@ -507,38 +561,10 @@ static void put(int n)
 		line("sxt", (struct opnd *)0, &i->d);
 		return;
 	case I_LEA:
-		k = i->s.r == B_ARG ? i->s.o + 4 : i->s.r == B_SLOT ? i->s.o - (int)sl[i->s.s].size : i->s.o;
-		if (i->s.r == B_RET) {
-			printf("mov\t$LS%d,", number);
-			operand(&i->d);
-			putchar('\n');
-			return;
-		}
-		printf(bare ? "mov\tsp," : "mov\tr5,");
-		operand(&i->d);
-		if (bare)
-			k = distance(k);
-		printf(k < 0 ? "\nsub\t$%d.," : "\nadd\t$%d.,", k < 0 ? -k : k);
-		operand(&i->d);
-		putchar('\n');
+		lea(i);
 		return;
 	case I_JSR:
-		if (i->s.m == M_IMM && i->s.s) {
-			char *s = syms[i->s.s];
-
-			printf("jsr\tpc,%s\n", *s == '~' ? s + 1 : symbol(s, (int)strlen(s)));
-			return;
-		}
-		printf("jsr\tpc,");
-		if (i->s.m == M_IMM)
-			printf("*$%d.", i->s.o);
-		else if (i->s.m == M_REG)
-			printf("(r%d)", i->s.r);
-		else {
-			i->s.m |= DEFER;
-			operand(&i->s);
-		}
-		putchar('\n');
+		jsr(i);
 		return;
 	case I_ADDSP:
 		stackpointer(i->s.o);
@@ -569,7 +595,7 @@ static void put(int n)
 	case I_MOVSP:
 		printf("mov\tsp,");
 		operand(&i->d);
-		putchar('\n');
+		ch('\n');
 		return;
 	case I_RET:
 		leave();

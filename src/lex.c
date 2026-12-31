@@ -324,6 +324,61 @@ static int two(int second, int yes, int no)
 	return yes;
 }
 
+static int quoted(void)			/* a character constant */
+{
+	int n, k;
+
+	get();
+	tokval = 0;
+	n = 0;
+	while (c != '\'' && c != '\n' && c != EOF) {
+		k = character();
+		/* one character has a sign, and the first of two is the low byte */
+		if (n == 0)
+			tokval = k & 0200 ? k - 0400 : k;
+		else
+			tokval = (i16)((tokval & 0377) | k << 8);
+		n++;
+	}
+	if (n == 0 || n > 2 || c != '\'')
+		error("a wrong character constant", (char *)0);
+	get();
+	toktype = &tint;
+	return T_NUM;
+}
+
+static int stringof(void)
+{
+	int n, k;
+
+	n = 0;
+	for (;;) {
+		get();
+		while (c != '"') {
+			if (c == '\n' || c == EOF)
+				fatal("a string without an end");
+			k = character();
+			if (n < STRMAX - 1)
+				strbuf[n++] = k;
+			else
+				fatal("a string is too long");
+		}
+		get();
+		while (c == ' ' || c == '\t' || c == '\n') {
+			k = c;
+			get();
+			if (k == '\n' && c == '#')
+				directive();
+		}
+		if (c != '"')
+			break;
+	}
+	strbuf[n] = 0;
+	tokstr = strbuf;
+	toklen = n + 1;
+	return T_STR;
+}
+
 static int lex(void)
 {
 	char s[70];
@@ -359,53 +414,10 @@ static int lex(void)
 	if (c >= '0' && c <= '9')
 		return number();
 	k = c;
-	if (k == '\'') {
-		get();
-		tokval = 0;
-		n = 0;
-		while (c != '\'' && c != '\n' && c != EOF) {
-			k = character();
-			/* one character has a sign, and the first of two is the low byte */
-			if (n == 0)
-				tokval = k & 0200 ? k - 0400 : k;
-			else
-				tokval = (i16)((tokval & 0377) | k << 8);
-			n++;
-		}
-		if (n == 0 || n > 2 || c != '\'')
-			error("a wrong character constant", (char *)0);
-		get();
-		toktype = &tint;
-		return T_NUM;
-	}
-	if (k == '"') {
-		n = 0;
-		for (;;) {
-			get();
-			while (c != '"') {
-				if (c == '\n' || c == EOF)
-					fatal("a string without an end");
-				k = character();
-				if (n < STRMAX - 1)
-					strbuf[n++] = k;
-				else
-					fatal("a string is too long");
-			}
-			get();
-			while (c == ' ' || c == '\t' || c == '\n') {
-				k = c;
-				get();
-				if (k == '\n' && c == '#')
-					directive();
-			}
-			if (c != '"')
-				break;
-		}
-		strbuf[n] = 0;
-		tokstr = strbuf;
-		toklen = n + 1;
-		return T_STR;
-	}
+	if (k == '\'')
+		return quoted();
+	if (k == '"')
+		return stringof();
 	get();
 	switch (k) {
 	case '.':

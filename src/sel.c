@@ -637,6 +637,71 @@ static void mode(int op)
 	put(op, NO, NO);
 }
 
+static void fromdouble(struct ins *i)
+{
+	int a = i->a, v = i->d;
+	struct opnd *q;
+
+	switch (i->k) {
+	case DW:
+		q = dreg(a);
+		put(I_MOVFI, q, to(v, 'w'));
+		return;
+	case DU:
+		q = dreg(a);
+		mode(I_SETL);
+		put(I_MOVFI, q, opnd(M_PUSH, 0, 0, 0));
+		mode(I_SETI);
+		popped(2);
+		put(I_MOV, opnd(M_POP, 0, 0, 0), to(v, 'w'));
+		return;
+	case DL:
+		q = dreg(a);
+		mode(I_SETL);
+		put(I_MOVFI, q, opnd(M_PUSH, 0, 0, 0));
+		mode(I_SETI);
+		put(I_MOV, opnd(M_POP, 0, 0, 0), to(v, 'l'));
+		put(I_MOV, opnd(M_POP, 0, 0, 0), tolow(v));
+		return;
+	case DN: {
+		/* a number from 2**31 on has no form with sign: subtract that, and set the bit again */
+		int big, rest, f = dreg(a)->r, t = newv(1), h = newv(0);
+
+		home(v, 'l');
+		put(I_MOVF, R(f), R(t));
+		one(I_CLR, R(h));
+		put(I_CMPF, N(050000), R(t));	/* 2**31 - t */
+		mode(I_CFCC);
+		big = newblk();
+		rest = newblk();
+		bl[rest].next = bl[cb].next;
+		bl[big].next = rest;
+		bl[cb].next = big;
+		bl[big].order = bl[rest].order = 1;
+		bl[big].depth = bl[rest].depth = bl[cb].depth;
+		a = put(I_J, NO, opnd(M_NONE, 0, 0, rest));
+		mi[a].x = GT;
+		put(I_JMP, NO, opnd(M_NONE, 0, 0, big));
+		cb = big;
+		put(I_SUBF, N(050000), R(t));
+		put(I_MOV, N(-32768), R(h));
+		put(I_JMP, NO, opnd(M_NONE, 0, 0, rest));
+		cb = rest;
+		mode(I_SETL);
+		put(I_MOVFI, R(t), opnd(M_PUSH, 0, 0, 0));
+		mode(I_SETI);
+		put(I_MOV, opnd(M_POP, 0, 0, 0), R(half1[v]));
+		put(I_MOV, opnd(M_POP, 0, 0, 0), R(half2[v]));
+		put(I_ADD, R(h), R(half1[v]));
+		return;
+	}
+	case DF:
+		q = dreg(a);
+		put(I_MOVFO, q, opnd(M_PUSH, 0, 0, 0));
+		put(I_MOVOF, opnd(M_POP, 0, 0, 0), to(v, 'd'));
+	}
+}
+
 static void convert(struct ins *i)
 {
 	int a = i->a, v = i->d;
@@ -703,62 +768,8 @@ static void convert(struct ins *i)
 		popped(4);
 		put(I_MOVF, R(AC0), to(v, 'd'));
 		return;
-	case DW:
-		q = dreg(a);
-		put(I_MOVFI, q, to(v, 'w'));
-		return;
-	case DU:
-		q = dreg(a);
-		mode(I_SETL);
-		put(I_MOVFI, q, opnd(M_PUSH, 0, 0, 0));
-		mode(I_SETI);
-		popped(2);
-		put(I_MOV, opnd(M_POP, 0, 0, 0), to(v, 'w'));
-		return;
-	case DL:
-		q = dreg(a);
-		mode(I_SETL);
-		put(I_MOVFI, q, opnd(M_PUSH, 0, 0, 0));
-		mode(I_SETI);
-		put(I_MOV, opnd(M_POP, 0, 0, 0), to(v, 'l'));
-		put(I_MOV, opnd(M_POP, 0, 0, 0), tolow(v));
-		return;
-	case DN: {
-		/* a number from 2**31 on has no form with sign: subtract that, and set the bit again */
-		int big, rest, f = dreg(a)->r, t = newv(1), h = newv(0);
-
-		home(v, 'l');
-		put(I_MOVF, R(f), R(t));
-		one(I_CLR, R(h));
-		put(I_CMPF, N(050000), R(t));	/* 2**31 - t */
-		mode(I_CFCC);
-		big = newblk();
-		rest = newblk();
-		bl[rest].next = bl[cb].next;
-		bl[big].next = rest;
-		bl[cb].next = big;
-		bl[big].order = bl[rest].order = 1;
-		bl[big].depth = bl[rest].depth = bl[cb].depth;
-		a = put(I_J, NO, opnd(M_NONE, 0, 0, rest));
-		mi[a].x = GT;
-		put(I_JMP, NO, opnd(M_NONE, 0, 0, big));
-		cb = big;
-		put(I_SUBF, N(050000), R(t));
-		put(I_MOV, N(-32768), R(h));
-		put(I_JMP, NO, opnd(M_NONE, 0, 0, rest));
-		cb = rest;
-		mode(I_SETL);
-		put(I_MOVFI, R(t), opnd(M_PUSH, 0, 0, 0));
-		mode(I_SETI);
-		put(I_MOV, opnd(M_POP, 0, 0, 0), R(half1[v]));
-		put(I_MOV, opnd(M_POP, 0, 0, 0), R(half2[v]));
-		put(I_ADD, R(h), R(half1[v]));
-		return;
-	}
-	case DF:
-		q = dreg(a);
-		put(I_MOVFO, q, opnd(M_PUSH, 0, 0, 0));
-		put(I_MOVOF, opnd(M_POP, 0, 0, 0), to(v, 'd'));
+	default:
+		fromdouble(i);
 	}
 }
 
@@ -1057,11 +1068,144 @@ static void store(struct ins *i)
 	put(I_MOVB, q, ea(i, 0));
 }
 
+static void load(struct ins *i)
+{
+	struct opnd *q, o;
+	int v = i->d, t = i->t, k;
+
+	q = ea(i, 0);
+	if (t == 'u') {
+		ocopy(&o, q);
+		one(I_CLR, to(v, 'w'));
+		k = put(I_BISB, &o, to(v, 'w'));
+	} else if (t == 'l') {
+		k = put(I_MOV, q, to(v, 'l'));
+		q = ea(i, 2);
+		mi[k].x = i->fl & VOLATILE;
+		k = put(I_MOV, q, tolow(v));
+	} else
+		k = put(t == 'w' ? I_MOV : t == 'b' ? I_MOVB : t == 'f' ? I_MOVOF : I_MOVF, q, to(v, t == 'w' || t == 'b' ? 'w' : 'd'));
+	mi[k].x = i->fl & VOLATILE;	/* it stays without a use */
+}
+
+static void one_(struct ins *i)		/* MV, NEG, COM */
+{
+	struct opnd *q;
+	int v = i->d, t = i->t, op = i->op == NEG ? I_NEG : I_COM;
+
+	if (t == 'l') {
+		q = l((int)i->a, 0);
+		put(I_MOV, q, to(v, 'l'));
+		q = l((int)i->a, 1);
+		put(I_MOV, q, tolow(v));
+	} else if (t == 'd') {
+		q = d((int)i->a);
+		put(I_MOVF, q, to(v, 'd'));
+	} else {
+		q = w((int)i->a);
+		put(I_MOV, q, to(v, 'w'));
+	}
+	if (i->op == MV)
+		return;
+	one(t == 'd' ? I_NEGF : op, to(v, t));
+	if (t != 'l')
+		return;
+	one(op, tolow(v));
+	if (op == I_NEG)
+		one(I_SBC, to(v, 'l'));
+}
+
+static void argument(struct ins *i)		/* PUSH, PUSHM */
+{
+	struct opnd *q, o;
+	int t = i->t, k;
+
+	if (i->op == PUSH) {
+		if (t == 'w')
+			push(w((int)i->a));
+		else if (t == 'l') {
+			push(l((int)i->a, 1));
+			push(l((int)i->a, 0));
+		} else {
+			q = dreg((int)i->a);
+			put(I_MOVF, q, opnd(M_PUSH, 0, 0, 0));
+			pushed += 8;
+		}
+		return;
+	}
+	k = (u16)i->x;
+	pushed += k;
+	if (k <= 16) {
+		for (k -= 2; k >= 0; k -= 2) {
+			q = ea(i, k);
+			put(I_MOV, q, opnd(M_PUSH, 0, 0, 0));
+		}
+		return;
+	}
+	popped(-k);
+	ocopy(&o, ea(i, 0));
+	copywords(&o, opnd(M_TOP, 0, 0, 0), k);
+}
+
+static void call(struct ins *i)
+{
+	struct opnd o;
+	int v = i->d, t = i->t;
+
+	if (i->op == CALL)
+		ocopy(&o, opnd(M_IMM, (int)i->ms, 0, 0));
+	else
+		ocopy(&o, w((int)i->a));
+	put(I_JSR, &o, NO);
+	popped(i->x - 2 * top);
+	pushed = top = 0;
+	if (t == 'v' || cnt[v] == 0)
+		return;
+	if (t == 'd')
+		put(I_MOVF, R(AC0), to(v, 'd'));
+	else if (t == 'l')
+		fromcall(v);
+	else
+		put(I_MOV, R(R0), to(v, 'w'));
+}
+
+static void result(struct ins *i)		/* RET, RETM */
+{
+	struct opnd *q, o;
+	int t = i->t, k;
+
+	if (i->op == RETM) {
+		sl[0].size = i->x;	/* emit() makes the area */
+		ocopy(&o, ea(i, 0));
+		copywords(&o, opnd(M_MEM, 0, B_RET, 0), (int)(u16)i->x);
+		put(I_LEA, opnd(M_MEM, 0, B_RET, 0), R(R0));
+		mi[put(I_RET, NO, NO)].x = 1;
+		return;
+	}
+	k = 0;
+	if (t == 'd') {
+		q = d((int)i->a);
+		put(I_MOVF, q, R(AC0));
+		k = 4;
+	} else if (t == 'l') {
+		q = l((int)i->a, 0);
+		put(I_MOV, q, R(R0));
+		q = l((int)i->a, 1);
+		put(I_MOV, q, R(R1));
+		k = 3;
+	} else if (t != 'v') {
+		q = w((int)i->a);
+		put(I_MOV, q, R(R0));
+		k = 1;
+	}
+	mi[put(I_RET, NO, NO)].x = k;
+}
+
 static void item(int n)
 {
 	struct ins *i = &in[n];
 	struct opnd *q, o;
-	int v = i->d, t = i->t, k;
+	int v = i->d, t = i->t;
 
 	switch (i->op) {
 	case LA:
@@ -1071,21 +1215,8 @@ static void item(int n)
 		address(q, to(v, 'w'));
 		return;
 	case LOAD:
-		if (i->fl & FOLD)
-			return;
-		q = ea(i, 0);
-		if (t == 'u') {
-			ocopy(&o, q);
-			one(I_CLR, to(v, 'w'));
-			k = put(I_BISB, &o, to(v, 'w'));
-		} else if (t == 'l') {
-			k = put(I_MOV, q, to(v, 'l'));
-			q = ea(i, 2);
-			mi[k].x = i->fl & VOLATILE;
-			k = put(I_MOV, q, tolow(v));
-		} else
-			k = put(t == 'w' ? I_MOV : t == 'b' ? I_MOVB : t == 'f' ? I_MOVOF : I_MOVF, q, to(v, t == 'w' || t == 'b' ? 'w' : 'd'));
-		mi[k].x = i->fl & VOLATILE;	/* it stays without a use */
+		if (!(i->fl & FOLD))
+			load(i);
 		return;
 	case STORE:
 		store(i);
@@ -1101,86 +1232,18 @@ static void item(int n)
 		if (!(i->fl & LATE))
 			convert(i);
 		return;
-	case MV:
-		if (t == 'l') {
-			q = l((int)i->a, 0);
-			put(I_MOV, q, to(v, 'l'));
-			q = l((int)i->a, 1);
-			put(I_MOV, q, tolow(v));
-		} else if (t == 'd') {
-			q = d((int)i->a);
-			put(I_MOVF, q, to(v, 'd'));
-		} else {
-			q = w((int)i->a);
-			put(I_MOV, q, to(v, 'w'));
-		}
+	case MV: case NEG: case COM:
+		if (!(i->fl & LATE))
+			one_(i);
 		return;
-	case NEG:
-	case COM:
-		if (i->fl & LATE)
-			return;
-		if (t == 'd') {
-			q = d((int)i->a);
-			put(I_MOVF, q, to(v, 'd'));
-			one(I_NEGF, to(v, 'd'));
-		} else if (t == 'w') {
-			q = w((int)i->a);
-			put(I_MOV, q, to(v, 'w'));
-			one(i->op == NEG ? I_NEG : I_COM, to(v, 'w'));
-		} else {
-			q = l((int)i->a, 0);
-			put(I_MOV, q, to(v, 'l'));
-			q = l((int)i->a, 1);
-			put(I_MOV, q, tolow(v));
-			one(i->op == NEG ? I_NEG : I_COM, to(v, 'l'));
-			one(i->op == NEG ? I_NEG : I_COM, tolow(v));
-			if (i->op == NEG)
-				one(I_SBC, to(v, 'l'));
-		}
+	case PUSH: case PUSHM:
+		argument(i);
 		return;
-	case PUSH:
-		if (t == 'w')
-			push(w((int)i->a));
-		else if (t == 'l') {
-			push(l((int)i->a, 1));
-			push(l((int)i->a, 0));
-		} else {
-			q = dreg((int)i->a);
-			put(I_MOVF, q, opnd(M_PUSH, 0, 0, 0));
-			pushed += 8;
-		}
+	case CALL: case CALLI:
+		call(i);
 		return;
-	case PUSHM:
-		k = (u16)i->x;
-		pushed += k;
-		if (k <= 16) {
-			for (k -= 2; k >= 0; k -= 2) {
-				q = ea(i, k);
-				put(I_MOV, q, opnd(M_PUSH, 0, 0, 0));
-			}
-			return;
-		}
-		popped(-k);
-		ocopy(&o, ea(i, 0));
-		copywords(&o, opnd(M_TOP, 0, 0, 0), k);
-		return;
-	case CALL:
-	case CALLI:
-		if (i->op == CALL)
-			ocopy(&o, opnd(M_IMM, (int)i->ms, 0, 0));
-		else
-			ocopy(&o, w((int)i->a));
-		put(I_JSR, &o, NO);
-		popped(i->x - 2 * top);
-		pushed = top = 0;
-		if (t == 'v' || cnt[v] == 0)
-			return;
-		if (t == 'd')
-			put(I_MOVF, R(AC0), to(v, 'd'));
-		else if (t == 'l')
-			fromcall(v);
-		else
-			put(I_MOV, R(R0), to(v, 'w'));
+	case RET: case RETM:
+		result(i);
 		return;
 	case BR:
 		branch(i);
@@ -1190,32 +1253,6 @@ static void item(int n)
 		return;
 	case SW:
 		switch_(i);
-		return;
-	case RET:
-		k = 0;
-		if (t == 'd') {
-			q = d((int)i->a);
-			put(I_MOVF, q, R(AC0));
-			k = 4;
-		} else if (t == 'l') {
-			q = l((int)i->a, 0);
-			put(I_MOV, q, R(R0));
-			q = l((int)i->a, 1);
-			put(I_MOV, q, R(R1));
-			k = 3;
-		} else if (t != 'v') {
-			q = w((int)i->a);
-			put(I_MOV, q, R(R0));
-			k = 1;
-		}
-		mi[put(I_RET, NO, NO)].x = k;
-		return;
-	case RETM:
-		sl[0].size = i->x;	/* emit() makes the area */
-		ocopy(&o, ea(i, 0));
-		copywords(&o, opnd(M_MEM, 0, B_RET, 0), (int)(u16)i->x);
-		put(I_LEA, opnd(M_MEM, 0, B_RET, 0), R(R0));
-		mi[put(I_RET, NO, NO)].x = 1;
 		return;
 	case CW: case CL: case CD: case UNDEF: case NOP:
 		return;

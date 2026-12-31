@@ -168,13 +168,11 @@ static int local(int start, int t)
 	return 1;
 }
 
-/* The variable s (> 0), or the argument at the distance -s - 1. */
-static void promote(int s, int t)
+/* flag[]: the blocks at whose start a variable is alive. work[] is a stack of blocks. */
+static void livestarts(int start)
 {
-	int i, k, b, q, n = 0, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
+	int i, k, b, q, n = 0;
 
-	if (local(start, t))
-		return;
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
 		flag[b] = 0;
@@ -199,7 +197,14 @@ static void promote(int s, int t)
 			}
 		}
 	}
-	/* a PHI at each join behind a definition */
+}
+
+/* flag[]: a PHI at each join behind a definition. The result is their number; args gets the places that they need. */
+static int joins(int *args)
+{
+	int i, k, b, q, n = 0, w, phis = 0;
+
+	*args = 0;
 	for (i = 1; i <= nrpo; i++)
 		if (flag[rpo[i]] & DEF || rpo[i] == 1)
 			work[n++] = rpo[i];
@@ -217,11 +222,23 @@ static void promote(int s, int t)
 join:
 			flag[b] |= JOIN;
 			phis++;
-			args += 2 * bl[b].npred;
+			*args += 2 * bl[b].npred;
 			if (!(flag[b] & DEF))
 				work[n++] = b;
 		}
 	}
+	return phis;
+}
+
+/* The variable s (> 0), or the argument at the distance -s - 1. */
+static void promote(int s, int t)
+{
+	int i, k, b, q, n = 0, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
+
+	if (local(start, t))
+		return;
+	livestarts(start);
+	phis = joins(&args);
 	if (!room(phis + 3) || !poolroom(args))
 		return;		/* the variable stays in the memory */
 	if (s < 0 && (flag[1] & LIVE)) {
