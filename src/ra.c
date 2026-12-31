@@ -265,14 +265,12 @@ static void graph(void)
 
 	findglobals();
 	setsize = (nglobal + 7) / 8;
-	livein = (u8 *)calloc((unsigned)nbl * (setsize ? setsize : 1), 1);
+	livein = (u8 *)work_(nbl, setsize);
 	for (v = 0; v < nv; v++) {
 		row[v] = size;
 		size += (v >> 3) + 1;
 	}
-	matrix = (u8 *)calloc(size, 1);
-	if (matrix == 0 || livein == 0)
-		fatal("no memory");
+	matrix = (u8 *)work_((int)size, 1);
 	while (more && nglobal) {
 		more = 0;
 		for (i = nbl - 1; i > 0; i--) {
@@ -629,50 +627,24 @@ static void rename_(int last)
 		}
 }
 
-static void freeone(char *q)
-{
-	if (q)
-		free(q);
-}
-
-void freera(void)
-{
-	freeone((char *)matrix);
-	freeone((char *)livein);
-	matrix = livein = 0;
-	if (row == 0)
-		return;
-	free((char *)homeof);
-	free((char *)state);
-	free((char *)color);
-	free((char *)moves);
-	free((char *)order);
-	free((char *)global);
-	free((char *)alias_);
-	free((char *)cost);
-	free((char *)degree);
-	free((char *)live);
-	free((char *)row);
-	row = 0;
-}
-
 void allocate(void)
 {
 	int k, n;
+	unsigned mark;
 
-	freera();
 	nhomes = 0;
-	row = (unsigned *)table(MAXV, (int)sizeof(unsigned));
-	live = (u8 *)table(MAXV / 8 + 1, 1);
-	degree = (u16 *)table(MAXV, 2);
-	cost = (u16 *)table(MAXV, 2);
-	alias_ = (u16 *)table(MAXV, 2);
-	global = (u16 *)table(MAXV, 2);
-	order = (u16 *)table(MAXV, 2);
-	moves = (u16 *)table(MAXMI, 2);
-	color = (u8 *)table(MAXV, 1);
-	state = (u8 *)table(MAXV, 1);
-	homeof = (small *)table(MAXV, (int)sizeof(small));
+	row = (unsigned *)work_(MAXV, (int)sizeof(unsigned));
+	live = (u8 *)work_(MAXV / 8 + 1, 1);
+	degree = (u16 *)work_(MAXV, 2);
+	cost = (u16 *)work_(MAXV, 2);
+	alias_ = (u16 *)work_(MAXV, 2);
+	global = (u16 *)work_(MAXV, 2);
+	order = (u16 *)work_(MAXV, 2);
+	moves = (u16 *)work_(MAXMI, 2);
+	color = (u8 *)work_(MAXV, 1);
+	state = (u8 *)work_(MAXV, 1);
+	homeof = (small *)work_(MAXV, (int)sizeof(small));
+	mark = workmark();
 	for (k = 0; ; k++) {
 		if (k > 20)
 			giveup();
@@ -680,12 +652,9 @@ void allocate(void)
 		coalesce();
 		n = colors();
 		rename_(n == 0);
-		free((char *)matrix);
-		free((char *)livein);
-		matrix = livein = 0;
+		workfree(mark);
 		if (n == 0)
 			break;
 		spill();
 	}
-	freera();
 }

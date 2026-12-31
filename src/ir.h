@@ -90,7 +90,11 @@ int newdcon(void);
 void addlast(int b, int i);
 int room(int n);		/* if n more instructions have a place */
 void recycle(void);
-void freeins(void);
+extern int maxpool;
+extern unsigned worksize;
+char *work_(int n, int size);	/* memory for a part of the pass; all bytes are 0 */
+unsigned workmark(void);
+void workfree(unsigned mark);
 int newins(int op, int t);
 int newblk(void);
 void before(int at, int i);

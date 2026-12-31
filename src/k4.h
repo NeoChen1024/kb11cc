@@ -72,8 +72,17 @@ void mdrop(int b, int n);
 struct opnd *opnd(int m, int s, int r, int o);
 void ocopy(struct opnd *to, struct opnd *from);
 
+/* fold.c */
+#define FOLD 4			/* in ins.fl: the instruction that uses this load does it */
+#define LATE 8			/* the store or branch that uses this operation does it */
+extern u16 *def;		/* the instruction of a value that has only one definition */
+extern u16 *goal;		/* the value that gets this one with MV, or 0 */
+extern u8 *cnt, *ndef;		/* uses and definitions */
+struct ins *defof(int v);	/* a NOP if there is more than one definition */
+int single(int v);
+void counts(void);
+void lookahead(int b);
+
 void select_(void);		/* sel.c */
-void freesel(void);
-void freera(void);		/* ra.c */
 void allocate(void);		/* ra.c */
 void emit(char *name);		/* emit.c */

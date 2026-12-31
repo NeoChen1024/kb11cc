@@ -172,6 +172,7 @@ void function(char *name)
 
 int main(int argc, char **argv)
 {
+	worksize = 26700;
 	options(argc, argv);
 	inlining = 1;
 	filter();

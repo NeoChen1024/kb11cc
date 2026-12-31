@@ -19,9 +19,10 @@ int big = 1;
 int maxin = 900, maxbl = 260;
 int maxread = 700;		/* instructions in the input; the rest of the table is for the passes */
 #define MAXSL (150 * big)
-#define MAXPOOL (1800 * big)
+#define MAXPOOL (maxpool * big)
+int maxpool = 1800;		/* k4 has no PHI and needs less */
 #define MAXSYM (200 * big)
-#define MAXPRED (600 * big)
+#define MAXPRED (500 * big)
 #define MAXD (60 * big)
 u16 *stack, *at;		/* two numbers for each block, for one function at a time */
 jmp_buf start;
@@ -43,6 +44,39 @@ char *table(int n, int size)
 	return q;
 }
 
+/*
+ * One large piece of memory for tables that only a part of a pass needs. malloc() of 2.11BSD would leave holes between them
+ * and the tables that stay.
+ */
+unsigned worksize;
+static unsigned worked;
+static char *area;
+
+char *work_(int n, int size)
+{
+	unsigned need = ((unsigned)n * size + 7) & ~7;
+	char *q;
+
+	if (area == 0)
+		area = table((int)worksize, 1);
+	if (worked + need > worksize)
+		giveup();
+	q = area + worked;
+	worked += need;
+	memset(q, 0, (int)need);
+	return q;
+}
+
+unsigned workmark(void)
+{
+	return worked;
+}
+
+void workfree(unsigned mark)	/* all that is newer than the mark */
+{
+	worked = mark;
+}
+
 void options(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "-big") == 0)
@@ -50,6 +84,7 @@ void options(int argc, char **argv)
 	maxin *= big;
 	maxread *= big;
 	maxbl *= big;
+	worksize *= big == 1 ? 1 : big * 4;	/* some tables grow with the square */
 }
 
 void tables(void)
@@ -65,18 +100,11 @@ void tables(void)
 		stack = (u16 *)table(maxbl, (int)sizeof(u16));
 		at = (u16 *)table(maxbl, (int)sizeof(u16));
 	}
-	if (in == 0)
-		in = (struct ins *)table(maxin, (int)sizeof(struct ins));
+	workfree((unsigned)0);
+	in = (struct ins *)work_(maxin, (int)sizeof(struct ins));
 	nin = nbl = nsl = npool = nsyms = ndcon = 1;
 	nval = 0;
 	nfree = 0;
-}
-
-/* The code generator does not need the instructions of docs/ir.md any more. */
-void freeins(void)
-{
-	free((char *)in);
-	in = 0;
 }
 
 /* A new instruction that is in no block. */

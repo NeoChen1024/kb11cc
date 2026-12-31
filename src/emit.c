@@ -617,6 +617,8 @@ int main(int argc, char **argv)
 	maxin = 500;
 	maxread = 490;
 	maxbl = 200;
+	worksize = 19000;
+	maxpool = 1100;
 	options(argc, argv);
 	homes = (struct opnd *)table(MAXHOME, (int)sizeof(struct opnd));
 	filter();

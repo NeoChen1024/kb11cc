@@ -221,7 +221,7 @@ static int rtype;
 
 static void openbody(void)
 {
-	if (text == 0)
+	if (text == 0 && inlining)
 		text = table(MAXTEXT, 1);
 	ntext = nlines = 0;
 	small_ = inlining && kept < MAXKEPT * big;
@@ -292,9 +292,6 @@ static void closebody(char *name)
 	kept += ntext;
 }
 
-/* The memory of the context of the function itself, which goes away behind the last line. */
-static char *room_;
-
 static struct context *newcontext(int nvalues, int nslots, int nlabels)
 {
 	struct context *c = (struct context *)alloc((int)sizeof(struct context));
@@ -303,7 +300,7 @@ static struct context *newcontext(int nvalues, int nslots, int nlabels)
 
 	c->up = cur;
 	n = (nlabels + 1 + (inlining ? nvalues + 1 : 0)) * 2 + (nslots + 1) * (int)sizeof(small);
-	q = cur ? alloc(n) : (room_ = table(n, 1));
+	q = cur ? alloc(n) : work_(n, 1);
 	c->labels = (i16 *)q;
 	q += (nlabels + 1) * 2;
 	if (inlining) {
@@ -443,13 +440,13 @@ void readfunction(char *name)
 {
 	char *op;
 	int n, k, d, b, ended = 0;
+	unsigned mark;
 
 	tables();
 	source = 0;
 	ncalls = 0;
 	cur = 0;
-	if (room_)
-		free(room_);	/* the last function was too large */
+	mark = workmark();
 	cur = newcontext(MAXVALUE, 250, MAXLABEL);
 	openbody();
 	b = newblk();
@@ -558,9 +555,8 @@ void readfunction(char *name)
 		}
 	}
 	closebody(name);
-	free(room_);
-	room_ = 0;
 	cur = 0;
+	workfree(mark);
 	/* a length of 0 is the complete variable: its line can come later */
 	for (n = 1; n < nin; n++)
 		if (in[n].op == CLEAR && in[n].x == 0)

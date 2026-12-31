@@ -27,7 +27,7 @@ SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
     "k2": "ir read text flow ssa opt loop inline write".split(),
     "k3": ["k3", "text"],
-    "k4": "ir read text flow sel ra emit".split(),
+    "k4": "ir read text flow fold sel ra emit".split(),
     "kb11cc": ["kb11cc"],
 }
 
