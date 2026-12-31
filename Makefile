@@ -8,14 +8,18 @@ PYTHON  ?= python3
 export KB11_EXEC KB11_ROOT
 
 K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c
+K2 = src/ir.c src/text.c src/ssa.c src/opt.c src/write.c
 
-all: build/k1 build/k3 build/kb11cc
+all: build/k1 build/k2 build/k3 build/kb11cc
 build/k1: $(K1) src/k1.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K1)
-build/k3: src/k3.c src/port.h
+build/k2: $(K2) src/k2.h src/ir.h src/port.h
 	@mkdir -p $(@D)
-	$(CC) $(STRICT) $(CFLAGS) -o $@ src/k3.c
+	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K2)
+build/k3: src/k3.c src/text.c src/port.h
+	@mkdir -p $(@D)
+	$(CC) $(STRICT) $(CFLAGS) -o $@ src/k3.c src/text.c
 
 build/kb11cc: src/kb11cc.c
 	@mkdir -p $(@D)

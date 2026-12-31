@@ -19,16 +19,24 @@ HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent / "build"
 OUT = BUILD / "tests"
 EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
-HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O1", "-fwrapv", "-fsigned-char"]
-PASSES = ["k1", "k3"]
-SOURCES = {"k1": "lex type dfloat expr gen decl stmt".split(), "k3": ["k3"], "kb11cc": ["kb11cc"]}
+# not -O1: GCC 16.2.1 then forgets the second condition of `b == a && (unsigned char)a == b`
+HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O0", "-fwrapv", "-fsigned-char"]
+PASSES = [("k1", ""), ("k2", "k1"), ("k3", "k1"), ("k3", "k2")]  # and the pass whose output it reads
+LEVELS = ["-O0", "-O"]
+SOURCES = {
+    "k1": "lex type dfloat expr gen decl stmt".split(),
+    "k2": "ir text ssa opt write".split(),
+    "k3": ["k3", "text"],
+    "kb11cc": ["kb11cc"],
+}
 
 
 def run(command, where, **more):
     more.setdefault("stdin", subprocess.DEVNULL if "input" not in more else None)
     if "input" in more:
         del more["stdin"]
-    return subprocess.run([str(c) for c in command], cwd=where, capture_output=True, timeout=600, **more)
+    # exit code 124 is a timeout: no test here needs so long
+    return subprocess.run(["timeout", "20", *(str(c) for c in command)], cwd=where, capture_output=True, **more)
 
 
 def guest(command, where, **more):
@@ -179,10 +187,15 @@ def programs(options):
     def one(file):
         where, oracles = place(file.stem), file.read_text().split("oracle: ")[1].split(".")[0].split(", ")
         shutil.copy(file, where)
-        r = kb11cc(where, "-o", "new", file.name)
-        if r.returncode:
-            return f"kb11cc: {r.stderr.decode()[:500]}"
-        got = result(guest(["./new"], where))
+        got = b""
+        for level in LEVELS:
+            r = kb11cc(where, level, "-o", "new", file.name)
+            if r.returncode:
+                return f"kb11cc {level}: {r.stderr.decode()[:500]}"
+            r = result(guest(["./new"], where))
+            if got and got != r:
+                return f"{level} gives another output than {LEVELS[0]}: {where}"
+            got = r
         for oracle in oracles:
             if oracle == "cc":
                 r, program = guest(["cc", "-o", "old", file.name], where), lambda: guest(["./old"], where)
@@ -206,14 +219,16 @@ def random_programs(options):
     def one(seed):
         where = place(f"random{seed}")
         (where / "r.c").write_text(random_c.program(seed, 8))
-        r = kb11cc(where, "-o", "new", "r.c")
-        if r.returncode:
-            return f"kb11cc: {r.stderr.decode()[:500]}"
         r = run([*HOST, "-o", "host", "r.c"], where)
         if r.returncode:
             return f"host cc: {r.stderr.decode()[:500]}"
-        if result(run(["./host"], where)) != result(guest(["./new"], where)):
-            return f"another output than with the host compiler: {where}"
+        want = result(run(["./host"], where))
+        for level in LEVELS:
+            r = kb11cc(where, level, "-o", "new", "r.c")
+            if r.returncode:
+                return f"kb11cc {level}: {r.stderr.decode()[:500]}"
+            if want != result(guest(["./new"], where)):
+                return f"{level} gives another output than the host compiler: {where}"
         shutil.rmtree(where)
 
     return one, range(options.first, options.first + options.count)
@@ -229,7 +244,7 @@ def native(options):
     for f in (HERE.parent / "src").iterdir():
         shutil.copy(f, where)
     (where / "bin").mkdir()
-    names = [n for names in SOURCES.values() for n in names]
+    names = sorted({n for names in SOURCES.values() for n in names})
     with ThreadPoolExecutor() as pool:
         for n, r in zip(names, pool.map(lambda n: guest(["cc", "-O", "-c", f"{n}.c"], where), names)):
             if r.returncode or b"error" in r.stdout + r.stderr:
@@ -243,13 +258,14 @@ def native(options):
         shutil.copy(f, where)
 
     def one(name):
-        r = kb11cc(where, "-E", "-o", f"{name}.i", f"{name}.c")
-        text = (where / f"{name}.i").read_bytes()
-        for p in PASSES:
-            here, there = run([BUILD / p], where, input=text), guest([f"bin/{p}"], where, input=text)
+        kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
+        for p, before in PASSES:
+            text, out = where / f"{name}.{before}", f"{name}.{p}"
+            with open(text) as f, open(text) as g:
+                here, there = run([BUILD / p], where, stdin=f), guest([f"bin/{p}"], where, stdin=g)
             if here.returncode or there.returncode or here.stdout != there.stdout:
                 return f"{p} for {name}.c: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
-            text = here.stdout
+            (where / out).write_bytes(here.stdout)
 
     return one, [*names, "r", *(f.stem for f in (HERE / "c").glob("*.c"))]
 

@@ -7,132 +7,33 @@
 #include <string.h>
 #include "port.h"
 
+extern char *p;
+int getline_(void);
+int nextlabel(void);
+char *word(void);
+i32 num(void);
+char *alloc(int n);
+void release(void);
+void fatal(char *s);
+char *symbol(char *s, int n);
+
+char *pass = "k3";
+static int floats;		/* the file has floating point */
+
 struct addr {
 	char k;			/* s p v, or g */
 	i16 n;
-	char *s;		/* a symbol in the assembler */
+	char *s;		/* a symbol in the assembler, or 0. With k == 'v' the value n adds to it */
 	i16 off;
 };
 
 struct ins {
-	struct ins *next;
 	char op[4];
 	char t[4];		/* the type, the condition, the kind of a conversion */
 	i16 d, a, b, c;		/* values and labels, in the order of the line */
 	struct addr *m, *m2;
 	i16 *w;			/* the words of a constant */
 };
-
-static char line[300], *p;
-static int lineno;
-static int floats;		/* the file has floating point */
-
-static void fatal(char *s)
-{
-	fprintf(stderr, "k3: line %d: %s: %s\n", lineno, s, line);
-	exit(1);
-}
-
-/* ---- The memory of a function ---- */
-
-#define CHUNK 2000
-struct chunk {
-	struct chunk *next;
-	long used;		/* a long, so that c has the alignment of a pointer */
-	char c[CHUNK];
-};
-static struct chunk *chunks;
-
-static char *alloc(int n)
-{
-	struct chunk *k = chunks;
-
-	n = (n + 7) & ~7;
-	if (k == 0 || k->used + n > CHUNK) {
-		k = (struct chunk *)malloc(sizeof(struct chunk));
-		if (k == 0)
-			fatal("no memory");
-		k->next = chunks;
-		k->used = 0;
-		chunks = k;
-	}
-	k->used += n;
-	memset(k->c + k->used - n, 0, n);
-	return k->c + k->used - n;
-}
-
-static void release(void)
-{
-	struct chunk *k;
-
-	while ((k = chunks) != 0) {
-		chunks = k->next;
-		free((char *)k);
-	}
-}
-
-/* ---- The lines ---- */
-
-static int getline_(void)
-{
-	int c, n = 0;
-
-	while ((c = getchar()) != '\n') {
-		if (c == EOF)
-			return 0;
-		if (n >= (int)sizeof(line) - 1)
-			fatal("a line is too long");
-		line[n++] = c;
-	}
-	line[n] = 0;
-	lineno++;
-	p = line;
-	return 1;
-}
-
-static char *word(void)
-{
-	char *s;
-
-	while (*p == ' ')
-		p++;
-	s = p;
-	while (*p && *p != ' ')
-		p++;
-	if (*p)
-		*p++ = 0;
-	return s;
-}
-
-static i32 num(void)
-{
-	char *s = word();
-	i32 v = 0;
-	int neg = *s == '-';
-
-	if (neg)
-		s++;
-	if (*s < '0' || *s > '9')
-		fatal("this needs a number");
-	while (*s >= '0' && *s <= '9')
-		v = (i32)((u32)v * 10 + (*s++ - '0'));
-	return neg ? (i32)-(u32)v : v;
-}
-
-/* The name in the assembler: _name, or LD5 for .5 */
-static char *symbol(char *s, int n)
-{
-	char *r = alloc(n + 3);
-
-	if (*s == '.') {
-		strcpy(r, "LD");
-		strncat(r, s + 1, n - 1);
-	} else {
-		strcpy(r, "_");
-		strncat(r, s, n);
-	}
-	return r;
-}
 
 static struct addr *addr(void)
 {
@@ -141,7 +42,7 @@ static struct addr *addr(void)
 	int n = 0;
 
 	a->k = *s++;
-	for (q = s; *q && *q != '+' && *q != '-'; q++)
+	for (q = s; *q && *q != '+' && *q != '-' && *q != ':'; q++)
 		n = n * 10 + *q - '0';
 	if (a->k == 'g')
 		a->s = symbol(s, (int)(q - s));
@@ -149,8 +50,14 @@ static struct addr *addr(void)
 		a->off = n;
 	else
 		a->n = n;
-	if (*q)
+	if (*q == '+' || *q == '-')
 		a->off += *q == '-' ? -atoi(q + 1) : atoi(q + 1);
+	while (*q && *q != ':')
+		q++;
+	if (*q) {
+		a->k = 'v';
+		a->n = atoi(q + 2);
+	}
 	return a;
 }
 
@@ -162,6 +69,7 @@ static int frame;
 static i16 *places, *last;	/* of each value, and the number of the item with its last use */
 static char *types;
 static int nvalues;
+static char *fixed;	/* the value keeps its place: it has more than one definition, or a use in another block */
 static i16 spare[3][60];	/* places of 2, 4 and 8 bytes that are free again */
 static int nspare[3];
 
@@ -180,6 +88,8 @@ static void place(int v, int t)
 {
 	int k = kind(t);
 
+	if (fixed[v] && places[v])
+		return;
 	types[v] = t;
 	places[v] = nspare[k] ? spare[k][--nspare[k]] : room(2 << k);
 }
@@ -188,7 +98,7 @@ static void unplace(int v, int now)
 {
 	int k;
 
-	if (v == 0 || last[v] != now)
+	if (v == 0 || last[v] != now || fixed[v])
 		return;
 	last[v] = -1;
 	k = kind(types[v]);
@@ -224,7 +134,9 @@ static void ea(struct addr *a, char *r, int more)
 			printf("%s", a->s);
 		return;
 	case 'v':
-		if (n)
+		if (a->s)
+			printf("%s+%d.(%s)", a->s, n, r);
+		else if (n)
 			printf("%d.(%s)", n, r);
 		else
 			printf("(%s)", r);
@@ -260,7 +172,9 @@ static void loadaddr(struct addr *a, char *to)
 		ea(a, to, 0);
 		printf(",%s\n", to);
 	} else if (a->k == 'v') {
-		if (a->off)
+		if (a->s)
+			printf("add\t$%s+%d.,%s\n", a->s, a->off, to);
+		else if (a->off)
 			printf("add\t$%d.,%s\n", a->off, to);
 	} else
 		printf("mov\tr5,%s\nadd\t$%d.,%s\n", to, a->k == 's' ? a->off - slots[a->n] : a->off + 4, to);
@@ -471,15 +385,15 @@ static void branch(struct ins *i)
 	static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos", "jhi", "jhis"};
 	static int not[] = {1, 0, 5, 4, 3, 2, 9, 8, 7, 6}, swap[] = {0, 1, 4, 5, 2, 3, 8, 9, 6, 7}, low[] = {0, 1, 6, 7, 8, 9, 6, 7, 8, 9};
 	int k, a = i->d, b = i->a, yes = i->b, no = i->c;
-	struct ins *n = i->next;
+	int n = nextlabel();
 
 	for (k = 0; strcmp(names[k], (char *)i->w); k++)
 		if (k == 9)
 			fatal("a condition");
-	if (n && n->op[0] == ':' && n->d == yes) {
+	if (n && n == yes) {
 		k = not[k];
 		yes = no;
-		no = n->d;
+		no = n;
 	}
 	if (i->t[0] == 'd') {
 		op1("movf", a, 0, "r0");
@@ -504,7 +418,7 @@ static void branch(struct ins *i)
 		}
 		jump(jumps[k], yes);
 	}
-	if (!(n && n->op[0] == ':' && n->d == no))
+	if (n != no)
 		jump("jbr", no);
 }
 
@@ -558,6 +472,20 @@ static void item(struct ins *i)
 			putchar('\n');
 		}
 		return;
+	case 'm' << 8 | 'v':
+		op1(t == 'd' ? "movf" : "mov", i->a, 0, "r0");
+		op2(t == 'd' ? "movf" : "mov", "r0", i->d, 0);
+		if (t == 'l') {
+			op1("mov", i->a, 2, "r0");
+			op2("mov", "r0", i->d, 2);
+		}
+		return;
+	case 'w' << 8 | 'm':
+		op1("mov", i->a, 0, "r0");
+		op1("mul", i->b, 0, "r0");
+		op2("mov", "r0", i->d, 0);
+		op2("mov", "r1", i->d, 2);
+		return;
 	case 'l' << 8 | 'a':
 		loadaddr(i->m, "r0");
 		op2("mov", "r0", i->d, 0);
@@ -599,7 +527,7 @@ static void item(struct ins *i)
 		branch(i);
 		return;
 	case 'j' << 8 | 'p':
-		if (!(i->next && i->next->op[0] == ':' && i->next->d == i->d))
+		if (nextlabel() != i->d)
 			jump("jbr", i->d);
 		return;
 	case 's' << 8 | 'w':
@@ -737,7 +665,7 @@ static struct ins *read_(char *op)
 		i->d = (i16)num();
 		i->a = (i16)num();
 		i->b = (i16)num();
-		i->w = i->b ? (i16 *)calloc((unsigned)i->b, 2 * sizeof(i16)) : 0;
+		i->w = i->b ? (i16 *)alloc(i->b * 2 * (int)sizeof(i16)) : 0;
 		for (k = 0; k < i->b; k++) {
 			if (!getline_())
 				fatal("the end");
@@ -771,10 +699,16 @@ static struct ins *read_(char *op)
 	return i;
 }
 
+static i16 *defblock;		/* the number of its block, for each value */
+static int block;
+
 static void use(int v, int now)
 {
-	if (v > 0 && v <= nvalues)
+	if (v > 0 && v <= nvalues) {
 		last[v] = now;
+		if (defblock[v] != block)
+			fixed[v] = 1;
+	}
 }
 
 /* The values that an item uses: calls f for each one. */
@@ -831,13 +765,38 @@ static int defines(struct ins *i)
 	return i->op[0] == 'S' ? 0 : i->t[0];
 }
 
+static u16 sizes[MAXSLOT];
+static long start;		/* of the function in the input */
+
+static void again(void)
+{
+	if (start < 0 || fseek(stdin, start, 0) < 0)
+		fatal("the input must be a file");
+}
+
+/* The next instruction, or 0 at the end. The one before it is not there any more. */
+static struct ins *nextins(void)
+{
+	char *op;
+
+	do {
+		release();
+		if (!getline_())
+			fatal("a function without an end");
+		op = word();
+	} while (op[0] == 'l' && op[1] == 0);
+	return op[0] == 'E' ? 0 : read_(op);
+}
+
+/* It reads the function three times, so that a function of any size has a place in the memory. */
 static void function(char *name)
 {
-	struct ins *head = 0, **end = &head, *i;
-	static u16 sizes[MAXSLOT];
-	char *op, *sym = symbol(name, (int)strlen(name));
+	struct ins *i;
+	char *op;
 	int n, k, dead = 0;
 
+	start = ftell(stdin);
+	printf(".text\n.even\n%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", symbol(name, (int)strlen(name)), ++number);
 	frame = nvalues = 0;
 	nspare[0] = nspare[1] = nspare[2] = 0;
 	base = highest;
@@ -858,29 +817,38 @@ static void function(char *name)
 		i = read_(op);
 		if (i->op[0] == ':' && base + i->d > highest)
 			highest = base + i->d;
-		if (i->op[0] == 'm' && i->op[1] == 'z' && i->d == 0)
-			i->d = -1;
 		if (defines(i)) {
 			if (i->d > nvalues)
 				nvalues = i->d;
 			if (defines(i) == 'd')
 				floats = 1;
 		}
-		*end = i;
-		end = &i->next;
+		release();
 	}
 	places = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
 	last = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
 	types = (char *)calloc((unsigned)nvalues + 1, 1);
-	if (places == 0 || last == 0 || types == 0)
+	fixed = (char *)calloc((unsigned)nvalues + 1, 1);
+	defblock = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
+	if (places == 0 || last == 0 || types == 0 || fixed == 0 || defblock == 0)
 		fatal("no memory");
-	for (n = 1, i = head; i; i = i->next, n++)
+	again();
+	block = 1;
+	for (n = 1; (i = nextins()) != 0; n++) {
+		if (i->op[0] == ':')
+			block++;
 		uses(i, use, n);
-	printf(".text\n.even\n%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", sym, ++number);
-	for (n = 1, i = head; i; i = i->next, n++) {
+		if (defines(i)) {
+			if (defblock[i->d])
+				fixed[i->d] = 1;
+			defblock[i->d] = block;
+		}
+	}
+	again();
+	for (n = 1; (i = nextins()) != 0; n++) {
 		if (i->op[0] == ':')
 			dead = 0;
-		if (i->op[0] == 'm' && i->op[1] == 'z' && i->d == -1)
+		if (i->op[0] == 'm' && i->op[1] == 'z' && i->d == 0)
 			i->d = sizes[i->m->n];
 		if (dead)
 			continue;
@@ -901,8 +869,11 @@ static void function(char *name)
 	free((char *)places);
 	free((char *)last);
 	free(types);
-	release();
+	free(fixed);
+	free((char *)defblock);
 }
+
+/* ---- The file ---- */
 
 int main(void)
 {
@@ -949,6 +920,11 @@ int main(void)
 			break;
 		case 'F':
 			function(word());
+			break;
+		case 'T':		/* a function that k4 has finished */
+			floats |= *word() == '1';
+			while (getline_() && (p[0] != 'E' || p[1]))
+				puts(p);
 			break;
 		default:
 			fatal("a wrong line");
