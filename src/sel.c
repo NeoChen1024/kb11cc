@@ -874,7 +874,7 @@ static void branch(struct ins *i)
 			if (x->k == CW_)
 				k = nosign(k);
 		} else if (x->op == LOAD && x->fl & FOLD && x->t != 'w') {
-			compareset(ea(x, 0), y->op == CW ? N(y->mo & 0377) : ea(y, 0), 1);
+			compareset(ea(x, 0), y->op == CW ? N(y->mo & 0377) : y->fl & FOLD ? ea(y, 0) : w((int)i->b), 1);
 			if (x->t == 'u')
 				k = nosign(k);
 		} else if (y->op == CW && (r = counting(i, y->mo)) >= 0)
@@ -882,6 +882,9 @@ static void branch(struct ins *i)
 		else {
 			q = w((int)i->a);
 			compareset(q, w((int)i->b), 0);
+			/* pairs() needs to know that nothing uses the value behind its test, and that it was in the memory */
+			if (x->op == LOAD && x->t == 'b' && cnt[i->a] == 2 && mi[mlast[cb]].op == I_TST)
+				mi[mlast[cb]].x = 1;
 		}
 	} else if (i->t == 'l') {
 		if (y->op == CL && y->mo == 0 && y->x == 0 && (k == LT || k == GE))

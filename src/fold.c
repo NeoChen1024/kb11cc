@@ -207,6 +207,7 @@ static int isbyteload(int v, int n)
 static void test(int n)
 {
 	struct ins *i = &in[n], *x = defof((int)i->a), *y = defof((int)i->b);
+	int k;
 
 	if (i->t != 'w')
 		return;
@@ -214,9 +215,18 @@ static void test(int n)
 		fold((int)def[i->a], n);
 		return;
 	}
-	if (isbyteload((int)i->a, n) && isbyteload((int)i->b, n) && x->t == y->t) {
-		fold((int)def[i->a], n);
-		fold((int)def[i->b], n);
+	if (x->op == LOAD && y->op == LOAD && x->t == y->t && x->t != 'w') {
+		k = i->a;
+		if (i->k <= NE && !isbyteload(k, n)) {
+			i->a = i->b;
+			i->b = k;
+		}
+		/* the other one can stay in a register: its low byte is sufficient */
+		if (isbyteload((int)i->a, n)) {
+			fold((int)def[i->a], n);
+			if (isbyteload((int)i->b, n))
+				fold((int)def[i->b], n);
+		}
 		return;
 	}
 	if (i->mb || y->op != CW || !single((int)i->a) || x->blk != i->blk || !still((int)def[i->a], n))

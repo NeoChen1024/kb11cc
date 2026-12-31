@@ -128,10 +128,15 @@ void error(char *text, char *arg)
 		exit(1);
 }
 
+void warn(char *text, char *arg)
+{
+	fprintf(stderr, "warning: %s:%d: %s%s\n", file, line, text, arg ? arg : "");
+}
+
 void only(char *text, char *arg)
 {
 	if (traditional)
-		fprintf(stderr, "warning: %s:%d: %s%s\n", file, line, text, arg ? arg : "");
+		warn(text, arg);
 	else
 		error(text, arg);
 }

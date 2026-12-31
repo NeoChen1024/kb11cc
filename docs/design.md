@@ -195,6 +195,10 @@ What the optimizer and the code generator do:
 4. Small functions of the same file go into their callers. The caller has a budget for those that are larger than their call.
 5. Loops: constant expressions move out, products of the counter become sums, and a pointer does the last test.
 6. Arithmetic with `long`: 16 bits where they are sufficient, and `mul` for a product of two words.
+7. Characters: `while (*p++ = *q++)` is `movb (r1)+,(r0)+` and a jump, and a comparison with a character in the memory is `cmpb`.
+
+`p + 1 - 1` is not `p` if `p` is the variable of a loop and the subtraction is behind the loop, as in
+`while (*p++) ; return p - 1;`. Else the loop needs two registers for the two values.
 
 What is not there: global variables and members of structures stay in the memory in a loop. The compiler does not use the rule
 of C89 that pointers to different types have different targets, because the C of 2.11BSD has no such rule.
@@ -209,6 +213,9 @@ clocks of a loop.
 - `C` has its own renaming, so `ADC` and `SBC` behind an addition cost little.
 - A change of the mode of the FP11 costs time. The code keeps one mode as long as possible.
 - `rts pc` must belong to a `jsr pc`, or the prediction of the return is wrong.
+- The place of the code changes its speed: the same loop of `grep` had 1.47 and 1.32 instructions for each clock in two links
+  **[measured]** (2026-12-31, `neokb11-exec --detail`). So the clocks of one program are no evidence for a small change.
+  Look at the instructions, and at the mean of some programs.
 
 ## To find out
 

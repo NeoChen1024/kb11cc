@@ -441,6 +441,22 @@ static void branch(int n)
 }
 
 /* Folds a constant distance or a symbol into the address of n. */
+/*
+ * If x is `p + c`, for example the next value of the variable p of a loop, and the block b is another one: p must not be alive
+ * there because of `p + c - c`, as in `while (*p++) ; return p - 1;`.
+ */
+static int nextvalue(struct ins *x, int b)
+{
+	struct ins *p = &in[x->a];
+	int k;
+
+	if (p->op == PHI && (int)x->blk != b)
+		for (k = 0; k < p->mo; k++)
+			if (dominates((int)p->blk, (int)pool[p->x + 2 * k]))
+				return 1;
+	return 0;
+}
+
 static void address(int n)
 {
 	struct ins *i, *x;
@@ -457,6 +473,8 @@ static void address(int n)
 				i->ms = x->ms;
 			i->mo += x->mo;
 		} else if (x->op == ADD && isc((int)x->b)) {
+			if (nextvalue(x, (int)i->blk))
+				return;
 			i->mo += in[x->b].mo;
 			i->mb = x->a;
 		} else if (x->op == ADD && i->ms == 0 && in[x->b].op == LA && in[x->b].mk == 'g') {
@@ -740,7 +758,7 @@ static int wordby(int n, int c)		/* with a constant */
 			i->mo = x->mo + c;
 			return 0;
 		}
-		if (x->op == ADD && isc((int)x->b)) {
+		if (x->op == ADD && isc((int)x->b) && !nextvalue(x, (int)i->blk)) {
 			i->a = x->a;
 			k = constbefore(n, c + in[x->b].mo);
 			in[n].b = k;

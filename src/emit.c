@@ -353,6 +353,15 @@ static void pairs(int b)
 			} else if (mi[m].op != I_JMP)
 				break;
 		p_ = &mi[i->prev];
+		/* `movb x,r; movb r,y; tst r` without another use of r is `movb x,y` */
+		k = p_->prev;
+		if (i->x && k && i->d.m == M_REG && p_->op == I_MOVB && same(&p_->s, &i->d) && mi[k].op == I_MOVB && same(&mi[k].d, &i->d) &&
+		    q == 0) {
+			ocopy(&p_->s, &mi[k].s);
+			mdrop(b, k);
+			mdrop(b, n);
+			continue;
+		}
 		if (i->prev == 0 || !(prop[p_->op] & P_CC) || p_->op == I_MOVB && p_->d.m != M_REG)
 			continue;
 		if (!(same(&p_->d, &i->d) || p_->op == I_MOV && same(&p_->s, &i->d)) || p_->d.m == M_PUSH || i->d.m == M_INC || i->d.m == M_DEC)

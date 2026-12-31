@@ -154,12 +154,12 @@ struct node *convert(struct node *n, struct type *t, char *where)
 	if (t->k == K_PTR && n->t->k == K_PTR) {
 		if (n->t->to->k != K_VOID && t->to->k != K_VOID && !same(plain(n->t->to), plain(t->to)) &&
 		    !(isint(n->t->to) && isint(t->to) && (n->t->to->k | 1) == (t->to->k | 1)))
-			fprintf(stderr, "warning: another type of pointer in %s\n", where);
+			warn("another type of pointer in ", where);
 		return cast(n, t);
 	}
 	if (t->k == K_PTR && isint(n->t) || isint(t) && n->t->k == K_PTR) {
 		if (!isnull(n))
-			fprintf(stderr, "warning: a pointer and an integer in %s\n", where);
+			warn("a pointer and an integer in ", where);
 		return cast(n, t);
 	}
 	error("a wrong type in ", where);
@@ -310,7 +310,7 @@ struct node *binary(int op, struct node *l, struct node *r)
 	if (op >= O_EQ && op <= O_GE) {
 		if (l->t->k == K_PTR || r->t->k == K_PTR) {
 			if (l->t->k != r->t->k && !isnull(l) && !isnull(r))
-				fprintf(stderr, "warning: a comparison of a pointer and an integer\n");
+				warn("a comparison of a pointer and an integer", (char *)0);
 			t = l->t->k == K_PTR ? l->t : r->t;
 		} else
 			t = common(l->t, r->t);
@@ -749,7 +749,7 @@ struct node *conditional(void)
 	else if (l->t->k == K_VOID || r->t->k == K_VOID)
 		t = &tvoid;
 	else if (l->t->k == K_PTR && isint(r->t) || isint(l->t) && r->t->k == K_PTR) {
-		fprintf(stderr, "warning: a pointer and an integer at the two sides of :\n");
+		warn("a pointer and an integer at the two sides of :", (char *)0);
 		t = l->t->k == K_PTR ? l->t : r->t;
 	} else {
 		if (!same(l->t, r->t))
