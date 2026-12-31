@@ -86,3 +86,9 @@ foo ( ) foo
 x
 #define fcall(a) a+fcall
 fcall(1)(2)(3)
+foo // a comment before the arguments
+() foo // two (
+// of them
+/* and */ ()
+foo // no arguments
+x

@@ -5,6 +5,7 @@
  */
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #include "kcpp.h"
 
 #define HEADS 256
@@ -558,10 +559,12 @@ static int paren(u8 **name)
 {
 	struct source *s = src;
 	u8 *p = ip, *t;
-	int lines = 0, n;
+	int lines = 0, n, line = 0;	/* line: in a comment up to the end of the line */
 
 	for (;;) {
-		if (*p == ' ' || *p == '\t' || *p == EDGE && !s->isfile || *p == '\f' || *p == '\r')
+		if (line && *p && *p != '\n')
+			p++;
+		else if (*p == ' ' || *p == '\t' || *p == EDGE && !s->isfile || *p == '\f' || *p == '\r')
 			p++;
 		else if (*p == 0 && !s->isfile) {
 			if (s->stop)
@@ -571,7 +574,10 @@ static int paren(u8 **name)
 		} else if (s->isfile && *p == '\\' && p[1] == '\n') {
 			lines++;
 			p += 2;
-		} else if (s->isfile && *p == '\n') {
+		} else if (s->isfile && *p == '/' && p[1] == '/')
+			line = 1;
+		else if (s->isfile && *p == '\n') {
+			line = 0;
 			lines++;
 			p++;
 			if (*p == 0 && p == s->safe) {
@@ -901,12 +907,10 @@ static void special(struct macro *m)
 	static int counter;
 	static char when[26];
 	char *s;
-	extern long time();
-	extern char *ctime();
-	long now;
+	time_t now;
 
 	if (when[0] == 0) {
-		now = time((long *)0);
+		time(&now);
 		strncpy(when, ctime(&now), 25);
 	}
 	room(30);

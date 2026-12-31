@@ -309,11 +309,9 @@ void d_div(u16 *x, u16 *y, u16 *r)
 	static u16 a[N], b[N], q[N];
 	int e = unpack(x, a) - unpack(y, b);
 
-	if (top(b) == 0) {
+	if (top(b) == 0)
 		error("a division by 0", (char *)0);
-		return;
-	}
-	if (top(a) == 0) {
+	if (top(a) == 0 || top(b) == 0) {
 		r[0] = r[1] = r[2] = r[3] = 0;
 		return;
 	}

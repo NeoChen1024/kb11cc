@@ -71,8 +71,10 @@ extern struct header head;
 extern char membername[256];
 extern i32 inside;			/* the length of the header of the member */
 extern char *filename;
-extern char *dirs[25];
+#define MAXDIR 25
+extern char *dirs[MAXDIR];
 extern int ndirs;
+void adddir(char *s);
 
 /* ---- The symbols ---- */
 

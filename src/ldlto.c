@@ -92,11 +92,13 @@ static int run(char **args, char *input, char *output)
 	if (pid == 0) {
 		if (input) {
 			close(0);
-			open(input, 0);
+			if (open(input, 0) != 0)
+				_exit(127);
 		}
 		if (output) {
 			close(1);
-			open(output, 1 | O_CREAT | O_TRUNC, 0666);
+			if (open(output, 1 | O_CREAT | O_TRUNC, 0666) != 1)
+				_exit(127);
 		}
 		execvp(args[0], args);
 		_exit(127);
@@ -210,9 +212,7 @@ char **lto(int argc, char **argv)
 		}
 		if (s[1] == 'l')
 			forms[i] = hasform(s);
-		if (s[1] == 'l' || s[1] == 'L')
-			continue;
-		while (*++s)
+		while (*++s && *s != 'l' && *s != 'L')
 			if (*s == 'r')
 				return argv;
 			else if (*s == 'Z')
@@ -246,8 +246,10 @@ char **lto(int argc, char **argv)
 		args[i + 1] = argv[i];
 	filename = 0;
 	k = run(args, (char *)0, (char *)0);
-	if (k == 2)
+	if (k == 2) {
+		prefix[0] = 0;
 		return argv;		/* the program is too large for its tables */
+	}
 	f = open(temporary(-1, "p"), 0);
 	if (k || f < 0) {
 		if (f >= 0)
@@ -277,9 +279,9 @@ char **lto(int argc, char **argv)
 		if (forms[i])
 			continue;
 		args[n++] = s;
-		if (*s != '-' || s[1] == 'l' || s[1] == 'L')
+		if (*s != '-')
 			continue;
-		while (*++s)
+		while (*++s && *s != 'l' && *s != 'L')
 			if (*s == 'Z')
 				ov = ++last;
 			else if (*s == 'Y')

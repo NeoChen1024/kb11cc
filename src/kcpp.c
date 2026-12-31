@@ -424,7 +424,8 @@ static void primary(struct number *r)
 			k = c <= '9' ? c - '0' : (c | 040) - 'a' + 10;
 			if (k >= base)
 				break;
-			if ((u32)r->n >> 28 && base == 16 || (u32)r->n >> 29 && base == 8)
+			if ((u32)r->n >> 28 && base == 16 || (u32)r->n >> 29 && base == 8 ||
+			    base == 10 && ((u32)r->n > 429496729L || (u32)r->n == 429496729L && k > 5))
 				warn("#if: a number is too large", (char *)0);
 			r->n = (u32)r->n * base + k;
 		}
@@ -969,6 +970,10 @@ static void usage(void)
 	fatal("usage: kcpp [-ACEMPt] [-dM] [-D NAME[=TEXT]] [-U NAME] [-I DIRECTORY] [-S DIRECTORY] [-i FILE] [FILE [OUTPUT]]", (char *)0);
 }
 
+#define MAXEARLY 10
+static char *early[MAXEARLY];	/* the files of -i */
+static int nearly;
+
 int main(int argc, char **argv)
 {
 	int i, k, n = 0, fd, system;
@@ -1015,6 +1020,11 @@ int main(int argc, char **argv)
 						option(t);
 					else if (*s == 'U' && k == 2)
 						undefine((u8 *)t, (int)strlen(t));
+					else if (*s == 'i' && k == 2) {
+						if (nearly == MAXEARLY || strlen(t) > sizeof path - 2)
+							usage();
+						early[nearly++] = t;
+					}
 					break;
 				}
 				if (*s == 'd') {
@@ -1060,17 +1070,15 @@ int main(int argc, char **argv)
 	outline = 1;
 	openfile(names[0], fd, -1);
 	/* -i, the last one first */
-	for (i = argc; --i > 0; )
-		if (argv[i][0] == '-' && argv[i][1] == 'i') {
-			t = argv[i][2] ? argv[i] + 2 : argv[i + 1];
-			path[0] = '"';
-			strcpy(path + 1, t);
-			t = copy(path);
-			fd = search(t, path, &system);
-			if (fd < 0)
-				fatal("no such file", t + 1);
-			openfile(copy(path), fd, system);
-		}
+	while (nearly) {
+		path[0] = '"';
+		strcpy(path + 1, early[--nearly]);
+		t = copy(path);
+		fd = search(t, path, &system);
+		if (fd < 0)
+			fatal("no such file", t + 1);
+		openfile(copy(path), fd, system);
+	}
 	scan();
 	flush();
 	if (macros)

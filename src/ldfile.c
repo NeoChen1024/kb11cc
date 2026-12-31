@@ -10,7 +10,7 @@ struct header head;
 char membername[256];
 i32 inside;
 char *filename;
-char *dirs[25];
+char *dirs[MAXDIR];
 int ndirs;
 
 static int fd;
@@ -261,6 +261,13 @@ i32 irplace(i32 at, i32 size, i32 *len)		/* header() has read the object */
 /* The places of libraries. On another computer, those of 2.11BSD are in KB11_ROOT. */
 static char *places[] = {"/lib", "/usr/lib", "/usr/local/lib"};
 
+void adddir(char *s)
+{
+	if (ndirs == MAXDIR)
+		error(FATAL, "-L: too many directories");
+	dirs[ndirs++] = s;
+}
+
 void defaultdirs(void)
 {
 	int k;
@@ -271,11 +278,13 @@ void defaultdirs(void)
 #ifndef pdp11
 		if (getenv("KB11_ROOT")) {
 			s = malloc(strlen(getenv("KB11_ROOT")) + 20);
+			if (s == 0)
+				error(FATAL, "no memory");
 			strcpy(s, getenv("KB11_ROOT"));
 			strcat(s, places[k]);
 		}
 #endif
-		dirs[ndirs++] = s;
+		adddir(s);
 	}
 }
 

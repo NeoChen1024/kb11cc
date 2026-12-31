@@ -324,7 +324,7 @@ static int number(void)
 	}
 	limit = (u32)0xffffffffL / base;
 	for (; digit(s[i]) < base; i++) {
-		if (v > limit)
+		if (v > limit || v == limit && digit(s[i]) > (base == 10 ? 5 : base - 1))
 			big = 1;
 		v = v * base + digit(s[i]);
 	}

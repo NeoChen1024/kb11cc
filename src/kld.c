@@ -650,9 +650,7 @@ int main(int argc, char **argv)
 		if (argv[k][0] == '-' && argv[k][1] == 'L') {
 			if (argv[k][2] == 0)
 				error(FATAL, "-L: pathname missing");
-			if (ndirs == 22)
-				error(FATAL, "-L: too many directories");
-			dirs[ndirs++] = argv[k] + 2;
+			adddir(argv[k] + 2);
 		}
 	defaultdirs();
 	argv = lto(argc, argv);

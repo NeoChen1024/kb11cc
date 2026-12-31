@@ -222,6 +222,9 @@ def constants(options):
 # ---- Wrong programs ----
 
 WRONG = """int f(void) { return x; }
+unsigned long a = 4294967297;
+unsigned long a = 0x100000001;
+long a = 040000000001;
 int f(void) { int a; int a; }
 int a[3] = { 1, 2, 3, 4 };
 int f(int a, int b); int g(void) { return f(1); }

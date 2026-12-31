@@ -28,7 +28,7 @@ build/k2: $(K2) src/k2.h src/ir.h src/read.h src/irin.h src/irfile.h src/port.h
 build/k4: $(K4) src/k4.h src/ir.h src/read.h src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K4)
-build/k3: $(K3) src/irin.h src/irfile.h src/port.h
+build/k3: $(K3) src/ir.h src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K3)
 

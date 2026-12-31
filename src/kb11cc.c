@@ -56,7 +56,7 @@ static void stop(int s)
 {
 	(void)s;
 	clean();
-	exit(1);
+	_exit(1);
 }
 
 static void fatal(char *text, char *what)
@@ -84,7 +84,6 @@ static void add(char *s)
 	arg[nargs++] = s;
 }
 
-/* A program of 2.11BSD. */
 /* Runs the command with its standard input and output. The result is 0 if it is right. */
 static int run(char *in, char *output)
 {
@@ -99,8 +98,12 @@ static int run(char *in, char *output)
 	fflush(stdout);
 	pid = fork();
 	if (pid == 0) {
-		if (in && freopen(in, "r", stdin) == 0 || output && freopen(output, "w", stdout) == 0) {
-			perror(in ? in : output);
+		if (in && freopen(in, "r", stdin) == 0) {
+			perror(in);
+			_exit(1);
+		}
+		if (output && freopen(output, "w", stdout) == 0) {
+			perror(output);
 			_exit(1);
 		}
 		execvp(arg[0], arg);
@@ -287,6 +290,8 @@ int main(int argc, char **argv)
 	s = strrchr(argv[0], '/');
 	old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
 	argv = options(&argc, argv);
+	if (argc > MAXARG)
+		fatal("too many arguments", "");
 	for (i = 1; i < argc; i++) {
 		s = argv[i];
 		if (*s != '-') {
@@ -320,6 +325,12 @@ int main(int argc, char **argv)
 			last = s[1] == 'M' ? 'E' : 'P';
 			/* and for kcpp */
 		case 'C': case 'D': case 'I': case 'U':
+			if (s[2] == 0 && s[1] != 'C' && s[1] != 'M' && s[1] != 'P') {
+				/* its text is the next argument */
+				if (++i >= argc)
+					fatal("a text is missing behind ", s);
+				s = join(s, argv[i]);
+			}
 			defs[nd++] = s;
 			break;
 		case 'B':

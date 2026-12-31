@@ -934,9 +934,11 @@ static void branch(struct ins *i)
 		if (y->op == CD && (dcon[y->x][0] & 077600) == 0)
 			one(I_TSTF, d((int)i->a));
 		else {
+			struct opnd *p = d((int)i->a);
+
 			q = d((int)i->b);
-			if (q->m == M_REG && d((int)i->a)->m != M_REG)
-				put(I_CMPF, d((int)i->a), q);
+			if (q->m == M_REG && p->m != M_REG)
+				put(I_CMPF, p, q);
 			else {
 				q = dreg((int)i->a);
 				put(I_CMPF, d((int)i->b), q);

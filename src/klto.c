@@ -476,7 +476,7 @@ static void visitall(void)
 /* The number of a symbol that the program needs and nothing has yet, or 0. */
 static int missing(char *symbol)
 {
-	int n = known(ofsymbol(symbol), -1);
+	int n = known(cutname(ofsymbol(symbol)), -1);
 
 	return n && (def[n].flags & (NEEDED | DEFINED)) == NEEDED ? n : 0;
 }
@@ -529,7 +529,7 @@ static int search(int l)
 		def[look(" fltused", -1)].flags |= NEEDED;
 	if (openfile(libs[l], 0) != 1)
 		return 0;
-	if (contents() == 0) {
+	if (contents() != 1) {		/* no table, or an old one */
 		for (at = 8; member(at); at += nextmember()) {
 			if (!header(at + inside))
 				continue;
@@ -892,7 +892,7 @@ int main(int argc, char **argv)
 	filename = 0;
 	for (i = 2; i < argc; i++)
 		if (argv[i][0] == '-' && argv[i][1] == 'L')
-			dirs[ndirs++] = argv[i] + 2;
+			adddir(argv[i] + 2);
 	defaultdirs();
 	for (i = 2; i < argc; i++) {
 		s = argv[i];
@@ -902,9 +902,10 @@ int main(int argc, char **argv)
 				if (*s == 'o' || *s == 'D')
 					i++;
 				else if (*s == 'u' || *s == 'e') {
-					if (++i == argc)
+					if (++i >= argc)
 						break;
-					n = look(argv[i] + (argv[i][0] == '_'), -1);
+					strncpy(cur.name, argv[i], MAXNAME);
+					n = look(ofsymbol(cur.name), -1);
 					def[n].flags |= NEEDED | NATIVE;
 				} else if (*s == 'Z')
 					ov = ++last;
