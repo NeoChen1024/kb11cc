@@ -114,7 +114,8 @@ The speed is against `cc -O`:
 ### Not built
 
 - `r5` as one more register for variables.
-- A caller that knows which registers a private function changes, and keeps values in the others.
+- A caller that knows which registers a private function changes, and keeps values in the others. All instructions that save and
+  restore registers are 4 % to 9 % of those of the passes of `kb11cc` **[measured]**, so the gain is less than this.
 - Each string one time in the program.
 
 ### Overlays
@@ -129,13 +130,21 @@ their number: few calls between overlays, and 8 KiB for each one.
 | 1 | Built: `kld` with all functions of `ld`: the formats 0407, 0410, 0411, 0430 and 0431, `-r`, libraries, overlays. It runs on both computers | Each program and object of 2.11BSD is the same as from `ld`, byte for byte |
 | 2 | Built: `-lto`, no code for functions that the program does not reach. `libc` and `libm` with the second form | The programs give the same output. `csh`, `ex` and the other programs with overlays fit |
 | 3 | Built: private functions | The programs of [`design.md`](design.md) are faster than with `-priv` |
-| 4 | Functions of other files in the place of their calls | As step 3 |
-| 5 | Overlays that `kld` divides itself, also for the kernel | Fewer calls of `ovhndlr` |
+| 4 | Overlays that `kld` divides itself, also for the kernel | Fewer calls of `ovhndlr` |
 
 `kb11cc` takes the place of `cc` in the system next, because all programs fit now.
 
-These are not worth the work now: equal ends of different functions (0.9 % of the text), and the front end together with the
-preprocessor in one program (43 KB and 30 KB of text, and a program has 64 KiB).
+These are not worth the work:
+
+- **Equal ends of different functions.** They are 0.9 % of the text.
+- **The front end together with the preprocessor in one program.** They have 43 KB and 30 KB of text, and a program has 64 KiB.
+- **Functions of other units in the place of their calls.** Copies of the small functions of other units, for `k2`, change the
+  instructions of the four passes of `kb11cc` by -3 % to +1 %, and the text is 4 % larger **[measured]** (2026-12-31). With
+  higher limits for `k2`, two of them have up to 42 % more instructions: a large function has too few registers and is divided
+  into pieces.
+- **A function with only one call in the place of this call.** 15 % to 38 % of the functions of 11 programs have only one
+  call. But these calls
+  need at most 0.2 % of the clocks of the passes, without those of functions that are too large for it **[measured]**.
 
 ## The preprocessor
 
