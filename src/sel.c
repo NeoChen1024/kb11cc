@@ -349,7 +349,11 @@ static void shift(struct ins *i)
 		else
 			put(I_ASH, N(c), &a);
 	} else if (i->op == SHR) {
-		if (c <= 3)
+		if (c == 15) {
+			/* the sign: a copy that is not necessary goes away */
+			mdrop(cb, (int)mlast[cb]);
+			put(I_EXT, q, &a);
+		} else if (c <= 3)
 			for (k = 0; k < c; k++)
 				one(I_ASR, &a);
 		else
@@ -540,6 +544,11 @@ static void shiftl(struct ins *i)
 		return;
 	}
 	if (c >= 16) {
+		if (c == 31 && i->op == SHR) {
+			put(I_EXT, l(a, 0), &hi);
+			put(I_MOV, &hi, &lo);
+			return;
+		}
 		put(I_MOV, l(a, 0), &lo);
 		if (i->op == SHR)
 			put(I_EXT, &lo, &hi);

@@ -90,6 +90,15 @@ static int constbefore(int n, int c)
 	return k;
 }
 
+static int constof(int n, int t, i32 c)		/* a word or a long */
+{
+	int k = constbefore(n, (int)(i16)c);
+
+	if (t == 'l')
+		tol(k, c);
+	return k;
+}
+
 static int compare(int k, u32 a, u32 b, i32 s, i32 t)
 {
 	switch (k) {
@@ -205,6 +214,8 @@ static u32 ones(int v, int deep)
 	case URM:
 		return isc((int)i->b) && in[i->b].mo > 0 ? below((u32)in[i->b].mo) : all;
 	case PHI:
+		if (i->ms)
+			return i->ms;		/* ranges() */
 		a = 0;
 		for (k = 0; k < i->mo; k++)
 			if (pool[i->x + 2 * k + 1] != v)
@@ -491,6 +502,39 @@ static void address(int n)
 	}
 }
 
+/*
+ * A division with sign by 2**k: a negative number gets 2**k - 1 first, so that the shift goes to 0. For the rest, this is
+ * subtracted again.
+ */
+static void shiftdiv(int n, int k)
+{
+	int a = in[n].a, t = in[n].t, op = in[n].op, m, s, c, top;
+
+	top = t == 'l' ? 31 : 15;
+	if (ones(a, DEEP) & (t == 'l' ? (u32)0x80000000L : (u32)0x8000L)) {
+		s = newbefore(n, SHR, t, a, constbefore(n, top));
+		c = constof(n, t, ((i32)1 << k) - 1);
+		s = newbefore(n, AND, t, s, c);
+		m = newbefore(n, ADD, t, a, s);
+	} else {
+		s = 0;
+		m = a;
+	}
+	if (op == DIV) {
+		c = constbefore(n, k);
+		in[n].op = SHR;
+		in[n].a = m;
+		in[n].b = c;
+		return;
+	}
+	c = constof(n, t, ((i32)1 << k) - 1);
+	if (s)
+		m = newbefore(n, AND, t, m, c);
+	in[n].op = s ? SUB : AND;
+	in[n].a = m;
+	in[n].b = s ? s : c;
+}
+
 /* The result is the value that is the same as n, or 0. The instruction can change. */
 static int simplify(int n)
 {
@@ -625,9 +669,14 @@ static int simplify(int n)
 				return 0;
 			}
 		}
-		if ((op == MUL || op == UDV || op == URM) && (longof(y) & (longof(y) - 1)) == 0) {
+		if ((op == MUL || op == UDV || op == URM || op == DIV || op == REM) && (longof(y) & (longof(y) - 1)) == 0) {
 			for (k = 0; (longof(y) >> k & 1) == 0; k++)
 				;
+			if (op == DIV || op == REM) {
+				if (k > 0 && k < 31)
+					shiftdiv(n, k);
+				return 0;
+			}
 			if (op == URM) {
 				i->op = AND;
 				c = newbefore(n, CL, 0, 0, 0);
@@ -779,7 +828,12 @@ static int simplify(int n)
 			tow(n, 0);
 		return 0;
 	case DIV:
-		return c == 1 ? a : 0;
+	case REM:
+		if (c == 1 && op == DIV)
+			return a;
+		if ((k = log2_(c)) > 0 && k < 15)
+			shiftdiv(n, k);
+		return 0;
 	case UDV:
 	case URM:
 		if ((k = log2_(c)) < 0)

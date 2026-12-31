@@ -430,6 +430,51 @@ found:
 	}
 }
 
+/* ---- The range of a counter ---- */
+
+/*
+ * p = PHI(start, p + 1), and the loop goes on only if p + 1 is below a limit: p has no other bits than the start and the
+ * limit. The addition can have the type of a byte.
+ */
+static void range(int h)
+{
+	int p, k, e, start;
+	i32 a, b;
+	u16 m;
+
+	for (p = bl[h].first; p && in[p].op == PHI; p = in[p].next) {
+		if (in[p].t != 'w' || in[p].mo != 2 || at[pool[in[p].x]] == at[pool[in[p].x + 2]] || in[p].ms)
+			continue;
+		k = phifrom(p, 1);
+		start = phifrom(p, 0);
+		if (!numberof(start, &a) || a < 0)
+			continue;
+		e = bl[pool[in[p].x + (at[pool[in[p].x]] ? 0 : 2)]].last;
+		if (in[e].op != BR || (int)in[e].a != k || in[e].x != h || in[e].mo == h || in[e].k != LT && in[e].k != LO)
+			continue;
+		if (!numberof((int)in[e].b, &b))
+			b = in[e].k == LT ? 0x7fff : 0;
+		if (in[k].op == CV && in[k].k <= CW_)
+			k = in[k].a;
+		if (in[k].op != ADD || (int)in[k].a != p || in[in[k].b].op != CW || in[in[k].b].mo != 1 || b <= 0)
+			continue;
+		/* the largest value is one below the limit */
+		b = b - 1 > a ? b - 1 : a;
+		for (m = 1; (i32)m < b; m = m << 1 | 1)
+			;
+		in[p].ms = m;
+	}
+}
+
+void ranges(void)
+{
+	int i;
+
+	for (i = 1; i <= nrpo; i++)
+		if (loopbody((int)rpo[i]))
+			range((int)rpo[i]);
+}
+
 /* ---- All loops ---- */
 
 #define MAXLOOP 50

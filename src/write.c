@@ -160,6 +160,8 @@ void function(char *name)
 	dominators();
 	promoteall();
 	improve();
+	ranges();
+	improve();
 	loops();
 	improve();
 	lasttests();

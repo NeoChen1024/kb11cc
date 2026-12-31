@@ -12,6 +12,7 @@ void leavessa(void);
 
 /* loop.c */
 void loops(void);
+void ranges(void);
 void lasttests(void);
 void sink(void);
 
