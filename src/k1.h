@@ -178,7 +178,7 @@ void genreturn(struct node *n);
 void genstart(struct sym *f);
 void genend(void);
 void genclear(struct sym *s);
-int genswitch(struct node *n);
+void gencase(int v, i32 c, int l);	/* to the label l if the long v is c */
 void symbol(FILE *f, struct sym *s);
 
 /* decl.c */

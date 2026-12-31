@@ -180,6 +180,9 @@ void function(char *name)
 	dominators();
 	promoteall();
 	improve();
+	loops();
+	improve();
+	sink();
 	leavessa();
 	findorder();
 	writefunction(name);

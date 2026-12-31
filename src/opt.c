@@ -1,8 +1,7 @@
 /* Simpler instructions, common expressions, loads that are not necessary, and code without a use. */
 #include "k2.h"
 
-static u8 *uses;		/* of each value, up to 255 */
-static int argtaken;		/* a pointer can have the address of an argument */
+u8 *uses;
 
 static void use(int v)
 {
@@ -10,15 +9,12 @@ static void use(int v)
 		uses[v]++;
 }
 
-static void countuses(void)
+void countuses(void)
 {
 	int n, k;
 	struct ins *i;
 
 	memset((char *)uses, 0, maxin);
-	argtaken = 0;
-	for (n = 1; n < nsl; n++)
-		sl[n].fl &= ~TAKEN;
 	for (n = 1; n < nin; n++) {
 		i = &in[n];
 		if (i->op == NOP)
@@ -31,20 +27,7 @@ static void countuses(void)
 			for (k = 0; k < i->mo; k++)
 				use(pool[i->x + 2 * k + 1]);
 	}
-	/* an address that only a COPY reads from is not taken */
-	for (n = 1; n < nin; n++)
-		if (in[n].op == COPY)
-			uses[in[n].a]--;
-	for (n = 1; n < nin; n++)
-		if (in[n].op == LA && uses[n]) {
-			if (in[n].mk == 's')
-				sl[in[n].mb].fl |= TAKEN;
-			else if (in[n].mk == 'p')
-				argtaken = 1;
-		}
-	for (n = 1; n < nin; n++)
-		if (in[n].op == COPY)
-			uses[in[n].a]++;
+	taken(uses);
 }
 
 /* ---- Constants ---- */
@@ -763,38 +746,7 @@ static int common(int n)	/* the older value that is the same, or 0 */
 
 /* ---- Memory ---- */
 
-static int length(struct ins *i)
-{
-	return i->op == COPY || i->op == CLEAR ? (u16)i->x : (u16)bytes((int)i->t);
-}
-
-/* If a store, copy or clear can change the memory of the load j, or both can be the same place. */
-int mayalias(struct ins *i, struct ins *j)
-{
-	int hidden;
-
-	if (i->mk == j->mk && i->mb == j->mb && i->ms == j->ms)
-		return (i32)i->mo < (i32)j->mo + length(j) && (i32)j->mo < (i32)i->mo + length(i);
-	if (i->mk == 's' && j->mk == 's' || i->mk == 'g' && j->mk == 'g')
-		return i->mk == 'g' && i->ms == j->ms;
-	if (i->ms && j->ms)
-		return i->ms == j->ms;
-	if (i->mk == 'v' && j->mk == 'v')
-		return 1;
-	if (j->mk == 'v') {
-		struct ins *k = i;
-
-		i = j;
-		j = k;
-	}
-	if (i->mk != 'v')
-		return 0;
-	/* a pointer, and an object with a name */
-	hidden = j->mk == 's' ? !(sl[j->mb].fl & TAKEN) : j->mk == 'p' ? !argtaken : 0;
-	return !hidden && !(i->ms && j->mk != 'g');
-}
-
-static int callchanges(struct ins *j)
+int callchanges(struct ins *j)
 {
 	return j->mk == 's' ? (sl[j->mb].fl & TAKEN) != 0 : j->mk == 'p' ? argtaken : 1;
 }

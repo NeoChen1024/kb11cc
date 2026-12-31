@@ -12,10 +12,10 @@ i16 (*dcon)[4];
 char **syms;
 int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
 /* What fits into the 64 KiB of a PDP-11. The compiler on another computer has the same limits, so that its output is the same. */
-#define MAXREAD 700		/* instructions; the rest of the table is for the passes */
 int maxin = 900, maxbl = 260;
+int maxread = 700;		/* instructions in the input; the rest of the table is for the passes */
 #define MAXSL 120
-#define MAXPOOL 2000
+#define MAXPOOL 1800
 #define MAXSYM 200
 #define MAXPRED 600
 #define MAXD 60
@@ -43,19 +43,29 @@ char *table(int n, int size)
 
 static void tables(void)
 {
-	if (in)
-		return;
-	in = (struct ins *)table(maxin, (int)sizeof(struct ins));
-	bl = (struct blk *)table(maxbl, (int)sizeof(struct blk));
-	sl = (struct slot *)table(MAXSL, (int)sizeof(struct slot));
-	rpo = (u16 *)table(maxbl + 1, (int)sizeof(u16));
-	pool = (i16 *)table(MAXPOOL, (int)sizeof(i16));
-	preds = (u16 *)table(MAXPRED, (int)sizeof(u16));
-	dcon = (i16 (*)[4])table(MAXD, 8);
-	syms = (char **)table(MAXSYM, (int)sizeof(char *));
-	stack = (u16 *)table(maxbl, (int)sizeof(u16));
-	at = (u16 *)table(maxbl, (int)sizeof(u16));
-	labels = (i16 *)table(MAXLABEL, (int)sizeof(i16));
+	if (bl == 0) {
+		bl = (struct blk *)table(maxbl, (int)sizeof(struct blk));
+		sl = (struct slot *)table(MAXSL, (int)sizeof(struct slot));
+		rpo = (u16 *)table(maxbl + 1, (int)sizeof(u16));
+		pool = (i16 *)table(MAXPOOL, (int)sizeof(i16));
+		preds = (u16 *)table(MAXPRED, (int)sizeof(u16));
+		dcon = (i16 (*)[4])table(MAXD, 8);
+		syms = (char **)table(MAXSYM, (int)sizeof(char *));
+		stack = (u16 *)table(maxbl, (int)sizeof(u16));
+		at = (u16 *)table(maxbl, (int)sizeof(u16));
+	}
+	if (in == 0) {
+		in = (struct ins *)table(maxin, (int)sizeof(struct ins));
+		labels = (i16 *)table(MAXLABEL, (int)sizeof(i16));
+	}
+}
+
+/* The code generator does not need the instructions of docs/ir.md any more. */
+void freeins(void)
+{
+	free((char *)labels);
+	free((char *)in);
+	in = 0;
 }
 
 /* A new instruction that is in no block. */
@@ -206,7 +216,7 @@ void append(int b, int i)
 	before(bl[b].last, i);
 }
 
-void drop(int i)
+static void unlink_(int i)
 {
 	struct blk *b = &bl[in[i].blk];
 
@@ -218,7 +228,24 @@ void drop(int i)
 		in[in[i].next].prev = in[i].prev;
 	else
 		b->last = in[i].prev;
+}
+
+void drop(int i)
+{
+	unlink_(i);
 	in[i].op = NOP;
+}
+
+void movebefore(int at, int i)
+{
+	unlink_(i);
+	before(at, i);
+}
+
+void moveto(int b, int i)
+{
+	unlink_(i);
+	append(b, i);
 }
 
 /* ---- The flow graph ---- */
@@ -486,6 +513,7 @@ static void readfunction(void)
 	char *op;
 	int n, b, ended = 0, order;
 
+	tables();
 	nin = nbl = nsl = npool = nsyms = ndcon = 1;
 	nval = 0;
 	nfree = 0;
@@ -524,7 +552,7 @@ static void readfunction(void)
 		}
 		if (ended)	/* no way leads to this line */
 			continue;
-		if (nin >= MAXREAD)
+		if (nin >= maxread)
 			giveup();
 		n = readins(op);
 		if (in[n].op == COPY)
@@ -535,6 +563,10 @@ static void readfunction(void)
 		if (in[n].op >= BR)
 			ended = 1;
 	}
+	/* a length of 0 is the complete variable: its line can come later */
+	for (n = 1; n < nin; n++)
+		if (in[n].op == CLEAR && in[n].x == 0)
+			in[n].x = sl[in[n].mb].size;
 }
 
 /* ---- The file ---- */
@@ -553,7 +585,6 @@ void filter(void)
 	long at;
 	char *name;
 
-	tables();
 	for (at = ftell(stdin); getline_(); at = ftell(stdin)) {
 		if (p[0] != 'F') {
 			puts(p);

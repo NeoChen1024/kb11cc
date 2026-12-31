@@ -1,0 +1,621 @@
+/* Better pairs of instructions, the order of the blocks, and the text for the assembler. */
+#include "k4.h"
+
+char *pass = "k4";
+int frame;
+static int base, highest, number, tables;	/* of the labels, of this function, and of its tables */
+static u16 *order_;			/* the blocks in the order of the text */
+static int norder;
+static u8 reach[2];			/* what else the function needs: constants, floating point */
+static u8 *consts;			/* the constants that are in use */
+
+#define MI 10				/* conditions for N alone */
+#define PL 11
+
+static int same(struct opnd *a, struct opnd *b)
+{
+	return a->m == b->m && a->r == b->r && a->o == b->o && a->s == b->s;
+}
+
+static int isnumber(struct opnd *o, int n)
+{
+	return o->m == M_IMM && o->s == 0 && o->o == n;
+}
+
+/* ---- Jumps ---- */
+
+static int target(int b)	/* the block to which a jump to b really goes */
+{
+	int n;
+
+	for (n = 0; n < 50 && mi[mfirst[b]].op == I_JMP; n++)
+		b = mi[mfirst[b]].d.o;
+	return b;
+}
+
+static void place(int b)
+{
+	at[b] = 1;
+	order_[norder++] = b;
+}
+
+static void layout(void)
+{
+	int b, n, k, t, next;
+	struct mi *i;
+
+	for (b = 0; b < nbl; b++)
+		at[b] = 0;
+	/* which blocks a jump reaches */
+	n = 0;
+	at[1] = 2;
+	stack[n++] = 1;
+	while (n) {
+		b = stack[--n];
+		for (k = mfirst[b]; k; k = mi[k].next) {
+			i = &mi[k];
+			if (i->op == I_J || i->op == I_JMP) {
+				t = i->d.o = target(i->d.o);
+				if (at[t] == 0) {
+					at[t] = 2;
+					stack[n++] = t;
+				}
+			} else if (i->op == I_SWITCH)
+				for (t = 1; t <= pool[i->d.o]; t++) {
+					next = pool[i->d.o + t] = target(pool[i->d.o + t]);
+					if (at[next] == 0) {
+						at[next] = 2;
+						stack[n++] = next;
+					}
+				}
+		}
+	}
+	norder = 0;
+	for (b = 1; b; ) {
+		place(b);
+		i = &mi[mlast[b]];
+		t = i->op == I_JMP ? i->d.o : 0;
+		if (t && at[t] == 2 && bl[t].depth >= bl[b].depth) {
+			b = t;
+			continue;
+		}
+		for (b = 1; b && at[b] != 2; b = bl[b].next)
+			;
+	}
+}
+
+static int opposite(int k)
+{
+	static char list[] = {NE, EQ, GE, GT, LE, LT, HS, HI, LS, LO, PL, MI};
+
+	return list[k];
+}
+
+/* ---- Pairs of instructions ---- */
+
+/* The bytes that an instruction moves through an operand, or 0 if that is not sure. */
+static int width(int op)
+{
+	switch (op) {
+	case I_MOVB: case I_BISB: case I_BICB: case I_CMPB: case I_BITB: case I_TSTB: case I_CLRB: case I_INCB: case I_DECB: case I_ASLB: case I_NEGB:
+	case I_COMB:
+		return 1;
+	case I_MOV: case I_CLR: case I_ADD: case I_SUB: case I_BIS: case I_BIC: case I_XOR: case I_CMP: case I_BIT: case I_TST: case I_INC: case I_DEC:
+	case I_ASL: case I_ASR: case I_NEG: case I_COM: case I_MUL: case I_MULP:
+		return 2;
+	case I_MOVF: case I_ADDF: case I_SUBF: case I_MULF: case I_DIVF: case I_CMPF: case I_TSTF: case I_CLRF:
+		return 8;
+	case I_MOVOF: case I_MOVFO:
+		return 4;
+	}
+	return 0;
+}
+
+static int hasreg(struct opnd *o, int r)
+{
+	return ((o->m & ~DEFER) == M_REG || (o->m & ~DEFER) >= M_IDX && (o->m & ~DEFER) <= M_DEC) && (int)o->r == r;
+}
+
+/* If the instruction n uses the register r in any way. */
+static int touches(int n, int r)
+{
+	struct mi *i = &mi[n];
+
+	if (hasreg(&i->s, r) || hasreg(&i->d, r))
+		return 1;
+	if (r > 1)
+		return 0;
+	return i->op == I_JSR || i->op == I_RET || i->op == I_DIV || i->op == I_ASHC || i->op == I_MULP || i->op == I_COPY || i->op == I_CLEAR;
+}
+
+/* The operand of n that is o(r), if r is nowhere else in n. */
+static struct opnd *only(int n, int r)
+{
+	struct mi *i = &mi[n];
+	int a = hasreg(&i->s, r), b = hasreg(&i->d, r);
+	struct opnd *o = a ? &i->s : &i->d;
+
+	if (a && b || !a && !b || o->m != M_IDX || o->s || i->op == I_JSR || i->op == I_DIV || i->op == I_ASHC || i->op == I_MULP || i->op == I_COPY || i->op == I_CLEAR)
+		return 0;
+	return o;
+}
+
+static int isjump(int op)
+{
+	return op == I_J || op == I_JMP || op == I_SWITCH || op == I_RET;
+}
+
+/* `add $k,r` behind the accesses 0(r), 2(r) ... becomes a part of them. */
+static int increment(int b, int n, int r, int k)
+{
+	int m, at_ = k, dry;
+	struct opnd *o;
+
+	for (dry = 1; dry >= 0; dry--) {
+		at_ = k;
+		for (m = mi[n].prev; m && at_ > 0; m = mi[m].prev) {
+			if (isjump((int)mi[m].op))
+				return 0;
+			if (!touches(m, r))
+				continue;
+			o = only(m, r);
+			if (o == 0 || width((int)mi[m].op) == 0 || o->o != at_ - width((int)mi[m].op))
+				return 0;
+			at_ = o->o;
+			if (!dry) {
+				o->m = M_INC;
+				o->o = 0;
+			}
+		}
+		if (at_)
+			return 0;
+	}
+	mdrop(b, n);
+	return 1;
+}
+
+/* `sub $k,r` before an access (r) */
+static int decrement(int b, int n, int r, int k)
+{
+	int m;
+	struct opnd *o;
+
+	for (m = mi[n].next; m; m = mi[m].next) {
+		if (isjump((int)mi[m].op))
+			return 0;
+		if (touches(m, r))
+			break;
+	}
+	if (m == 0 || (o = only(m, r)) == 0 || o->o || width((int)mi[m].op) != k)
+		return 0;
+	o->m = M_DEC;
+	mdrop(b, n);
+	return 1;
+}
+
+static void pairs(int b)
+{
+	int n, next, q, m, k;
+	struct mi *i, *p_;
+
+	for (n = mfirst[b]; n; n = next) {
+		next = mi[n].next;
+		i = &mi[n];
+		if ((i->op == I_ADD || i->op == I_SUB) && i->d.m == M_REG && i->s.m == M_IMM && i->s.s == 0) {
+			k = i->op == I_ADD ? i->s.o : -i->s.o;
+			if (i->x)
+				continue;
+			if (k > 0 && k <= 8 && increment(b, n, (int)i->d.r, k) || k < 0 && k >= -8 && decrement(b, n, (int)i->d.r, -k))
+				continue;
+		}
+	}
+	for (n = mfirst[b]; n; n = next) {
+		next = mi[n].next;
+		i = &mi[n];
+		if (i->op != I_TST)
+			continue;
+		/* N is the sign for a comparison with 0 */
+		q = 0;		/* the flags of p_ are sufficient. P_NOV: if it leaves V 0; -1: never */
+		for (m = i->next; m; m = mi[m].next)
+			if (mi[m].op == I_J) {
+				k = mi[m].x;
+				if (k == LT || k == GE)
+					mi[m].x = k == LT ? MI : PL;
+				else if (k == LE || k == GT)
+					q |= P_NOV;
+				else if (k > NE)
+					q = -1;
+			} else if (mi[m].op != I_JMP)
+				break;
+		p_ = &mi[i->prev];
+		if (i->prev == 0 || !(prop[p_->op] & P_CC) || p_->op == I_MOVB && p_->d.m != M_REG)
+			continue;
+		if (!(same(&p_->d, &i->d) || p_->op == I_MOV && same(&p_->s, &i->d)) || p_->d.m == M_PUSH || i->d.m == M_INC || i->d.m == M_DEC)
+			continue;
+		/* `mov (r4),r4` changes what (r4) is */
+		if (p_->d.m == M_REG && i->d.m != M_REG && hasreg(&i->d, (int)p_->d.r))
+			continue;
+		if (p_->d.m == M_REG && i->d.m == M_REG && !same(&p_->d, &i->d) && !same(&p_->s, &i->d))
+			continue;
+		if (q == 0 || q == P_NOV && prop[p_->op] & P_NOV)
+			mdrop(b, n);
+	}
+}
+
+/* ---- The text ---- */
+
+static void operand(struct opnd *o)
+{
+	int k = o->o, m = o->m & ~DEFER;
+
+	if (o->m & DEFER)
+		putchar(m == M_REG ? '(' : '*');
+	switch (m) {
+	case M_REG:
+		printf(o->m & DEFER ? "r%d)" : "r%d", o->r >= 8 ? o->r - 8 : o->r);
+		return;
+	case M_IMM:
+		putchar('$');
+		if (o->s) {
+			printf("%s", symbol(syms[o->s], (int)strlen(syms[o->s])));
+			if (k)
+				printf("+%d.", k);
+		} else
+			printf("%d.", k);
+		return;
+	case M_MEM:
+		if (o->r == B_SYM) {
+			if (o->s == 0)
+				printf("*$%d.", k);
+			else {
+				printf("%s", symbol(syms[o->s], (int)strlen(syms[o->s])));
+				if (k)
+					printf("+%d.", k);
+			}
+		} else if (o->r == B_CON)
+			printf("LK%d+%d.", number, 8 * o->s + k);
+		else if (o->r == B_RET)
+			printf("LS%d+%d.", number, k);
+		else
+			printf("%d.(r5)", o->r == B_ARG ? k + 4 : o->r == B_SLOT ? k - (int)sl[o->s].size : k);
+		return;
+	case M_IDX:
+		if (o->s)
+			printf("%s+%d.", symbol(syms[o->s], (int)strlen(syms[o->s])), k);
+		else if (k)
+			printf("%d.", k);
+		printf("(r%d)", o->r);
+		return;
+	case M_INC:
+		printf("(r%d)+", o->r);
+		return;
+	case M_DEC:
+		printf("-(r%d)", o->r);
+		return;
+	case M_PUSH:
+		printf("-(sp)");
+		return;
+	case M_POP:
+		printf("(sp)+");
+		return;
+	case M_TOP:
+		printf("(sp)");
+	}
+}
+
+static char *names[] = {
+	"", "mov", "movb", "clr", "clrb", "add", "sub", "bis", "bisb", "bic", "bicb", "xor", "cmp", "cmpb", "bit", "bitb", "tst", "tstb",
+	"asl", "aslb", "asr", "rol", "ror", "neg", "negb", "com", "comb", "swab", "inc", "incb", "dec", "decb", "adc", "sbc", "clc", "sxt",
+	"mul", "mul", "div", "ashc", "ash", "", "jsr", "", "", "jbr", "", "jmp\tcret", "", "", "", "movf", "clrf", "addf", "subf", "mulf", "divf",
+	"negf", "cmpf", "tstf", "cfcc", "movof", "movfo", "movif", "movfi", "setl", "seti", "sob"
+};
+static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos", "jhi", "jhis", "jmi", "jpl"};
+
+static void line(char *op, struct opnd *s, struct opnd *d)
+{
+	printf("%s\t", op);
+	if (s && s->m) {
+		operand(s);
+		putchar(',');
+	}
+	operand(d);
+	putchar('\n');
+}
+
+static void stackpointer(int n)
+{
+	if (n == 2)
+		printf("tst\t(sp)+\n");
+	else if (n == 4)
+		printf("cmp\t(sp)+,(sp)+\n");
+	else if (n == -2)
+		printf("tst\t-(sp)\n");
+	else if (n < 0)
+		printf("sub\t$%d.,sp\n", -n);
+	else if (n)
+		printf("add\t$%d.,sp\n", n);
+}
+
+static void put(int n)
+{
+	struct mi *i = &mi[n], *p_ = &mi[i->prev];
+	int op = i->op, k;
+
+	switch (op) {
+	case I_NOP:
+		return;
+	case I_MOV:
+		if (isnumber(&i->s, 0)) {
+			line("clr", (struct opnd *)0, &i->d);
+			return;
+		}
+		if (i->s.m == M_PUSH || same(&i->s, &i->d) && i->s.m == M_REG)
+			return;
+		break;
+	case I_MOVB:
+		if (isnumber(&i->s, 0)) {
+			line(i->d.m == M_REG ? "clr" : "clrb", (struct opnd *)0, &i->d);
+			return;
+		}
+		break;
+	case I_MOVF:
+		if (i->s.m == M_IMM && (i->s.o & 077600) == 0) {
+			line("clrf", (struct opnd *)0, &i->d);
+			return;
+		}
+		if (i->s.m == M_REG && i->d.m == M_REG && i->d.r >= 12) {
+			line("movf", &i->s, &i->d);
+			return;
+		}
+		break;
+	case I_ADD:
+	case I_SUB:
+		if (i->s.m == M_IMM && i->s.s == 0 && i->x == 0) {
+			k = op == I_ADD ? i->s.o : -i->s.o;
+			if (k == 1 || k == -1) {
+				line(k == 1 ? "inc" : "dec", (struct opnd *)0, &i->d);
+				return;
+			}
+			if (k < 0 && k != -32767 - 1) {
+				i->s.o = -k;
+				line("sub", &i->s, &i->d);
+				return;
+			}
+			if (op == I_SUB) {
+				i->s.o = k;
+				line("add", &i->s, &i->d);
+				return;
+			}
+		}
+		break;
+	case I_EXT:
+		if (!(i->prev && prop[p_->op] & P_CC && same(&p_->d, &i->s) && (p_->op != I_MOVB || p_->d.m == M_REG)))
+			line("tst", (struct opnd *)0, &i->s);
+		line("sxt", (struct opnd *)0, &i->d);
+		return;
+	case I_LEA:
+		k = i->s.r == B_ARG ? i->s.o + 4 : i->s.r == B_SLOT ? i->s.o - (int)sl[i->s.s].size : i->s.o;
+		if (i->s.r == B_RET) {
+			printf("mov\t$LS%d,", number);
+			operand(&i->d);
+			putchar('\n');
+			return;
+		}
+		printf("mov\tr5,");
+		operand(&i->d);
+		printf(k < 0 ? "\nsub\t$%d.," : "\nadd\t$%d.,", k < 0 ? -k : k);
+		operand(&i->d);
+		putchar('\n');
+		return;
+	case I_JSR:
+		if (i->s.m == M_IMM && i->s.s) {
+			char *s = syms[i->s.s];
+
+			printf("jsr\tpc,%s\n", *s == '~' ? s + 1 : symbol(s, (int)strlen(s)));
+			return;
+		}
+		printf("jsr\tpc,");
+		if (i->s.m == M_IMM)
+			printf("*$%d.", i->s.o);
+		else if (i->s.m == M_REG)
+			printf("(r%d)", i->s.r);
+		else {
+			i->s.m |= DEFER;
+			operand(&i->s);
+		}
+		putchar('\n');
+		return;
+	case I_ADDSP:
+		stackpointer(i->s.o);
+		return;
+	case I_J:
+		printf("%s\tLM%d\n", jumps[i->x], base + i->d.o);
+		return;
+	case I_JMP:
+		printf("jbr\tLM%d\n", base + i->d.o);
+		return;
+	case I_SOB:
+		printf("sob\tr%d,LM%d\n", i->s.r, base + i->d.o);
+		return;
+	case I_SWITCH:
+		tables++;
+		printf("asl\tr%d\njmp\t*LT%d(r%d)\n.data\n.even\nLT%d:", i->s.r, tables, i->s.r, tables);
+		for (k = 1; k <= pool[i->d.o]; k++)
+			printf("LM%d\n", base + pool[i->d.o + k]);
+		printf(".text\n");
+		return;
+	case I_COPY:
+	case I_CLEAR:
+		printf(op == I_COPY ? "1:mov\t(r1)+,(r0)+\nsob\tr%d,1b\n" : "1:clr\t(r0)+\nsob\tr%d,1b\n", i->s.r);
+		if (i->x)
+			printf(op == I_COPY ? "movb\t(r1)+,(r0)+\n" : "clrb\t(r0)+\n");
+		return;
+	case I_MOVSP:
+		printf("mov\tsp,");
+		operand(&i->d);
+		putchar('\n');
+		return;
+	case I_RET: case I_CLC: case I_CFCC: case I_SETL: case I_SETI:
+		printf("%s\n", names[op]);
+		return;
+	}
+	line(names[op], &i->s, &i->d);
+}
+
+static int words(int n)		/* the most words that an instruction can need */
+{
+	struct mi *i = &mi[n];
+	int k = 1, j;
+	struct opnd *o;
+
+	if (i->op == I_J)
+		return 3;
+	if (i->op == I_JMP)
+		return 2;
+	if (i->op == I_COPY || i->op == I_LEA || i->op == I_SWITCH)
+		return 5;
+	if (i->op == I_EXT)
+		k = 2;
+	for (j = 0; j < 2; j++) {
+		o = j ? &i->d : &i->s;
+		if (o->m == M_IMM || (o->m & ~DEFER) == M_MEM || o->m == (M_IDX | DEFER) || o->m == M_IDX && (o->s || o->o))
+			k++;
+	}
+	return k;
+}
+
+/* `dec r` and a jump back to a near block, if r is not 0 */
+static void counted(int b, int n, int far_)
+{
+	struct mi *i = &mi[n], *p_ = &mi[i->prev];
+
+	if (i->x != NE || i->prev == 0 || p_->d.m != M_REG || (int)p_->d.r > 4 || far_ > 60 || far_ < 0)
+		return;
+	if (!(p_->op == I_ADD && isnumber(&p_->s, -1) || p_->op == I_SUB && isnumber(&p_->s, 1)))
+		return;
+	i->op = I_SOB;
+	i->s.m = M_REG;
+	i->s.r = p_->d.r;
+	mdrop(b, (int)i->prev);
+}
+
+static void prepare(void)	/* the places of the variables, and which constants the function needs */
+{
+	int k, n, j;
+	struct opnd *o;
+
+	for (k = 1; k < nsl; k++)
+		sl[k].fl = 0;
+	for (k = 0; k < 60; k++)
+		consts[k] = 0;
+	reach[0] = reach[1] = 0;
+	for (k = 0; k < norder; k++)
+		for (n = mfirst[order_[k]]; n; n = mi[n].next) {
+			if (mi[n].op >= I_MOVF && mi[n].op <= I_SETI)
+				reach[1] = 1;
+			for (j = 0; j < 2; j++) {
+				o = j ? &mi[n].d : &mi[n].s;
+				if ((o->m & ~DEFER) != M_MEM)
+					continue;
+				if (o->r == B_SLOT && sl[o->s].fl == 0) {
+					sl[o->s].fl = 1;
+					frame += (sl[o->s].size + 1) & ~1;
+					sl[o->s].size = frame;
+				} else if (o->r == B_CON)
+					consts[o->s] = reach[0] = 1;
+			}
+		}
+}
+
+void emit(char *name)
+{
+	int k, n, b, next, at_, m;
+	static u16 *start;
+
+	if (order_ == 0) {
+		order_ = (u16 *)table(maxbl, 2);
+		start = (u16 *)table(maxbl, 2);
+		consts = (u8 *)table(60, 1);
+	}
+	for (b = 1; b; b = bl[b].next)
+		if (mfirst[b])
+			pairs(b);
+	layout();
+	at_ = 0;
+	for (b = 0; b < nbl; b++)
+		start[b] = 0;
+	for (k = 0; k < norder; k++) {
+		b = order_[k];
+		next = k + 1 < norder ? order_[k + 1] : 0;
+		start[b] = at_ + 1;
+		n = mlast[b];
+		if (mi[n].op == I_JMP) {
+			m = mi[n].prev;
+			if (m && mi[m].op == I_J && mi[m].d.o == next) {
+				mi[m].x = opposite((int)mi[m].x);
+				mi[m].d.o = mi[n].d.o;
+				mdrop(b, n);
+			} else if (mi[n].d.o == next)
+				mdrop(b, n);
+		}
+		for (n = mfirst[b]; n; n = m) {
+			m = mi[n].next;
+			if (mi[n].op == I_J) {
+				for (next = 0; next <= k && order_[next] != (u16)mi[n].d.o; next++)
+					;
+				if (next <= k)
+					counted(b, n, at_ + 1 - (int)start[mi[n].d.o] + 1);
+			}
+			at_ += words(n);
+		}
+	}
+	prepare();
+	/* now start[b] is 0 for the target of a jump */
+	for (k = 0; k < norder; k++)
+		for (n = mfirst[order_[k]]; n; n = mi[n].next)
+			if (mi[n].op == I_J || mi[n].op == I_JMP || mi[n].op == I_SOB)
+				start[mi[n].d.o] = 0;
+			else if (mi[n].op == I_SWITCH)
+				for (m = 1; m <= pool[mi[n].d.o]; m++)
+					start[pool[mi[n].d.o + m]] = 0;
+	printf("T %d\n.text\n.even\n%s:jsr\tr5,csv\n", reach[1], symbol(name, (int)strlen(name)));
+	number++;
+	base = highest;
+	stackpointer(-(frame - 8));
+	for (k = 0; k < norder; k++) {
+		b = order_[k];
+		if (start[b] == 0)
+			printf("LM%d:", base + b);
+		for (n = mfirst[b]; n; n = mi[n].next)
+			put(n);
+	}
+	highest += nbl;
+	if (reach[0]) {
+		printf(".data\n.even\nLK%d:", number);
+		for (k = 0; k < ndcon; k++)
+			printf("%d.\n%d.\n%d.\n%d.\n", dcon[k][0], dcon[k][1], dcon[k][2], dcon[k][3]);
+	}
+	if (sl[0].size)
+		printf(".bss\n.even\nLS%d:.=.+%u.\n", number, (sl[0].size + 1) & ~1);
+	puts("E");
+}
+
+void function(char *name)
+{
+	frame = 8;
+	findorder();
+	dominators();
+	loopdepth();
+	select_();
+	allocate();
+	emit(name);
+}
+
+int main(void)
+{
+	maxin = 500;
+	maxread = 490;
+	maxbl = 200;
+	filter();
+	return 0;
+}

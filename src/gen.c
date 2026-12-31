@@ -293,9 +293,17 @@ static u16 mask(struct sym *m)
 	return m->bits == 16 ? 0177777 : ((u16)1 << m->bits) - 1;
 }
 
-static int loadfield(struct addr *a, struct sym *m)
+/* The word of a field, which is volatile if the field is. */
+static struct type *fieldword(struct node *n)
 {
-	int v = load(a, &tuint);
+	static struct type t = {K_UINT, Q_VOLATILE};
+
+	return n->t->q & Q_VOLATILE ? &t : &tuint;
+}
+
+static int loadfield(struct addr *a, struct sym *m, struct type *t)
+{
+	int v = load(a, t);
 
 	if (m->bit)
 		v = two("usr", 'w', v, constword(m->bit));
@@ -305,18 +313,18 @@ static int loadfield(struct addr *a, struct sym *m)
 }
 
 /* The result is the new value of the field. */
-static int storefield(struct addr *a, struct sym *m, int v)
+static int storefield(struct addr *a, struct sym *m, int v, struct type *t)
 {
 	int w, r;
 
 	r = m->bits < 16 ? two("and", 'w', v, constword((int)mask(m))) : v;
 	v = m->bit ? two("shl", 'w', r, constword(m->bit)) : r;
 	if (m->bits < 16) {
-		w = load(a, &tuint);
+		w = load(a, t);
 		w = two("and", 'w', w, constword((int)~(mask(m) << m->bit)));
 		v = two("or", 'w', w, v);
 	}
-	store(a, &tuint, v);
+	store(a, t, v);
 	return r;
 }
 
@@ -357,10 +365,10 @@ static int change(struct node *n, int post)
 	b = gen(n->r);
 	b = n->sub == O_SHL || n->sub == O_SHR ? conv(b, r, &tint) : conv(b, r, m);
 	genaddr(n->l, &a);
-	old = n->l->op == O_FIELD ? loadfield(&a, n->l->s) : load(&a, n->l->t);
+	old = n->l->op == O_FIELD ? loadfield(&a, n->l->s, fieldword(n->l)) : load(&a, n->l->t);
 	v = operate(n->sub, m, conv(old, t, m), b);
 	if (n->l->op == O_FIELD)
-		v = storefield(&a, n->l->s, conv(v, m, t));
+		v = storefield(&a, n->l->s, conv(v, m, t), fieldword(n->l));
 	else {
 		if (t->k > K_UCHAR || post != 2)
 			v = conv(v, m, t);
@@ -391,22 +399,51 @@ static int assign(struct node *n, int want)
 	v = gen(r);
 	genaddr(n->l, &a);
 	if (n->l->op == O_FIELD)
-		return storefield(&a, n->l->s, v);
+		return storefield(&a, n->l->s, v, fieldword(n->l));
 	store(&a, n->l->t, v);
 	return v;
 }
 
+/* A tree without calls and without jumps. */
+static int simple(struct node *n)
+{
+	return n == 0 || n->op != O_CALL && n->op != O_COND && !(n->op >= O_EQ && n->op <= O_NOT) && n->t->k != K_STRUCT && simple(n->l) && simple(n->r);
+}
+
+static int push(struct node *p, int v, struct addr *s)
+{
+	int c = class(p->t);
+
+	if (c == 'm') {
+		fputs("pm", out);
+		putaddr(s);
+		fprintf(out, " %u\n", size(p->t));
+		return size(p->t);
+	}
+	fprintf(out, "ps %c %d\n", c, v);
+	return c == 'w' ? 2 : c == 'l' ? 4 : 8;
+}
+
 static int call(struct node *n)
 {
-	struct node *p;
-	int *v, i = 0, count = 0, bytes = 0, f = 0, c = class(n->t);
+	struct node *p, *last = 0, *q;
+	int *v, i = 0, k, count = 0, bytes = 0, f = 0, pointer_ = 0, c = class(n->t);
 	struct addr a, *s;
 
-	for (p = n->r; p; p = p->r)
+	for (p = n->r; p; p = p->r) {
 		count++;
+		if (p->t->k == K_STRUCT || !simple(p->l))
+			last = p;
+	}
 	v = (int *)nalloc((int)sizeof(int) * (count + 1));
 	s = (struct addr *)nalloc((int)sizeof(struct addr) * (count + 1));
-	for (p = n->r; p; p = p->r, i++)
+	if (n->l->op != O_ADDR || n->l->l->op != O_NAME || n->l->l->t->k != K_FUNC)
+		pointer_ = 1;
+	/* up to the last argument with a call, all values come first: the call needs the stack */
+	if (pointer_ && !simple(n->l))
+		for (last = n->r; last && last->r; last = last->r)
+			;
+	for (p = n->r; p; p = p->r, i++) {
 		if (p->t->k == K_STRUCT) {
 			structure(p->l, &s[i]);
 			if (p->l->op != O_NAME && p->l->op != O_DEREF) {
@@ -419,21 +456,17 @@ static int call(struct node *n)
 			}
 		} else
 			v[i] = gen(p->l);
-	if (n->l->op != O_ADDR || n->l->l->op != O_NAME || n->l->l->t->k != K_FUNC)
-		f = gen(n->l);
-	for (i = 0, p = n->r; p; p = p->r, i++) {
-		if (p->t->k == K_STRUCT) {
-			fputs("pm", out);
-			putaddr(&s[i]);
-			fprintf(out, " %u\n", size(p->t));
-			bytes += size(p->t);
-			continue;
-		}
-		c = class(p->t);
-		fprintf(out, "ps %c %d\n", c, v[i]);
-		bytes += c == 'w' ? 2 : c == 'l' ? 4 : 8;
+		if (p == last) {
+			if (pointer_ && p->r == 0)
+				f = gen(n->l);
+			for (k = 0, q = n->r; k <= i; k++, q = q->r)
+				bytes += push(q, v[k], &s[k]);
+			last = 0;
+		} else if (last == 0)
+			bytes += push(p, v[i], &s[i]);
 	}
-	c = class(n->t);
+	if (pointer_ && f == 0)
+		f = gen(n->l);
 	i = c == 'v' ? 0 : ++lastvalue;
 	if (f)
 		fprintf(out, "ci %c %d %d %d\n", c, i, f, bytes);
@@ -490,7 +523,7 @@ int gen(struct node *n)
 		return lastvalue;
 	case O_FIELD:
 		genaddr(n, &a);
-		return loadfield(&a, n->s);
+		return loadfield(&a, n->s, fieldword(n));
 	case O_NAME:
 	case O_DEREF:
 	case O_STR:
@@ -656,4 +689,13 @@ void genreturn(struct node *n)
 void genclear(struct sym *s)
 {
 	fprintf(out, "mz s%d 0\n", s->off);
+}
+
+void gencase(int v, i32 c, int l)
+{
+	int next_ = newlabel();
+
+	fprintf(out, "cl %d %ld\n", ++lastvalue, (long)c);
+	fprintf(out, "br eq l %d %d %d %d\n", v, lastvalue, l, next_);
+	label(next_);
 }

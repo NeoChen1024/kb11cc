@@ -35,7 +35,8 @@ static int nargs;
 static char *defs[MAXARG], *files[MAXARG], *objects[MAXARG];
 static char temp[TEMPS][30];		/* the files between the passes */
 static char *passes = PASSES;
-static int failed, verbose, optimize;
+static int failed, verbose;
+static int optimize;		/* 1: only k2; 2: all */
 
 static void clean(void)
 {
@@ -191,9 +192,10 @@ static int compile(char *file, int last, char *output)
 		s = last != 'S' ? temp[2] : output ? output : suffix(file, ".s");
 		if (pass("k1", temp[0], temp[1]))
 			return 1;
-		if (optimize && pass("k2", temp[1], temp[0]))
+		o = temp[1];
+		if (optimize && pass("k2", o, temp[0]) || optimize > 1 && pass("k4", temp[0], o))
 			return 1;
-		if (pass("k3", temp[optimize ? 0 : 1], s))
+		if (pass("k3", optimize == 1 ? temp[0] : o, s))
 			return 1;
 	}
 	if (last == 'S' || last == 'E')
@@ -243,7 +245,7 @@ int main(int argc, char **argv)
 			profile = 1;
 			break;
 		case 'O':
-			optimize = s[2] != '0';
+			optimize = s[2] ? s[2] - '0' : 2;
 			break;
 		case 'g': case 'w':
 			break;

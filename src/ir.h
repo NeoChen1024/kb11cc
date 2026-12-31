@@ -76,18 +76,21 @@ extern u16 *preds;		/* the lists of predecessors, see blk.pred */
 extern i16 (*dcon)[4];		/* the words of CD */
 extern char **syms;
 extern int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
-extern int maxin, maxbl;
+extern int maxin, maxbl, maxread;
 
 int isvalue(int i);		/* the class of the value that an instruction gives, or 0 */
 void giveup(void);
 int room(int n);		/* if n more instructions have a place */
 void recycle(void);
+void freeins(void);
 int newins(int op, int t);
 int newblk(void);
 void before(int at, int i);
 void after(int at, int i);
 void append(int b, int i);	/* before the jump */
 void drop(int i);
+void moveto(int b, int i);	/* the end of another block */
+void movebefore(int at, int i);
 int nsucc(int b);
 int succ(int b, int n);
 void setsucc(int b, int n, int to);
@@ -97,3 +100,13 @@ int poolroom(int n);
 char *table(int n, int size);	/* memory that stays */
 int sym(char *s, int n);
 int bytes(int t);
+
+/* flow.c */
+extern int argtaken;
+void dominators(void);
+int dominates(int a, int b);	/* blocks */
+int loopbody(int h);
+void loopdepth(void);
+void taken(u8 *uses);
+int length(struct ins *i);	/* the bytes that it reads or writes */
+int mayalias(struct ins *i, struct ins *j);

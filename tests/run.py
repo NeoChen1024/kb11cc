@@ -21,12 +21,13 @@ OUT = BUILD / "tests"
 EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
 # not -O1: GCC 16.2.1 then forgets the second condition of `b == a && (unsigned char)a == b`
 HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O0", "-fwrapv", "-fsigned-char"]
-PASSES = [("k1", ""), ("k2", "k1"), ("k3", "k1"), ("k3", "k2")]  # and the pass whose output it reads
-LEVELS = ["-O0", "-O"]
+PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("k3", "k4")]  # and the pass whose output it reads
+LEVELS = ["-O0", "-O1", "-O"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
-    "k2": "ir text ssa opt write".split(),
+    "k2": "ir text flow ssa opt loop write".split(),
     "k3": ["k3", "text"],
+    "k4": "ir text flow sel ra emit".split(),
     "kb11cc": ["kb11cc"],
 }
 
@@ -224,7 +225,7 @@ def random_programs(options):
             return f"host cc: {r.stderr.decode()[:500]}"
         want = result(run(["./host"], where))
         for level in LEVELS:
-            r = kb11cc(where, level, "-o", "new", "r.c")
+            r = kb11cc(where, level, "-i", "-o", "new", "r.c")
             if r.returncode:
                 return f"kb11cc {level}: {r.stderr.decode()[:500]}"
             if want != result(guest(["./new"], where)):
@@ -304,7 +305,7 @@ def main():
             print(f"{name}: SKIPPED, KB11_EXEC and KB11_ROOT are not set")
             continue
         one, items = function(Options)
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
+        with ThreadPoolExecutor(int(os.environ.get("THREADS", 0)) or os.cpu_count()) as pool:
             errors = [(i, e) for i, e in zip(items, pool.map(one, items)) if e]
         print(f"{name}: {len(items) - len(errors)} good, {len(errors)} bad", flush=True)
         for i, e in errors[:5]:

@@ -1,0 +1,381 @@
+/* Loops: what does not change goes out of them, and products of a counter become counters. */
+#include "k2.h"
+
+static int entry;		/* the block before the loop: only from there a way leads into it */
+
+static int isconstant(int v)
+{
+	int op = in[v].op;
+
+	return op == CW || op == CL || op == CD || op == LA && in[v].mk != 'v' || op == UNDEF;
+}
+
+/* A new block for all ways into the loop of h from outside. The set of its blocks is in at[]. */
+static void makeentry(int h)
+{
+	int k, i, n, m, q, outside = 0, one = 0;
+	struct ins *x;
+
+	for (k = 0; k < (int)bl[h].npred; k++) {
+		q = preds[bl[h].pred + k];
+		if (!at[q]) {
+			outside++;
+			one = q;
+		}
+	}
+	entry = one;
+	if (outside == 1 && nsucc(one) == 1)
+		return;
+	entry = newblk();
+	for (k = 1; (int)bl[k].next != h; k++)
+		;
+	bl[entry].next = h;
+	bl[k].next = entry;
+	n = newins(JP, 0);
+	in[n].x = h;
+	in[n].blk = entry;
+	bl[entry].first = bl[entry].last = n;
+	for (k = 0; k < (int)bl[h].npred; k++) {
+		q = preds[bl[h].pred + k];
+		if (!at[q])
+			for (i = 0; i < nsucc(q); i++)
+				if (succ(q, i) == h)
+					setsucc(q, i, entry);
+	}
+	for (n = bl[h].first; n && in[n].op == PHI; n = in[n].next) {
+		m = outside > 1 ? newphi(entry, (int)in[n].t, outside) : 0;
+		x = &in[n];
+		for (k = 0; k < x->mo; k++) {
+			q = pool[x->x + 2 * k];
+			if (at[q])
+				continue;
+			if (m == 0) {
+				pool[x->x + 2 * k] = entry;
+				continue;
+			}
+			phiarg(m, q, pool[x->x + 2 * k + 1]);
+			x->mo--;
+			pool[x->x + 2 * k] = pool[x->x + 2 * x->mo];
+			pool[x->x + 2 * k + 1] = pool[x->x + 2 * x->mo + 1];
+			k--;
+		}
+		if (m)
+			phiarg(n, entry, m);
+	}
+}
+
+/* ---- Out of the loop ---- */
+
+static int outside(int v)	/* the value is there before the loop, or it can be */
+{
+	return v == 0 || !at[in[v].blk] || isconstant(v);
+}
+
+static void bring(int v)	/* a constant of the loop goes to its entry */
+{
+	if (v && at[in[v].blk])
+		moveto(entry, v);
+}
+
+static int nstores, ncalls;	/* what changes the memory in the loop */
+static u16 stores[40];
+
+static void lookstores(void)
+{
+	int i, n;
+
+	nstores = ncalls = 0;
+	for (i = 1; i <= nrpo; i++)
+		if (at[rpo[i]])
+			for (n = bl[rpo[i]].first; n; n = in[n].next)
+				if (in[n].op == CALL || in[n].op == CALLI)
+					ncalls++;
+				else if (in[n].op == STORE || in[n].op == COPY || in[n].op == CLEAR) {
+					if (nstores < 40)
+						stores[nstores] = n;
+					nstores++;
+				}
+}
+
+/* If each turn does the block b before it can leave the loop: then the first turn does it. */
+static int certain(int b, int h)
+{
+	int i, k, c;
+
+	if (b == h)
+		return 1;
+	for (i = 1; i <= nrpo; i++) {
+		c = rpo[i];
+		if (!at[c] || dominates(b, c))
+			continue;
+		for (k = 0; k < nsucc(c); k++)
+			if (!at[succ(c, k)] || succ(c, k) == h)
+				return 0;
+	}
+	return 1;
+}
+
+static int fixedload(int n, int h)	/* the memory of the load does not change in the loop */
+{
+	struct ins *i = &in[n];
+	int k;
+
+	if (i->fl & VOLATILE || nstores > 40 || ncalls && callchanges(i) || i->mk == 'v' && !certain((int)i->blk, h))
+		return 0;
+	for (k = 0; k < nstores; k++)
+		if (mayalias(&in[stores[k]], i))
+			return 0;
+	return 1;
+}
+
+static void invariants(int h)
+{
+	int i, n, next, b;
+	struct ins *x;
+
+	for (i = 1; i <= nrpo; i++) {
+		b = rpo[i];
+		if (!at[b])
+			continue;
+		for (n = bl[b].first; n; n = next) {
+			next = in[n].next;
+			x = &in[n];
+			if (isconstant(n) || !outside((int)x->a) || !outside((int)x->b) || x->mk == 'v' && !outside((int)x->mb))
+				continue;
+			if (x->op == LOAD ? !fixedload(n, h) : !pure(n))
+				continue;
+			/* these can stop the program: the functions for long numbers divide with the FP11 */
+			if ((x->op == DIV || x->op == REM || x->op == UDV || x->op == URM || x->op == CV && x->k >= DW) && !certain(b, h))
+				continue;
+			bring((int)x->a);
+			bring((int)x->b);
+			if (x->mk == 'v')
+				bring((int)x->mb);
+			moveto(entry, n);
+		}
+	}
+}
+
+/* ---- Counters ---- */
+
+static int phifrom(int n, int inside)	/* the argument of a PHI with two of them: from the loop, or from outside */
+{
+	struct ins *i = &in[n];
+
+	return pool[i->x + (at[pool[i->x]] == (u16)inside ? 1 : 3)];
+}
+
+/* The step of the counter n, a constant: n = PHI(start, n + step). `next` gets the addition. 0: it is not one. */
+static int counter(int n, int *next)
+{
+	int k;
+
+	if (in[n].op != PHI || in[n].t != 'w' || in[n].mo != 2 || at[pool[in[n].x]] == at[pool[in[n].x + 2]])
+		return 0;
+	k = phifrom(n, 1);
+	if (in[k].op != ADD || (int)in[k].a != n || in[in[k].b].op != CW || !at[in[k].blk])
+		return 0;
+	*next = k;
+	return in[in[k].b].mo;
+}
+
+static int atentry(int op, int a, int b)	/* a op b before the loop */
+{
+	int n = newins(op, 'w');
+
+	in[n].a = a;
+	in[n].b = b;
+	append(entry, n);
+	return n;
+}
+
+static int constant(int c)
+{
+	int n = newins(CW, 0);
+
+	in[n].mo = c;
+	append(entry, n);
+	return n;
+}
+
+static int isaddress(int n)	/* an access in the loop has this value as its base */
+{
+	int i, k;
+
+	for (i = 1; i <= nrpo; i++)
+		if (at[rpo[i]])
+			for (k = bl[rpo[i]].first; k; k = in[k].next)
+				if ((in[k].op == LOAD || in[k].op == STORE) && in[k].mk == 'v' && (int)in[k].mb == n)
+					return 1;
+	return 0;
+}
+
+/*
+ * n = p op v, for a counter p and a value v from outside: n becomes a counter q of its own. The result is q.
+ */
+static int newcounter(int h, int p, int next, int step, int n, int v)
+{
+	int q, start, by, k, op = in[n].op;
+
+	bring(v);
+	start = phifrom(p, 0);
+	bring(start);
+	start = atentry(op, start, v);
+	if (op == ADD)
+		by = constant(step);
+	else if (in[v].op == CW)
+		by = constant(op == SHL ? (int)(i16)((u16)step << (in[v].mo & 15)) : (int)(i16)((u16)step * (u16)in[v].mo));
+	else
+		by = step == 1 ? v : atentry(MUL, v, constant(step));
+	q = newphi(h, 'w', 2);
+	k = newins(ADD, 'w');
+	in[k].a = q;
+	in[k].b = by;
+	after(next, k);
+	phiarg(q, entry, start);
+	for (op = 0; op < 2; op++)
+		if (at[pool[in[p].x + 2 * op]])
+			phiarg(q, pool[in[p].x + 2 * op], k);
+	return q;
+}
+
+static void counters(int h)
+{
+	int p, i, n, next, step, more, b, v, made = 0, q;
+
+	for (more = 1; more && made < 12; ) {
+		more = 0;
+		for (p = bl[h].first; p && in[p].op == PHI && !more; p = in[p].next) {
+			step = counter(p, &next);
+			if (step == 0)
+				continue;
+			for (i = 1; i <= nrpo && !more; i++) {
+				b = rpo[i];
+				if (!at[b])
+					continue;
+				for (n = bl[b].first; n && !more; n = in[n].next) {
+					if (n == next || in[n].t != 'w')
+						continue;
+					v = 0;
+					if (in[n].op == SHL && (int)in[n].a == p && in[in[n].b].op == CW || in[n].op == MUL && (int)in[n].a == p)
+						v = in[n].b;
+					else if ((in[n].op == MUL || in[n].op == ADD) && (int)in[n].b == p) {
+						in[n].b = in[n].a;
+						in[n].a = p;
+						v = in[n].b;
+					} else if (in[n].op == ADD && (int)in[n].a == p)
+						v = in[n].b;
+					if (v == 0 || !outside(v) || in[n].op == ADD && (in[v].op == CW || !isaddress(n)) || !room(20) || !poolroom(8))
+						continue;
+					q = newcounter(h, p, next, step, n, v);
+					rep[n] = q;
+					drop(n);
+					replace();
+					more = 1;
+					made++;
+				}
+			}
+		}
+	}
+}
+
+/* ---- All loops ---- */
+
+#define MAXLOOP 50
+
+void loops(void)
+{
+	static u16 heads[MAXLOOP];
+	int i, k, n = 0, deep;
+
+	loopdepth();
+	for (i = 1; i <= nrpo && n < MAXLOOP; i++)
+		if (loopbody((int)rpo[i]))
+			heads[n++] = rpo[i];
+	if (n == 0)
+		return;
+	for (deep = 9; deep > 0; deep--)
+		for (k = 0; k < n; k++) {
+			if ((int)bl[heads[k]].depth != deep && !(deep == 9 && bl[heads[k]].depth > 9) || nbl + 2 >= maxbl || !room(40) || !poolroom(60))
+				continue;
+			loopbody((int)heads[k]);
+			makeentry((int)heads[k]);
+			findorder();
+			dominators();
+			loopdepth();
+			loopbody((int)heads[k]);
+			lookstores();
+			invariants((int)heads[k]);
+			counters((int)heads[k]);
+		}
+}
+
+/* ---- The place of an addition ---- */
+
+/*
+ * v = x + c, with other accesses at the address x in the same block: the addition goes behind the last one that is below
+ * x + c, and the later ones use v. Then x and v can be the same register, and an access can do the addition.
+ */
+static void move(int n)
+{
+	int k, x = in[n].a, c = in[in[n].b].mo, place = 0, first = 0, seen = 0, behind = 0, v;
+	struct ins *u;
+
+	for (k = bl[in[n].blk].first; k; k = in[k].next) {
+		u = &in[k];
+		if (k == n) {
+			behind = 1;
+			seen++;
+			continue;
+		}
+		v = u->mk == 'v' && (int)u->mb == n || (int)u->a == n || (int)u->b == n;
+		if (k == x || (int)u->a == x || (int)u->b == x || u->mk == 'v' && (int)u->mb == x && (u->mo < c || u->op != LOAD && u->op != STORE)) {
+			seen += ((int)u->a == x) + ((int)u->b == x) + (u->mk == 'v' && (int)u->mb == x);
+			place = k;
+			first = 0;
+			if (behind == 2)
+				return;		/* a use of v is before this place */
+		} else if (u->mk == 'v' && (int)u->mb == x) {
+			seen++;
+			if (first == 0)
+				first = k;
+		}
+		if (v)
+			behind = 2;
+	}
+	if ((int)uses[x] != seen || place && in[place].next == 0 || !behind)
+		return;
+	if (place == 0 && first == 0)
+		return;
+	k = place ? (int)in[place].next : first;
+	if (!room(4))
+		return;
+	while (in[k].op == PHI || k == n)
+		k = in[k].next;
+	movebefore(k, n);
+	v = newins(CW, 0);	/* the old constant can be behind this place */
+	in[v].mo = c;
+	before(n, v);
+	in[n].b = v;
+	for (k = in[n].next; k; k = in[k].next)
+		if (in[k].mk == 'v' && (int)in[k].mb == x) {
+			in[k].mb = n;
+			in[k].mo -= c;
+		}
+}
+
+void sink(void)
+{
+	int i, n, k, count;
+	static u16 list[30];
+
+	countuses();
+	for (i = 1; i <= nrpo; i++) {
+		count = 0;
+		for (n = bl[rpo[i]].first; n; n = in[n].next)
+			if (in[n].op == ADD && in[n].t == 'w' && in[in[n].b].op == CW && in[in[n].b].mo > 0 && count < 30)
+				list[count++] = n;
+		for (k = 0; k < count; k++)
+			move((int)list[k]);
+	}
+}

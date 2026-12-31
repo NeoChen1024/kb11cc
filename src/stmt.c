@@ -3,11 +3,12 @@
 
 struct swcase {
 	struct swcase *next;
-	i16 v;
+	i32 v;
 	int l;
 };
 static struct swcase *cases;	/* of the inner switch, the last one first */
 static int inswitch, other;	/* its label for `default`, or 0 */
+static int inlong;		/* its number is a long */
 static int breakto, continueto;
 static struct sym *labels;
 static struct type *result;
@@ -28,6 +29,11 @@ static int target(struct name *n, int defined)
 		n->label->flags |= F_DEFINED;
 	}
 	return n->label->off;
+}
+
+static int nodes(struct node *n)
+{
+	return n == 0 ? 0 : n->op == O_CALL ? 100 : 1 + nodes(n->l) + nodes(n->r);
 }
 
 static struct node *condition(void)
@@ -65,6 +71,15 @@ static void block(void)
 	leave();
 }
 
+/* The end of a loop: a small test is there a second time, so that each turn has only one jump. */
+static void bottom(struct node *test, int top, int work, int end)
+{
+	if (test && nodes(test) <= 16)
+		gencond(test, work, end);
+	else
+		jump(top);
+}
+
 static void forloop(void)
 {
 	struct node *test = 0, *step = 0;
@@ -96,7 +111,7 @@ static void forloop(void)
 	label(again);
 	if (step)
 		genvoid(step);
-	jump(top);
+	bottom(test, top, work, end);
 	label(end);
 	leave();
 }
@@ -106,10 +121,12 @@ static void switchstatement(void)
 	struct swcase *outer = cases, *p;
 	int o = other, i = inswitch, b = breakto, v, n = 0, table = newlabel(), end = newlabel();
 	struct node *e = condition();
+	int wide = inlong;
 
 	if (!isint(e->t))
 		error("a switch needs a whole number", (char *)0);
-	v = gen(cast(e, &tint));
+	inlong = e->t->k >= K_LONG && e->t->k <= K_ULONG;
+	v = gen(cast(e, inlong ? &tlong : &tint));
 	jump(table);
 	cases = 0;
 	other = 0;
@@ -120,9 +137,16 @@ static void switchstatement(void)
 	label(table);
 	for (p = cases; p; p = p->next)
 		n++;
-	fprintf(out, "sw %d %d %d\n", v, other ? other : end, n);
-	for (p = cases; p; p = p->next)
-		fprintf(out, "k %d %d\n", p->v, p->l);
+	if (inlong) {
+		for (p = cases; p; p = p->next)
+			gencase(v, p->v, p->l);
+		jump(other ? other : end);
+	} else {
+		fprintf(out, "sw %d %d %d\n", v, other ? other : end, n);
+		for (p = cases; p; p = p->next)
+			fprintf(out, "k %d %d\n", (int)p->v, p->l);
+	}
+	inlong = wide;
 	label(end);
 	cases = outer;
 	other = o;
@@ -132,7 +156,7 @@ static void switchstatement(void)
 
 static void onestatement(void)
 {
-	int a, b, c;
+	int a, b, c, again;
 	struct node *n;
 	struct swcase *p, *q;
 	struct name *name;
@@ -170,10 +194,14 @@ static void onestatement(void)
 		c = newlabel();
 		jump(a);
 		label(a);
-		gencond(condition(), b, c);
+		n = condition();
+		gencond(n, b, c);
 		label(b);
-		loop(a, c);
-		jump(a);
+		again = newlabel();
+		loop(again, c);
+		jump(again);
+		label(again);
+		bottom(n, a, b, c);
 		label(c);
 		return;
 	case T_DO:
@@ -207,7 +235,9 @@ static void onestatement(void)
 		if (tok == T_CASE) {
 			next();
 			p = (struct swcase *)alloc((int)sizeof(struct swcase));
-			p->v = (i16)constant();
+			p->v = constant();
+			if (!inlong)
+				p->v = (i16)p->v;
 			p->l = a;
 			for (q = cases; q; q = q->next)
 				if (q->v == p->v)
