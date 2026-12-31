@@ -21,12 +21,24 @@ OUT = BUILD / "tests"
 EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
 # not -O1: GCC 16.2.1 then forgets the second condition of `b == a && (unsigned char)a == b`
 HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O0", "-fwrapv", "-fsigned-char"]
-PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("k3", "k4")]  # and the pass whose output it reads
-LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv"]
+# each pass, the file that it reads, the file that it writes, and its option
+PASSES = [
+    ("k1", "", "k1", None),
+    ("k2", "k1", "k2", None),
+    ("k4", "k2", "k4", None),
+    ("k3", "k4", "k3", None),
+    ("k3", "k1", "k3", None),
+    ("k2", "k1", "whole", "-whole"),
+    ("k3", "whole", "k3", None),
+    ("k2", "k1", "cut", "-cut"),
+    ("k4", "cut", "k4", None),
+    ("k3", "k4", "k3", None),
+]
+LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
-    "k2": "ir read text flow ssa simple opt loop inline write".split(),
-    "k3": ["k3", "text"],
+    "k2": "ir read calls text flow ssa simple opt loop inline piece write".split(),
+    "k3": ["k3", "tails", "text"],
     "k4": "ir read text flow fold sel ra emit".split(),
     "kb11cc": ["kb11cc"],
 }
@@ -158,7 +170,10 @@ def wrong(options):
 @Part("damaged programs", needs_guest=False)
 def damaged(options):
     """Changes of single words in the test programs never stop the front end with a signal or an endless loop."""
-    texts = [re.findall(rb'"(?:\\.|[^"\n])*"|\w+|\s+|.', re.sub(rb"#include.*", b"", f.read_bytes())) for f in sorted((HERE / "c").glob("*.c"))]
+    texts = [
+        re.findall(rb'"(?:\\.|[^"\n])*"|\w+|\s+|.', re.sub(rb"#include.*", b"", f.read_bytes()))
+        for f in sorted((HERE / "c").glob("*.c"))
+    ]
 
     def one(seed):
         r = random.Random(seed)
@@ -202,7 +217,9 @@ def programs(options):
             if oracle == "cc":
                 r, program = guest(["cc", "-o", "old", file.name], where), lambda: guest(["./old"], where)
             else:
-                r, program = run([*HOST, "-std=gnu89" if "cc" in oracles else "-std=gnu99", "-o", "host", file.name], where), lambda: run(["./host"], where)
+                r, program = run(
+                    [*HOST, "-std=gnu89" if "cc" in oracles else "-std=gnu99", "-o", "host", file.name], where
+                ), lambda: run(["./host"], where)
             if r.returncode:
                 return f"{oracle}: {(r.stdout + r.stderr).decode()[:500]}"
             want = result(program())
@@ -261,9 +278,9 @@ def generation(options, name, compiler):
 
     def one(name):
         kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
-        for p, before in PASSES:
-            text, out = where / f"{name}.{before}", f"{name}.{p}"
-            option = ["-trad"] * (name == "c_old" and p == "k1")
+        for p, before, after, option in PASSES:
+            text, out = where / f"{name}.{before}", f"{name}.{after}"
+            option = [option] if option else ["-trad"] * (name == "c_old" and p == "k1")
             with open(text) as f, open(text) as g:
                 here, there = run([BUILD / p, *option], where, stdin=f), guest([f"bin/{p}", *option], where, stdin=g)
             if here.returncode or there.returncode or here.stdout != there.stdout:
@@ -291,13 +308,20 @@ def command(options):
     where = OUT / "native"
 
     def one(_):
-        (where / "one.c").write_text("extern int two();\nint main(void) { printf(\"%d\\n\", two(20)); return 3; }\n#include <stdio.h>\n")
+        (where / "one.c").write_text(
+            'extern int two();\nint main(void) { printf("%d\\n", two(20)); return 3; }\n#include <stdio.h>\n'
+        )
         (where / "two.c").write_text("int two(int n) { return n * 2 + BASE; }\n")
         r = guest(["bin/kb11cc", "-Bbin/", "-DBASE=2", "-o", "both", "one.c", "two.c"], where)
         if r.returncode:
             return f"exit {r.returncode}: {(r.stdout + r.stderr).decode()[:500]}"
         r = result(guest(["./both"], where))
-        return None if r == b"42\nexit 3\n" else f"the program gives {r}"
+        if r != b"42\nexit 3\n":
+            return f"the program gives {r}"
+        # as `cc`: an object two times is there one time, and the object of a single source stays if there are others
+        r = guest(["bin/kb11cc", "-Bbin/", "-o", "again", "one.c", "two.o", "two.o"], where)
+        r = result(guest(["./again"], where)) if r.returncode == 0 else r.stdout + r.stderr
+        return None if r == b"42\nexit 3\n" and (where / "one.o").exists() else f"two times the same object: {r}"
 
     return one, [0]
 

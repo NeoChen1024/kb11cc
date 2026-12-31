@@ -33,9 +33,10 @@ different optimizations, and each one needs a measurement on real programs.
    programs of 2.11BSD need. The few files that need more get a change.
 7. **No constant depends on the computer.** The compiler calculates all numbers with 16 and 32 bits, and floating constants
    with its own functions.
-8. **A function that is too large for the tables of a pass stays as it is.** `k3` takes functions of all sizes, with simple
-   code. The limits are the same on both computers, so the output is the same too. `-big` makes the tables larger, but not on
-   a PDP-11.
+8. **The limits of the tables are the same on both computers,** so the output is the same too. `k2` divides a function that is
+   too large ("Large functions"). If that is not possible, `k3` takes the function as it is, with simple code. `-big` makes
+   the tables larger, but not on a PDP-11.
+9. **The names of the options have three or four letters,** as is usual on this system.
 
 ## The ABI
 
@@ -77,6 +78,28 @@ This is a proposal: calls between the functions of one program with arguments in
 see would then have two names. The normal name keeps the ABI, so that a library can call it, for example `qsort`. A private
 call to a function without the second name would be an error of `ld`, and not a wrong program.
 
+## Large functions
+
+The tables of `k2` and `k4` have room for about 500 instructions of a function. 5 % of the functions in the programs of 2.11BSD
+are larger, but these have a third of all instructions **[measured]** (2026-12-31, 246 of 4682 functions).
+
+- `k1` marks the places between two statements. `k2` divides the function at the marks with the fewest statements around them.
+  A piece has 120 to 360 instructions.
+- `k2` and `k4` work on one piece at a time, as on a function. All pieces are in one function of the assembler, with one frame.
+- A variable that more than one piece uses is in the frame. The two variables with the most uses are in `r4` and `r3`, if the
+  program does not use their addresses and the function does not call `setjmp`.
+- A jump into another piece goes to one of its entries. There, the registers for the variables have their values.
+- If a pass has no room for a piece, `kb11cc` runs `k2` again without the registers for the variables, and then without
+  pieces.
+
+## The size of the code
+
+The programs with overlays have little room, so the code must not be much larger than that of `cc`. `k3` puts equal ends of
+blocks together: if two places have the same lines before a jump to the same place, one of them jumps to the other one. In a
+loop, this needs more equal bytes, because it costs a jump.
+
+A loop gets a second copy of its test before the loop only if the test is small.
+
 ## Parts
 
 | File | Contents |
@@ -84,18 +107,22 @@ call to a function without the second name would be an error of `ld`, and not a 
 | `src/kb11cc.c` | The command. On another computer it runs `as` and `ld` with `KB11_EXEC` |
 | `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
 | `src/dfloat.c` | Numbers in the D format for the front end |
-| `src/ir.h`, `ir.c`, `read.c`, `flow.c`, `text.c` | For `k2` and `k4`: the tables of a function, the reader, the flow graph with dominators and loops. `read.c` puts small functions in the place of their calls |
-| `src/k2.h`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. Each value has one definition (SSA) between `ssa.c` and `write.c` |
+| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `text.c` | For `k2` and `k4`: the tables of a function, the reader, the flow graph with dominators and loops |
+| `src/k2.h`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
 | `src/k4.h`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
-| `src/k3.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others |
+| `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
 | `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones |
 
 The tests compare the output of random programs with that of the host compiler for each level. The compiler also compiles
 itself: the passes from `cc` on 2.11BSD, those from `kb11cc`, and those of the other computer must give the same output.
 
+The test with the complete system is in NeoPDP (`make system-pdp11`). It builds all programs of 2.11BSD with `cc` and with
+`kb11cc`, and compares what they do. Then the shell, `make`, the compiler, the assembler and the linker from `kb11cc` build
+the system again with `cc`, and each file must be the same as before.
+
 ## Stages
 
-The stages 1 and 2 are complete.
+The stages 1 to 3 are complete, apart from the "Known limits".
 
 | Stage | Contents | End |
 |---|---|---|
@@ -105,30 +132,34 @@ The stages 1 and 2 are complete.
 | 4 | The compiler compiles itself on a PDP-11, and the kernel | Three generations are the same. The new kernel builds the complete system |
 
 **[measured]** 2026-12-31, on the RTL model of the core, clocks of the user mode, against `cc -O`. The libraries are those of
-2.11BSD for all compilers.
+2.11BSD for all compilers. The compiler has the tables of a PDP-11.
 
 | Program | GCC 16 `-O2` | `-O` | `-O -priv` |
 |---|---|---|---|
-| CoreMark | 3.89 | 3.92 | 4.11 |
-| `mnist` | 1.86 | 1.48 | 1.65 |
-| `col` | 1.62 | 1.34 | 1.50 |
-| `diffh` | 1.26 | 1.12 | 1.17 |
-| `deroff` | 1.21 | 1.06 | 1.11 |
-| `sort` | 1.08 | 1.02 | 1.06 |
-| `grep` | 1.07 | 1.07 | 1.10 |
+| CoreMark | 3.89 | 4.10 | 4.14 |
+| `mnist` | 1.86 | 1.45 | 1.53 |
+| `col` | 1.62 | 1.28 | 1.39 |
+| `diffh` | 1.26 | 1.14 | 1.17 |
+| `deroff` | 1.21 | 1.12 | 1.12 |
+| `sort` | 1.08 | 1.02 | 1.05 |
+| `grep` | 1.07 | 1.05 | 1.06 |
 | `tr` | 1.06 | 1.17 | 1.17 |
-| `expand` | 1.03 | 1.13 | 1.14 |
-| `compress` | 1.02 | 1.14 | 1.14 |
-| `wc` | 0.94 | 1.07 | 1.09 |
-| `od` | 0.92 | 1.11 | 1.16 |
-| `diff` | | 1.06 | 1.09 |
-| The first pass of `cc` | | 1.08 | 1.17 |
+| `expand` | 1.03 | 0.93 | 1.06 |
+| `compress` | 1.02 | 1.14 | 1.18 |
+| `wc` | 0.94 | 1.08 | 1.10 |
+| `od` | 0.92 | 1.11 | 1.17 |
+| `diff` | | 1.08 | 1.11 |
+| The first pass of `cc` | | 1.02 | 1.22 |
 
-These numbers are with `-big`. The geometric mean is 1.24, and 1.30 with `-priv`. The measurements decide how much work stage
-3 gets.
+The geometric mean is 1.22, and 1.28 with `-priv`. `expand` is slower than with `cc -O`, but not with `-priv`.
+
+**[measured]** 2026-12-31, the sum of all programs of `/usr/src`: `kb11cc -O` gives 1.006 times the text of `cc -O`, and 1.03
+times the data.
 
 **Not planned at first:** optimization of more than one file at a time, because functions of one file can be sufficient; and
-an order of the instructions for two units, because the core finds it itself.
+an order of the instructions for two units, because the core finds it itself. The
+[list of open work](https://github.com/NeoChen1024/NeoPDP/blob/master/docs/pdp11/todo.md) of NeoPDP has a proposal for the
+time after stage 4: a preprocessor, a linker, and an optimization of the complete program that also removes unused code.
 
 ## Optimizations
 
@@ -159,7 +190,17 @@ clocks of a loop.
 
 ## To find out
 
-- **Large functions:** with the tables for a PDP-11, 90 of the 4682 functions in these files are too large for `k2` or `k4`
-  **[measured]** (2026-12-31).
-- **The room in each program with overlays, and in each overlay of the kernel:** this decides if the code can be larger than
-  that of `cc`.
+- **The room in each overlay of the kernel:** this decides if the code can be larger than that of `cc`.
+
+## Known limits
+
+These programs work, but they use the memory of a PDP-11 nearly completely, and a small difference between two compilers is
+sufficient. A new linker and the removal of unused code are the better solution, not changes for each program.
+
+- `csh`, `ex`, `jove`, `uucico`, `warp` and the first pass of `f77` have overlays with no free room. With `kb11cc`, `ld` says
+  that they are too large.
+- The second pass of `cc` has its instructions and its data in the same 64 KiB. With `kb11cc`, its text is some bytes longer
+  than five pages of 8 KiB. It then has less room for the expressions of a function, and one program of 2.11BSD is too large
+  for it.
+- `cpp` has less than 1 KiB of free memory for four files of `tcsh`. The order in which a function gets its buffers decides
+  if it is sufficient. The order of the parts of an expression is not that of `cc`.

@@ -17,6 +17,7 @@ void release(void);
 void fatal(char *s);
 char *symbol(char *s, int n);
 extern int profile;
+void tails(void);		/* tails.c */
 void countcalls(char *name);
 
 char *pass = "k3";
@@ -571,6 +572,9 @@ static void item(struct ins *i)
 		results++;
 		printf("mov\t$%u.,r1\nLZ%d:clrb\t(r0)+\nsob\tr1,LZ%d\n", (u16)i->d, results, results);
 		return;
+	case 'a' << 8 | 's':
+		puts((char *)i->w);
+		return;
 	case 'n' << 8 | 'e':
 	case 'c' << 8 | 'o':
 		if (t == 'd') {
@@ -634,6 +638,9 @@ static struct ins *read_(char *op)
 		return i;
 	}
 	switch (op[0] << 8 | op[1]) {
+	case 'a' << 8 | 's':
+		i->w = (i16 *)strcpy(alloc((int)strlen(p) + 1), p);
+		return i;
 	case 'c' << 8 | 'w':
 	case 'c' << 8 | 'd':
 		i->d = (i16)num();
@@ -802,7 +809,7 @@ static struct ins *nextins(void)
 		if (!getline_())
 			fatal("a function without an end");
 		op = word();
-	} while (op[0] == 'l' && op[1] == 0);
+	} while ((op[0] == 'l' || op[0] == 'n') && op[1] == 0);
 	return op[0] == 'E' ? 0 : read_(op);
 }
 
@@ -825,6 +832,8 @@ static void function(char *name)
 		op = word();
 		if (op[0] == 'E')
 			break;
+		if (op[0] == 'n' && op[1] == 0)
+			continue;
 		if (op[0] == 'l' && op[1] == 0) {
 			n = (int)num();
 			if (n >= MAXSLOT)
@@ -949,8 +958,7 @@ int main(int argc, char **argv)
 			break;
 		case 'T':		/* a function that k4 has finished */
 			floats |= *word() == '1';
-			while (getline_() && (p[0] != 'E' || p[1]))
-				puts(p);
+			tails();
 			break;
 		default:
 			fatal("a wrong line");

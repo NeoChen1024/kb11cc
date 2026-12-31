@@ -28,10 +28,11 @@ u8 prop[] = {
 	SR, 0, 0, 0, SR | SREG, 0, SR | SREG, SR | SREG, DW,		/* jsr addsp j jmp switch ret copy clear movsp */
 	SR | DW | ONEMEM, DW, SR | DR | DW | DREG, SR | DR | DW | DREG, SR | DR | DW | DREG, SR | DR | DW | DREG,	/* movf clrf addf subf mulf divf */
 	DR | DW, SR | DR | DREG, DR, 0, SR | DW | DREG, SR | DW | SREG, SR | DW | DREG, SR | DW | SREG, 0,	/* negf cmpf tstf cfcc movof movfo movif movfi setl */
-	0, DR | DW | DREG						/* seti sob */
+	0, DR | DW | DREG, 0						/* seti sob jx */
 };
 
 int nhomes;
+u8 fixedregs;
 struct opnd *homes;
 
 static unsigned *row;		/* where the row of a node starts in the matrix */
@@ -104,7 +105,17 @@ static void refs(struct mi *i)
 		written[nwritten++] = i->s.r;
 		return;
 	case I_SWITCH:
-		written[nwritten++] = i->s.r;
+		if (i->s.m)
+			written[nwritten++] = i->s.r;
+		else
+			for (k = 2; k <= 4; k++)
+				if (fixedregs >> k & 1)
+					written[nwritten++] = k;
+		return;
+	case I_JX:
+		for (k = 2; k <= 4; k++)
+			if (fixedregs >> k & 1)
+				readset[nread++] = k;
 		return;
 	case I_JSR:
 		written[nwritten++] = 0;
@@ -322,6 +333,9 @@ static void findglobals(void)
 	memset((char *)first, 0, nv * 2);
 	memset((char *)global, 0, nv * 2);
 	nglobal = 0;
+	for (k = 2; k <= 4; k++)
+		if (fixedregs >> k & 1)
+			global[k] = ++nglobal;
 	for (k = 0; k < nv; k++)
 		state[k] &= TINY;
 	for (b = 1; b; b = bl[b].next)
@@ -344,7 +358,7 @@ static void graph(void)
 	unsigned size = 0;
 
 	findglobals();
-	for (v = VREG; v < nv; v++)
+	for (v = 0; v < nv; v++)
 		if (global[v])
 			globals[global[v] - 1] = v;
 	setsize = (nglobal + 7) >> 3;
@@ -418,7 +432,8 @@ static int canmerge(int a, int b)
 	return n < most;
 }
 
-static void coalesce(void)
+/* homes_: only values that go into the memory. For them the number of registers does not matter. */
+static void coalesce(int homes_)
 {
 	int k, a, b, more = 1;
 
@@ -427,9 +442,11 @@ static void coalesce(void)
 		for (k = 0; k < nmoves; k++) {
 			a = root((int)mi[moves[k]].d.r);
 			b = root((int)mi[moves[k]].s.r);
-			if (a == b || a < VREG || b < VREG || meets(a, b) || !isfp(a) != !isfp(b) || !canmerge(a, b))
+			if (a == b || a < VREG || b < VREG || meets(a, b) || !isfp(a) != !isfp(b) ||
+			    (homes_ ? !(state[a] & state[b] & SPILL) : !canmerge(a, b)))
 				continue;
 			merge(a, b);
+			state[b] &= ~SPILL;
 			more = 1;
 		}
 	}
@@ -636,7 +653,7 @@ static void cluster(int b, int n, int v)
 			break;
 		last = k;
 	}
-	if (last == 0)
+	if (last == 0 || mi[mi[last].next].op == I_J)		/* the store would change the flags */
 		return;
 	t = tiny(isfp(v));
 	vmask[t] = vmask[v];
@@ -720,8 +737,10 @@ void allocate(void)
 		if (k > 20)
 			giveup();
 		graph();
-		coalesce();
+		coalesce(0);
 		n = colors();
+		if (n)
+			coalesce(1);
 		rename_(n == 0);
 		workfree(mark);
 		if (n == 0)

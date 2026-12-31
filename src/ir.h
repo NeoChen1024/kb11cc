@@ -18,17 +18,45 @@ char *symbol(char *s, int n);	/* the name in the assembler */
 extern int profile;		/* -p */
 void countcalls(char *name);
 
+/*
+ * A function that is too large comes in pieces (docs/design.md, "Large functions"). `piece` is the number of the one in the
+ * memory, or 0. Its block 1 is only a switch without a value: it goes to all places at which other pieces enter, and each
+ * case has the number of the place. JX leaves the piece, to the place x. The variables below nshared are those of all pieces.
+ */
+extern int piece, nshared;
+extern int places;		/* the numbers of the places are below this one */
+extern u8 *lab;			/* the optimizer: for each label its piece, and ENTRY if another piece jumps to it */
+#define ENTRY 128
+extern int cut;			/* the line behind the piece, or 0 */
+extern int argalways;		/* another piece takes the address of an argument */
+extern int waiting;		/* the code generator: the entries of the next piece, or 0 */
+extern unsigned worked_;	/* the optimizer: the tables of all pieces are below this */
+extern int lines, vbase;	/* of the function that are read, and of the values */
+#define NREG 2
+extern int inreg[NREG];		/* the variables (numbers in info[]) that are in r4 and r3 in all pieces, or 0 */
+extern int naming;		/* the size of a variable is its number in info[] */
+extern int (*large)(char *name);	/* reads a large function and does it in pieces. The result is 0 if that is not possible */
+struct slotinfo {
+	u16 size, uses;		/* the weight of all accesses */
+	small map;		/* its number in all pieces, or 0 */
+	u8 t, fl;
+};
+extern struct slotinfo *info;	/* for each variable of the front end, and from ARGINFO on for the words of the arguments */
+#define ARGINFO 230
+#define ARGWORDS 20
+
 /* Copies all items of a file. For each function it calls function(), or it copies the function if that is too large. */
 void filter(void);
 void options(int argc, char **argv);	/* sets the limits */
 void function(char *name);
+void readfunction(char *name);
 
 /* ---- A function ---- */
 
 enum {
 	NOP, UNDEF, CW, CL, CD, LA, LOAD, STORE, COPY, CLEAR,
 	ADD, SUB, MUL, DIV, REM, AND, OR, XOR, SHL, SHR, UDV, URM, USR, NEG, COM, CV, MV, WMUL, PHI,
-	PUSH, PUSHM, CALL, CALLI, BR, JP, SW, RET, RETM
+	PUSH, PUSHM, CALL, CALLI, BR, JP, SW, RET, RETM, JX
 };
 
 enum { EQ, NE, LT, LE, GT, GE, LO, LS, HI, HS };	/* conditions, in ins.k */
@@ -38,6 +66,10 @@ enum { BW, CW_, WL, UL, LW, WD, UD, LD, ND, DW, DU, DL, DN, DF };	/* conversions
 #define KEEP 2			/* dead code elimination found a use */
 #define MEMORY 1		/* in slot.fl: it cannot become a value */
 #define TAKEN 2			/* a pointer can have its address */
+#define ALWAYS 4		/* another piece of the function takes its address */
+#define INREG 16			/* in a register in all pieces; its size is the number of the register */
+#define ENTERS 32		/* a piece reads it before it writes it */
+#define NAMED 8			/* for the lines at the end */
 
 /*
  * An instruction. Its number is also the number of its value in the optimizer. The address has a kind (0: none), its base
@@ -92,7 +124,9 @@ int newdcon(void);
 void addlast(int b, int i);
 int room(int n);		/* if n more instructions have a place */
 void recycle(void);
-extern int maxpool;
+extern int maxpool, maxslot;
+
+extern int cutting, inmemory;	/* -cut, -mem */
 extern int ownabi;		/* the calls of functions in this program need no frame of csv */
 extern int isglobal;		/* other files see the function */
 extern unsigned worksize;

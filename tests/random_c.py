@@ -23,10 +23,23 @@ S32 in[] = {0, 1, -1, 5, 127, 128, -128, 255, 256, 0x1234, 32767, 32768L, -32768
     0x7fffffffL};
 #define N (sizeof in / sizeof in[0])
 U8 g8[16]; U16 g16[16]; U32 g32[16]; struct st gs[4], *gp = &gs[1];
+U8 r8[40], *p8 = r8 + 5; U16 r16[40], *p16 = r16 + 5; U32 r32[40], *p32 = r32 + 5;
 """
+# Pointers into the arrays r8, r16 and r32: of the complete file, `static`, and local. walk() keeps them inside.
+POINTERS = {"p8": 8, "p16": 16, "p32": 32, "k8": 8, "k16": 16, "l8": 8, "l16": 16, "l32": 32}
 # A `=` of the first type can have the value of any expression.
-PLACES = ["g8[(i + 3) & 15]", "g16[(i + 5) & 15]", "g32[(i + 7) & 15]", "gs[i & 3].c", "gs[i & 3].w", "gs[i & 3].l", "gp->in.h",
-    "gp->in.u", "gp[i & 1].b[i % 3]", "gs[i & 3].in.u"]
+PLACES = [
+    "g8[(i + 3) & 15]",
+    "g16[(i + 5) & 15]",
+    "g32[(i + 7) & 15]",
+    "gs[i & 3].c",
+    "gs[i & 3].w",
+    "gs[i & 3].l",
+    "gp->in.h",
+    "gp->in.u",
+    "gp[i & 1].b[i % 3]",
+    "gs[i & 3].in.u",
+]
 FIELDS = ["gs[i & 3].f3", "gp->f7", "gp[1].f9"]
 
 
@@ -94,7 +107,11 @@ class Function:
             if k < 0.27:
                 return self.switch(depth)
         if k < 0.33:
-            return f"{r.choice(places)}{r.choice(['++', '--'])};" if r.random() < 0.5 else f"{r.choice(['++', '--'])}{r.choice(places)};"
+            return (
+                f"{r.choice(places)}{r.choice(['++', '--'])};"
+                if r.random() < 0.5
+                else f"{r.choice(['++', '--'])}{r.choice(places)};"
+            )
         if k < 0.38:
             # the variable of the step is not in the rest of the statement
             step = r.choice(["x++", "--x", "x--", "++x"])
@@ -109,8 +126,15 @@ class Function:
         if k < 0.46 and "i" in self.names:
             return f"{r.choice(FIELDS)} {r.choice(['=', '+=', '^=', '|='])} {self.expression(1)};"
         if k < 0.49 and "i" in self.names:
-            return r.choice(["gs[i & 3] = gs[(i + 1) & 3];", "gs[2] = change(gs[i & 3], (S16)y);", "*gp = gs[3];",
-                "s += change(gs[i & 3], (S16)x).l;", "gs[i & 3].d = (double)y; z ^= (S32)gs[i & 3].d;"])
+            return r.choice(
+                [
+                    "gs[i & 3] = gs[(i + 1) & 3];",
+                    "gs[2] = change(gs[i & 3], (S16)y);",
+                    "*gp = gs[3];",
+                    "s += change(gs[i & 3], (S16)x).l;",
+                    "gs[i & 3].d = (double)y; z ^= (S32)gs[i & 3].d;",
+                ]
+            )
         if k < 0.52:
             return f"k0 += {self.expression(1)}; y ^= k0;"
         if k < 0.55:
@@ -123,7 +147,46 @@ class Function:
             return f'{{ static char m[] = "{r.choice(["abc", "a longer text", "x"])}"; char *q = m; while (*q) s = s * 3 + *q++; }}'
         if k < 0.67:
             return f"{{ S16 v[4] = {{ {r.randrange(99)}, (S16)({self.expression(1)}) }}; z += (S32)v[0] + v[1] - v[{r.randrange(4)}]; }}"
+        if k < 0.77:
+            return self.walk()
+        if k < 0.79:
+            return self.last()
         return f"{r.choice(places)} {r.choice(['=', '+=', '^=', '-=', '&=', '|=', '*='])} {self.expression(3)};"
+
+    def walk(self):
+        """A pointer moves by up to two elements, near an access through it."""
+        r = self.r
+        q = r.choice(list(POINTERS))
+        bits = POINTERS[q]
+        n, v = r.choice(NUMBERS[:8]), r.choice(["x", "y", "z", "s"])
+        text = r.choice(
+            [
+                f"s += *{q}++;",
+                f"s ^= *--{q};",
+                f"*{q}++ = (U{bits})({self.expression(1)});",
+                f"if (*{q} && *++{q} == {n}) s++;",
+                f"if (*{q} != {n} || *--{q} > 3) {v} = {n};",
+                f"{v} = *{q}; {q}++;",
+                f"z = -(S32)*{q}; {q} += 2;",
+                f"*{q} += {n}; {q}--;",
+                f"{q}++; {v} ^= {q}[-1]; {q}[1] = {q}[0];",
+                f"*{q} = ++{q}[1]; {q} += {r.choice([1, -1])};",
+                f"{v} = {q}[1]; {q}++; s += *{q};",
+                f"{q}[2] = (S32)({q} - r{bits}); {q} -= 2;",
+                f"while (*{q}) {{ s++; {q}++; if ({q} >= r{bits} + 30) break; }}",
+            ]
+        )
+        return text + f" if ({q} >= r{bits} + 30) {q} = r{bits} + 4; if ({q} < r{bits} + 4) {q} += {r.randrange(9, 20)};"
+
+    def last(self):
+        """A variable without a value before a loop that runs one time or more."""
+        r = self.r
+        t = r.choice(["U16", "S16", "S32"])
+        test = r.choice(["calls < 1000", f"({self.expression(1)} | 1)", "p8 != 0"])
+        return (
+            f"{{ {t} l; S16 n = (U16)({self.expression(1)}) & 15; while (n >= 0 && {test}) {{ l = n; n -= {r.randrange(1, 9)}; "
+            f"{r.choice(['', 's += n;', 'if (n == 3) continue;', 'x ^= l;'])} }} {r.choice('xyzs')} += l; }}"
+        )
 
     def statements(self, depth, most):
         return " ".join(self.statement(depth) for _ in range(self.r.randrange(1, most + 1)))
@@ -132,8 +195,21 @@ class Function:
         r = self.r
         self.loops += 1
         v, n, k = "ij"[self.loops - 1], r.randrange(1, 12), r.randrange(3)
-        old, self.names = self.names, self.names + [v] + (["g8[i & 15]", "g16[i & 15]", "g32[i & 15]", "gs[i & 3].l", "gp->w", "gp->f7",
-            "gs[i & 3].f3", "gs[i & 3].c", "gp->in.u"] if v == "i" else [])
+        old, self.names = self.names, self.names + [v] + (
+            [
+                "g8[i & 15]",
+                "g16[i & 15]",
+                "g32[i & 15]",
+                "gs[i & 3].l",
+                "gp->w",
+                "gp->f7",
+                "gs[i & 3].f3",
+                "gs[i & 3].c",
+                "gp->in.u",
+            ]
+            if v == "i"
+            else []
+        )
         body = self.statements(depth - 1, 3)
         if r.random() < 0.3:
             body += f" if ({self.condition(1)}) {r.choice(['break', 'continue'])};"
@@ -164,7 +240,12 @@ class Function:
         else:
             head = f"U32 f{self.number}({', '.join(f'{t} {v}' for t, v in zip(types, 'abc'))})"
         self.types.append(types)
-        lines = [head, "{", "    U16 i = 0, j = 0; U32 s = 0; U8 x = a; S16 y = b; S32 z = c; static U32 k0; "]
+        lines = [
+            head,
+            "{",
+            "    U16 i = 0, j = 0; U32 s = 0; U8 x = a; S16 y = b; S32 z = c; static U32 k0; ",
+            "    U8 *l8 = r8 + 7; U16 *l16 = r16 + 6; U32 *l32 = r32 + 9; static U8 *k8 = r8 + 8; static U16 *k16 = r16 + 9;",
+        ]
         lines += [f"    {self.statement(2)}" for _ in range(self.r.randrange(3, 9))]
         lines += ["    return s ^ (U32)x ^ (U32)y * 3 ^ (U32)z ^ i ^ j;", "}", ""]
         proto = f"U32 f{self.number}({', '.join(types)});\n"
@@ -189,7 +270,9 @@ def small_functions(r):
             body += f"{whole[0]} = ({t})({f.expression(1)}); v {r.choice(['+=', '-='])} ({kind}){'(S16)' if kind == 'double' else ''}{whole[0]}; "
         for v, t in zip("abc", types):
             if t not in BITS:
-                body += f"if ({v} {r.choice(COMPARE)} (double){r.randrange(-300, 300)}) v {r.choice(['+=', '-='])} ({kind})(S32){v}; "
+                body += (
+                    f"if ({v} {r.choice(COMPARE)} (double){r.randrange(-300, 300)}) v {r.choice(['+=', '-='])} ({kind})(S32){v}; "
+                )
         names = "abc"[: len(types)]
         text += f"static {kind} s{n}({', '.join(f'{t} {v}' for t, v in zip(types, names)) or 'void'}) {{ {body}return v; }}\n"
         made.append((f"s{n}", types))
@@ -214,6 +297,7 @@ def program(seed, functions):
         text += f"        h = h * 31 + f{n}(in[i], in[j], in[(i + j) % N]);\n    }}\n"
         text += f'    printf("f{n} %lx\\n", (unsigned long)h);\n'
     text += "    for (h = 0, i = 0; i < 16; i++) h = h * 31 + g8[i] + g16[i] * 7L + g32[i];\n"
+    text += "    for (i = 0; i < 40; i++) h = h * 31 + r8[i] + r16[i] * 7L + r32[i];\n    h += (p8 - r8) + (p16 - r16) * 41L + (p32 - r32);\n"
     text += "    for (i = 0; i < 4; i++) h = h * 31 + gs[i].c + gs[i].w + gs[i].l + gs[i].f3 + gs[i].f7 + gs[i].f9 + gs[i].b[1] + gs[i].in.u;\n"
     return text + '    printf("g %lx\\n", (unsigned long)h);\n    return 0;\n}\n'
 

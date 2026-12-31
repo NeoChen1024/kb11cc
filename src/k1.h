@@ -11,7 +11,7 @@ enum {
 	/* the operators with an assignment, in the order of the operators of the tree */
 	T_ADDA, T_SUBA, T_MULA, T_DIVA, T_REMA, T_ANDA, T_ORA, T_XORA, T_SHLA, T_SHRA,
 	/* the words of the language */
-	T_AUTO, T_BREAK, T_CASE, T_CHAR, T_CONST, T_CONTINUE, T_DEFAULT, T_DO, T_DOUBLE, T_ELSE, T_ENUM, T_EXTERN,
+	T_ASM, T_AUTO, T_BREAK, T_CASE, T_CHAR, T_CONST, T_CONTINUE, T_DEFAULT, T_DO, T_DOUBLE, T_ELSE, T_ENUM, T_EXTERN,
 	T_FLOAT, T_FOR, T_GOTO, T_IF, T_INLINE, T_INT, T_LONG, T_REGISTER, T_RESTRICT, T_RETURN, T_SHORT, T_SIGNED, T_SIZEOF,
 	T_STATIC, T_STRUCT, T_SWITCH, T_TYPEDEF, T_UNION, T_UNSIGNED, T_VOID, T_VOLATILE, T_WHILE
 };
@@ -37,7 +37,7 @@ struct type {
 struct param {
 	struct param *next;
 	struct type *type;
-	struct name *name;
+	struct name *name;	/* only in the type of a function with a body */
 };
 
 /* The storage classes. C_MEMBER and the later ones are not variables. */
@@ -49,15 +49,19 @@ enum { C_NONE, C_AUTO, C_PARAM, C_EXTERN, C_STATIC, C_TYPEDEF, C_ENUM, C_MEMBER,
 #define F_SEEN 16		/* the program uses it */
 #define F_GLOBAL 32		/* other files see it */
 
+/* newsym() gives a symbol only the first fields that its class needs: the headers of a large program have many names. */
 struct sym {
 	struct name *name;
-	struct sym *outer;	/* the one with the same name outside of this block; of a member: the last member before it */
 	struct sym *next;	/* in its block or its structure */
 	struct type *type;
 	u8 sc, level, flags;
-	i16 off;		/* a slot, an offset, a label, the value of an enum; the size of a structure; the token of a word */
+	/* not for variables, functions, types and words of the complete file */
+	i16 off;		/* a slot, an offset, a label, the value of an enum; the size of a structure */
+	struct sym *outer;	/* the one with the same name outside of this block; of a member: the last member before it */
+	/* only for tags */
 	struct sym *mem;	/* the members of a structure */
 };
+#define word_ level		/* of a word of the language: its token - T_ASM */
 #define bits_ flags		/* of a member: the number of bits, or 0 */
 #define bit_ level		/* and the lowest one */
 
@@ -90,6 +94,8 @@ extern struct name *tokname;
 extern i32 tokval;
 extern struct type *toktype;
 extern u16 tokf[4];
+#define STRMAX 2100
+extern char *strbuf;		/* the text of a string; main() has the place */
 extern char *tokstr;		/* the characters of a string */
 extern int toklen;		/* their number, with the 0 at the end */
 extern int errors;
@@ -141,7 +147,8 @@ extern int level;
 struct sym *declare(struct name *n, struct type *t, int sc);
 struct sym *newsym(struct name *n, struct type *t, int sc);
 struct sym *tagof(struct name *n);
-struct type *shared(struct type *t);	/* an older type that is the same, or t */
+struct type *known(struct type *t);	/* an older type that is the same, or 0 */
+struct type *shared(struct type *t);	/* the same, but t if there is none. t is the last one of alloc() */
 void enter(void);
 void leave(void);
 struct sym *filenames(void);	/* the names that the complete file sees */
@@ -187,8 +194,13 @@ void jump(int l);
 void genreturn(struct node *n);
 void genstart(struct sym *f);
 void genend(void);
+void between(int depth, int loops);	/* two statements: no value is alive here */
 void genclear(struct sym *s);
-void gencase(int v, i32 c, int l);	/* to the label l if the long v is c */
+void gencase(int s, i32 c, int l);	/* to the label l if the long in the slot s is c */
+void genasm(void);		/* asm ( "text" ) ; */
+int genkeep(struct node *n);	/* the slot that gets the value */
+void genswitch(int s, int other, int count);	/* the lines for the cases come next */
+void genless(int s, int c, int yes, int no);	/* the word in the slot s < c */
 void symbol(FILE *f, struct sym *s);
 
 /* decl.c */

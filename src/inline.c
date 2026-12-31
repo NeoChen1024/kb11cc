@@ -85,7 +85,8 @@ void threads(void)
 		size = 0;
 		for (n = bl[b].first; n; n = in[n].next) {
 			size++;
-			if (in[n].op == STORE && in[n].mk == 's' && (int)in[n].mb == s || in[n].op == PUSH || in[n].op == PUSHM)
+			if (in[n].op == STORE && in[n].mk == 's' && (int)in[n].mb == s || in[n].op == PUSH || in[n].op == PUSHM ||
+			    in[n].op == CALL && syms[in[n].ms][0] == '"')
 				size = 100;
 		}
 		if (size > 14)
@@ -106,7 +107,7 @@ void threads(void)
 			copyblock(b, q, k ? in[bl[b].last].x : in[bl[b].last].mo);
 		}
 	}
-	for (n = 1; n < nsl; n++)
+	for (n = nshared; n < nsl; n++)
 		sl[n].fl = 0;
 	if (made)
 		memset((char *)rep, 0, nin * 2);

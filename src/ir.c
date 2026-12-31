@@ -16,18 +16,22 @@ int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
  * same. With the option -big they are BIG times larger.
  */
 int big = 1;
-int maxin = 900, maxbl = 260;
-int maxread = 700;		/* instructions in the input; the rest of the table is for the passes */
-#define MAXSL (150 * big)
+int maxin = 800, maxbl = 260;
+int maxread = 640;		/* instructions in the input; the rest of the table is for the passes */
 #define MAXPOOL (maxpool * big)
-int ownabi, isglobal;
+int ownabi, isglobal, cutting, inmemory;
+int (*large)();
 int maxpool = 1800;		/* k4 has no PHI and needs less */
+int maxslot = 150;
 #define MAXSYM (200 * big)
 #define MAXPRED (500 * big)
 #define MAXD (60 * big)
 static struct ins nothing;
 u16 *stack, *at;		/* two numbers for each block, for one function at a time */
 jmp_buf start;
+int piece, nshared = 1;
+static int insize;	/* the places in in[] */
+unsigned worked_;
 int nfree;		/* a list of places for instructions that are free again */
 
 /* The function is too large: filter() copies it as it is. */
@@ -93,11 +97,18 @@ void options(int argc, char **argv)
 			big = BIG;
 		else if (strcmp(argv[argc - 1], "-p") == 0)
 			profile = 1;
+		else if (strcmp(argv[argc - 1], "-whole") == 0)
+			large = 0;
+		else if (strcmp(argv[argc - 1], "-cut") == 0)
+			cutting = 1;
+		else if (strcmp(argv[argc - 1], "-mem") == 0)
+			inmemory = 1;
 		else
 			ownabi = 1;	/* -priv */
 	maxin *= big;
 	maxread *= big;
 	maxbl *= big;
+	maxslot *= big;
 	worksize *= big == 1 ? 1 : big * 4;	/* some tables grow with the square */
 }
 
@@ -105,7 +116,7 @@ void tables(void)
 {
 	if (bl == 0) {
 		bl = (struct blk *)table(maxbl, (int)sizeof(struct blk));
-		sl = (struct slot *)table(MAXSL, (int)sizeof(struct slot));
+		sl = (struct slot *)table(maxslot, (int)sizeof(struct slot));
 		rpo = (u16 *)table(maxbl + 1, (int)sizeof(u16));
 		pool = (i16 *)table(MAXPOOL, (int)sizeof(i16));
 		preds = (u16 *)table(MAXPRED, (int)sizeof(u16));
@@ -114,10 +125,12 @@ void tables(void)
 		stack = (u16 *)table(maxbl, (int)sizeof(u16));
 		at = (u16 *)table(maxbl, (int)sizeof(u16));
 	}
-	workfree((unsigned)0);
-	in = (struct ins *)work_(maxin, (int)sizeof(struct ins));
+	workfree(worked_);
+	insize = piece && inlining ? 640 * big : maxin;		/* the tables of all pieces need some of the memory */
+	in = (struct ins *)work_(insize, (int)sizeof(struct ins));
 	in[0] = nothing;
-	nin = nbl = nsl = npool = nsyms = ndcon = 1;
+	nin = nbl = npool = nsyms = ndcon = 1;
+	nsl = nshared;
 	nval = 0;
 	nfree = 0;
 }
@@ -129,7 +142,7 @@ int newins(int op, int t)
 
 	if (n)
 		nfree = in[n].next;
-	else if (nin >= maxin)
+	else if (nin >= insize)
 		giveup();
 	else
 		n = nin++;
@@ -154,7 +167,7 @@ void recycle(void)
 
 int room(int n)
 {
-	return nin + n < maxin;
+	return nin + n < insize;
 }
 
 int newblk(void)
@@ -172,7 +185,7 @@ int poolroom(int n)
 
 int newslot(void)
 {
-	if (nsl >= MAXSL)
+	if (nsl >= maxslot)
 		giveup();
 	sl[nsl].size = 0;
 	sl[nsl].t = 'm';
@@ -221,7 +234,7 @@ int isvalue(int n)
 	struct ins *i = &in[n];
 
 	switch (i->op) {
-	case NOP: case STORE: case COPY: case CLEAR: case PUSH: case PUSHM: case BR: case JP: case SW: case RET: case RETM:
+	case NOP: case STORE: case COPY: case CLEAR: case PUSH: case PUSHM: case BR: case JP: case SW: case RET: case RETM: case JX:
 		return 0;
 	case CW: case LA:
 		return 'w';

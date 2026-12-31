@@ -1,8 +1,10 @@
 /* The function as lines again, and the start of the optimizer. */
 #include "k2.h"
+#include "read.h"
 
 char *pass = "k2";
 static int numbers;
+static int most;		/* instructions that the code generator can have */
 
 static int value(int v)		/* its new number */
 {
@@ -39,7 +41,7 @@ static void address(struct ins *i)
 
 static char *names[] = {
 	"", "", "cw", "cl", "cd", "la", "L", "S", "mc", "mz", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "udv",
-	"urm", "usr", "neg", "com", "cv", "mv", "wml", "", "ps", "pm", "cg", "ci", "br", "jp", "sw", "rt", "rm"
+	"urm", "usr", "neg", "com", "cv", "mv", "wml", "", "ps", "pm", "cg", "ci", "br", "jp", "sw", "rt", "rm", "jx"
 };
 static char *conds[] = {"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"};
 static char *convs[] = {"bw", "cw", "wl", "ul", "lw", "wd", "ud", "ld", "nd", "dw", "du", "dl", "dn", "df"};
@@ -53,6 +55,10 @@ static void line(int n)
 		return;
 	if (i->op == UNDEF) {
 		printf(i->t == 'w' ? "cw %d 0\n" : i->t == 'l' ? "cl %d 0\n" : "cd %d 0 0 0 0\n", value(n));
+		return;
+	}
+	if (i->op == CALL && syms[i->ms][0] == '"') {
+		printf("as %s\n", syms[i->ms] + 1);
 		return;
 	}
 	printf("%s", names[i->op]);
@@ -110,7 +116,7 @@ static void line(int n)
 	case BR:
 		printf(" %s %c %d %d %d %d", conds[i->k], i->t, value((int)i->a), value((int)i->b), i->x, i->mo);
 		break;
-	case JP:
+	case JP: case JX:
 		printf(" %d", i->x);
 		break;
 	case SW:
@@ -124,35 +130,44 @@ static void line(int n)
 	putchar('\n');
 }
 
-static void writefunction(char *name)
+void writefunction(char *name)
 {
-	int b, n;
+	int b, n, k = 0;
 
-	printf("F %s\n", name);
+	if (piece) {
+		/* block 1 is not a real one if it is still the switch */
+		k = in[bl[1].last].op == SW && in[bl[1].last].a == 0 ? in[bl[1].last].mo : 0;
+		printf("P %d %d\ne %d %d\n", k ? pool[k] + 1 : 1, argalways, places + piece, k ? in[bl[1].last].x : 1);
+		for (n = k ? pool[k] : 0; n > 0; n--)
+			printf("e %d %d\n", pool[k + 2 * n - 1], pool[k + 2 * n]);
+	} else
+		printf("F %s\n", name);
 	for (n = 1; n < nsl; n++)
-		sl[n].fl = 0;
+		sl[n].fl &= ~NAMED;
 	for (n = 1; n < nin; n++) {
 		rep[n] = 0;
 		if (in[n].op != NOP && in[n].mk == 's')
-			sl[in[n].mb].fl = 1;
+			sl[in[n].mb].fl |= NAMED;
 	}
-	for (n = 1; n < nsl; n++)
-		if (sl[n].fl)
+	for (n = nshared; n < nsl; n++)
+		if (sl[n].fl & NAMED)
 			printf("l %d %u %c\n", n, sl[n].size, sl[n].t);
 	numbers = 0;
-	for (b = 1; b; b = bl[b].next)
+	for (b = k ? (int)bl[1].next : 1; b; b = bl[b].next)
 		if (bl[b].order) {
-			if (b != 1)
+			if (b != 1 || piece)
 				printf(": %d\n", b);
 			for (n = bl[b].first; n; n = in[n].next)
 				line(n);
 		}
-	puts("E");
+	if (!piece)
+		puts("E");
 }
 
-void function(char *name)
+void optimize(void)
 {
 	static int top;		/* the part of rep[] that the last function used; all of it if it was too large */
+	int n, k;
 
 	if (rep == 0)
 		rep = (u16 *)table(maxin, 2);
@@ -173,14 +188,32 @@ void function(char *name)
 	sink();
 	leavessa();
 	findorder();
-	writefunction(name);
+	for (n = 1, k = 0; n < nin; n++)
+		k += in[n].op != NOP && in[n].op != PHI;
+	if (k > (piece ? 480 * big : most))
+		giveup();
 	top = nin;
+}
+
+void function(char *name)
+{
+	optimize();
+	writefunction(name);
 }
 
 int main(int argc, char **argv)
 {
-	worksize = 26700;
+	worksize = 24100;
+	large = pieces;
+	expand = &calls;
 	options(argc, argv);
+	most = large ? 480 * big : 32767;
+	if (cutting) {
+		/* a test: all functions in small pieces */
+		smallest = 8;
+		largest = 60;
+		most = 0;
+	}
 	inlining = 1;
 	filter();
 	return 0;

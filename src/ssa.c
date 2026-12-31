@@ -125,7 +125,7 @@ static int accessed(int k, int t, int v)
 {
 	struct ins *x = &in[k];
 
-	if (x->op == STORE && (t == 'b' || t == 'u' || t == 'f')) {
+	if (x->op == STORE && x->k == 0 && (t == 'b' || t == 'u' || t == 'f')) {
 		/* the store of a small type is a conversion */
 		x->op = CV;
 		x->k = t == 'b' ? BW : t == 'u' ? CW_ : DF;
@@ -236,7 +236,7 @@ static void promote(int s, int t)
 	int i, k, b, q, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
 
 	if (local(start, t))
-		return;
+		return;		/* a piece: the same is true in the others */
 	livestarts(start);
 	phis = joins(&args);
 	if (!room(phis + 3) || !poolroom(args))
@@ -317,6 +317,23 @@ static void arguments(void)
 	}
 }
 
+void incoming(void)
+{
+	int n;
+	unsigned mark = workmark();
+
+	if (flag == 0)
+		flag = (u8 *)table(maxbl, 1);
+	lists();
+	for (n = 1; n < nsl; n++)
+		if (slotlist[n]) {
+			livestarts((int)slotlist[n]);
+			if (flag[1] & LIVE)
+				info[sl[n].size].fl |= ENTERS;
+		}
+	workfree(mark);
+}
+
 void promoteall(void)
 {
 	int n;
@@ -335,7 +352,8 @@ void promoteall(void)
 	for (n = 1; n < nsl; n++)
 		if (slotlist[n] && sl[n].size && sl[n].t != 'm' && !(sl[n].fl & MEMORY))
 			promote(n, (int)sl[n].t);
-	arguments();
+	if (!piece)
+		arguments();	/* they are in the memory at the start of each piece */
 	workfree(mark);
 	replace();
 }

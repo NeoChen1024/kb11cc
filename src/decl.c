@@ -254,27 +254,30 @@ end:
 
 /* ---- Declarators ---- */
 
+/* For now the arguments are in the memory of the trees: finish() finds out if they are necessary. */
 static struct param *newparam(struct name *n, struct type *t)
 {
-	struct param *p = (struct param *)alloc((int)sizeof(struct param));
+	struct param *p = (struct param *)nalloc((int)sizeof(struct param));
 
 	p->name = n;
 	p->type = t;
 	return p;
 }
 
-/* The arguments of a function: with types, or only the names of the old style. */
-static struct type *arguments(void)
+/* The arguments of the function *f: with types, or only the names of the old style. */
+static void arguments(struct type *f)
 {
-	struct type *f = newtype(K_FUNC, (struct type *)0), *t;
+	struct type *t;
 	struct param *s, **last = &f->u.arg;
 	struct name *n;
 	int sc;
 
+	memset((char *)f, 0, (int)sizeof(struct type));
+	f->k = K_FUNC;
 	if (tok == ')') {
 		f->q = Q_OLD;
 		next();
-		return f;
+		return;
 	}
 	if (tok == T_NAME && !isdecl()) {
 		f->q = Q_OLD;
@@ -288,7 +291,7 @@ static struct type *arguments(void)
 			next();
 		} while (accept(','));
 		need(')');
-		return f;
+		return;
 	}
 	enter();
 	do {
@@ -309,12 +312,35 @@ static struct type *arguments(void)
 	} while (accept(','));
 	leave();
 	need(')');
-	return f;
+}
+
+/* The type *f to stay. Headers have many functions of the same type; only a function with a body needs the names. */
+static struct type *finish(struct type *f)
+{
+	struct param *p, *q, **last;
+	struct type *t;
+	int names = f->u.arg && tok != ';' && tok != ',';
+
+	if (!names && (t = known(f)) != 0)
+		return t;
+	t = newtype(K_FUNC, f->to);
+	t->q = f->q;
+	last = &t->u.arg;
+	for (p = f->u.arg; p; p = p->next) {
+		q = (struct param *)0;
+		*last = q = (struct param *)alloc(names ? (int)sizeof(struct param) : (int)((char *)&q->name - (char *)0));
+		q->type = p->type;
+		if (names)
+			q->name = p->name;
+		last = &q->next;
+	}
+	return names ? t : shared(t);
 }
 
 static struct type *suffix(struct type *t)
 {
-	struct type *a;
+	struct type *a, f;
+	struct mark m;
 	i32 n = 0;
 
 	if (accept('[')) {
@@ -334,12 +360,15 @@ static struct type *suffix(struct type *t)
 		return shared(a);
 	}
 	if (accept('(')) {
-		a = arguments();
+		mark(&m);
+		arguments(&f);
 		t = suffix(t);
 		if (t->k == K_FUNC || t->k == K_ARRAY)
 			error("a function cannot return this", (char *)0);
-		a->to = t;
-		return a->u.arg ? a : shared(a);
+		f.to = t;
+		a = finish(&f);
+		release(&m);
+		return a;
 	}
 	return t;
 }
@@ -612,7 +641,7 @@ static void oldlinkage(struct name *n, struct sym *s)
 {
 	struct sym *o;
 
-	for (o = s->outer; o; o = o->outer)
+	for (o = s->outer; o; o = o->level ? o->outer : 0)
 		if (o->level == 0) {
 			if (!same(o->type, s->type))
 				error("another type than before: ", n->s);
@@ -685,8 +714,12 @@ void localdecl(void)
 				}
 			}
 		}
-		if (size(t) == 0)
-			error("a variable without a size: ", n->s);
+		if (size(t) == 0) {
+			if (t->k == K_ARRAY && size(t->to))
+				only("a variable without a size: ", n->s);
+			else
+				error("a variable without a size: ", n->s);
+		}
 		putslot(s->off, t);
 	} while (accept(','));
 	need(';');
@@ -826,7 +859,8 @@ void program(void)
 	}
 	for (s = filenames(); s; s = s->next)
 		if ((s->flags & (F_TENTATIVE | F_DEFINED)) == F_TENTATIVE) {
-			if (s->type->k == K_ARRAY && s->type->u.n == 0)
+			/* `end[]` with -trad is only a reference, also to a symbol of ld: the size is 0 */
+			if (s->type->k == K_ARRAY && s->type->u.n == 0 && !(traditional && s->flags & F_GLOBAL))
 				s->type->u.n = 1;
 			fprintf(data, "%c %s %u\n", s->flags & F_GLOBAL ? 'C' : 'B', s->name->s, size(s->type));
 		}

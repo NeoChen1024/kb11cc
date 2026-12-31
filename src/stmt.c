@@ -12,6 +12,7 @@ static int inlong;		/* its number is a long */
 static int breakto, continueto;
 static struct sym *labels;
 static struct type *result;
+static int depth, loops;		/* statements and loops around this one */
 
 static void statement(void);
 
@@ -58,7 +59,9 @@ static void loop(int again, int end)
 
 	breakto = end;
 	continueto = again;
+	loops++;
 	statement();
+	loops--;
 	breakto = b;
 	continueto = c;
 }
@@ -78,7 +81,7 @@ static void block(void)
 /* The end of a loop: a small test is there a second time, so that each turn has only one jump. */
 static void bottom(struct node *test, int top, int work, int end)
 {
-	if (test && nodes(test) <= 16)
+	if (test && nodes(test) <= 8)
 		gencond(test, work, end);
 	else
 		jump(top);
@@ -120,6 +123,48 @@ static void forloop(void)
 	leave();
 }
 
+/*
+ * The jump for the cases from p on to the one before `end`; there are n. Many cases become two halves, so that the optimizer
+ * can cut the function between them.
+ */
+#define MANY 64
+static void choose(int v, struct swcase *p, int n, int no)
+{
+	struct swcase *q;
+	int k, low, high;
+
+	between(depth, loops);
+	if (n > MANY) {
+		for (q = p, k = 0; k < n / 2; k++)
+			q = q->next;
+		low = newlabel();
+		high = newlabel();
+		genless(v, (int)q->v, low, high);
+		label(low);
+		choose(v, p, k, no);
+		label(high);
+		choose(v, q, n - k, no);
+		return;
+	}
+	genswitch(v, no, n);
+	for (; n > 0; n--, p = p->next)
+		fprintf(out, "k %d %d\n", (int)p->v, p->l);
+}
+
+static struct swcase *sorted(struct swcase *p)
+{
+	struct swcase *all = 0, **q, *next;
+
+	for (; p; p = next) {
+		next = p->next;
+		for (q = &all; *q && (*q)->v < p->v; q = &(*q)->next)
+			;
+		p->next = *q;
+		*q = p;
+	}
+	return all;
+}
+
 static void switchstatement(void)
 {
 	struct swcase *outer = cases, *p;
@@ -127,10 +172,12 @@ static void switchstatement(void)
 	struct node *e = condition();
 	int wide = inlong;
 
-	if (!isint(e->t))
+	if (e->t->k == K_PTR)
+		only("a switch with a pointer", (char *)0);
+	else if (!isint(e->t))
 		error("a switch needs a whole number", (char *)0);
 	inlong = e->t->k >= K_LONG && e->t->k <= K_ULONG;
-	v = gen(cast(e, inlong ? &tlong : &tint));
+	v = genkeep(cast(e, inlong ? &tlong : &tint));
 	jump(table);
 	cases = 0;
 	other = 0;
@@ -146,9 +193,7 @@ static void switchstatement(void)
 			gencase(v, p->v, p->l);
 		jump(other ? other : end);
 	} else {
-		fprintf(out, "sw %d %d %d\n", v, other ? other : end, n);
-		for (p = cases; p; p = p->next)
-			fprintf(out, "k %d %d\n", (int)p->v, p->l);
+		choose(v, n > MANY ? sorted(cases) : cases, n, other ? other : end);
 	}
 	inlong = wide;
 	label(end);
@@ -168,6 +213,9 @@ static void onestatement(void)
 	switch (tok) {
 	case ';':
 		next();
+		return;
+	case T_ASM:
+		genasm();
 		return;
 	case '{':
 		next();
@@ -310,9 +358,11 @@ static void statement(void)
 {
 	struct mark m;
 
+	between(++depth, loops);
 	mark(&m);
 	onestatement();
 	release(&m);
+	depth--;
 }
 
 void body(struct type *t)
@@ -321,7 +371,7 @@ void body(struct type *t)
 
 	result = t;
 	labels = 0;
-	breakto = continueto = inswitch = 0;
+	breakto = continueto = inswitch = depth = loops = 0;
 	need('{');
 	block();
 	genreturn((struct node *)0);
@@ -334,14 +384,22 @@ void body(struct type *t)
 int main(int argc, char **argv)
 {
 	int c;
+	/*
+	 * On a PDP-11 the stack has 8 KiB in any case, and the rest of the memory is for the names of large headers. So the
+	 * buffers are here. Those of stdio would be larger.
+	 */
+	char buffers[2][256], strings[STRMAX];
 
 	if (argc > 1 && strcmp(argv[1], "-trad") == 0)
 		traditional = 1;
+	strbuf = strings;
 	out = stdout;
 	data = tmpfile();
 	strs = tmpfile();
 	if (data == 0 || strs == 0)
 		fatal("no temporary file");
+	setvbuf(data, buffers[0], _IOFBF, sizeof buffers[0]);
+	setvbuf(strs, buffers[1], _IOFBF, sizeof buffers[1]);
 	lexinit();
 	program();
 	rewind(data);
@@ -350,6 +408,8 @@ int main(int argc, char **argv)
 	rewind(strs);
 	while ((c = getc(strs)) != EOF)
 		putc(c, out);
+	fclose(data);		/* exit() must not find the buffers of this function */
+	fclose(strs);
 	if (fflush(out) != 0 || ferror(out))
 		fatal("the output is not complete");
 	return errors != 0;

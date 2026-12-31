@@ -21,9 +21,9 @@ void counts(void)
 	cnt = (u8 *)zeros(nval + 1, 1);
 	ndef = (u8 *)zeros(nval + 1, 1);
 
-	argtaken = 0;
+	argtaken = argalways;
 	for (n = 1; n < nsl; n++)
-		sl[n].fl = 0;
+		sl[n].fl &= INREG | ALWAYS | (sl[n].fl & ALWAYS ? TAKEN : 0);
 	for (n = 1; n < nin; n++) {
 		i = &in[n];
 		if (isvalue(n) && i->d) {
@@ -111,7 +111,7 @@ static void fold(int n, int at)
 		return;
 	for (m = i->next; m && m != at; m = in[m].next) {
 		k = &in[m];
-		if (k->op == ADD && k->t == 'w' && k->a == i->mb && defof((int)k->b)->op == CW && def[k->d]) {
+		if (k->op == ADD && k->t == 'w' && k->a == i->mb && defof((int)k->b)->op == CW && def[k->d] && !(k->fl & LATE)) {
 			i->mb = k->d;
 			i->mo -= defof((int)k->b)->mo;
 			cnt[k->d]++;

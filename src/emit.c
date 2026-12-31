@@ -18,6 +18,8 @@ static int saved;			/* the registers that it keeps, as bits */
 static int fixed;			/* bytes between the return address and the variables and arguments */
 static int depth;			/* bytes on the stack above that */
 static int wide;			/* the FP11 works with `long` */
+static int xbase, xhighest;		/* of the labels LX, for the places of the pieces */
+static int fnumber;			/* the number of the function; `number` is another one for each piece */
 
 #define MI 10				/* conditions for N alone */
 #define PL 11
@@ -43,10 +45,74 @@ static int target(int b)	/* the block to which a jump to b really goes */
 	return b;
 }
 
+static int isout(int b)		/* the block only leaves the piece */
+{
+	return mi[mfirst[b]].op == I_JX;
+}
+
 static void place(int b)
 {
 	at[b] = 1;
 	order_[norder++] = b;
+}
+
+static int opposite(int k)
+{
+	static char list[] = {NE, EQ, GE, GT, LE, LT, HS, HI, LS, LO, PL, MI};
+
+	return list[k];
+}
+
+static int isfree(int b)
+{
+	return at[b] == 2 && !isout(b);
+}
+
+/*
+ * The block that comes behind b, or 0: one to which b goes, so that a jump is not necessary. If there are two of them, it is
+ * the one that is next in the program.
+ */
+static int behind(int b)
+{
+	struct mi *i = &mi[mlast[b]], *k = &mi[i->prev];
+	int other = 0, t, next;
+
+	if (piece && b == 1)
+		return isfree(pool[i->d.o + 1]) ? pool[i->d.o + 1] : 0;
+	if (i->op != I_JMP)
+		return 0;
+	t = i->d.o;
+	if (i->prev && k->op == I_J && mi[k->prev].op != I_J)
+		other = k->d.o;
+	for (next = bl[b].next; next && !isfree(next); next = bl[next].next)
+		;
+	if (other && isfree(other) && next != t && (next == other || !isfree(t) || bl[t].depth < bl[other].depth)) {
+		k->x = opposite((int)k->x);
+		k->d.o = t;
+		i->d.o = other;
+		t = other;
+	}
+	return isfree(t) && (t == next || bl[t].depth >= bl[b].depth) ? t : 0;
+}
+
+/*
+ * If a loop starts with its test at the block t, and b comes from outside: the first block of its body, or 0. Then b jumps
+ * to the test, the test comes behind the end of the body, and each turn has only one jump.
+ */
+static int bodyof(int t, int b)
+{
+	struct mi *i = &mi[mlast[t]], *k = &mi[i->prev];
+	int x, y;
+
+	if (bl[t].depth <= bl[b].depth || i->op != I_JMP || i->prev == 0 || k->op != I_J || mi[k->prev].op == I_J)
+		return 0;
+	x = k->d.o;
+	y = i->d.o;
+	if (bl[x].depth >= bl[t].depth) {
+		x = i->d.o;
+		y = k->d.o;
+	}
+	return bl[x].depth < bl[t].depth && y != t && isfree(y) ? y : 0;
 }
 
 static void layout(void)
@@ -83,22 +149,16 @@ static void layout(void)
 	norder = 0;
 	for (b = 1; b; ) {
 		place(b);
-		i = &mi[mlast[b]];
-		t = i->op == I_JMP ? i->d.o : 0;
-		if (t && at[t] == 2 && bl[t].depth >= bl[b].depth) {
-			b = t;
+		t = behind(b);
+		if (t) {
+			/* the text before a piece goes on to its first block without a jump */
+			k = piece && b == 1 ? 0 : bodyof(t, b);
+			b = k ? k : t;
 			continue;
 		}
-		for (b = 1; b && at[b] != 2; b = bl[b].next)
+		for (b = 1; b && !isfree(b); b = bl[b].next)
 			;
 	}
-}
-
-static int opposite(int k)
-{
-	static char list[] = {NE, EQ, GE, GT, LE, LT, HS, HI, LS, LO, PL, MI};
-
-	return list[k];
 }
 
 /* ---- Pairs of instructions ---- */
@@ -204,6 +264,60 @@ static int decrement(int b, int n, int r, int k)
 	return 1;
 }
 
+/* 1 if the instruction i changes the register r. */
+static int changes(struct mi *i, int r)
+{
+	int s_ = i->s.m & ~DEFER, d = i->d.m & ~DEFER;
+
+	if (i->op == I_COPY || i->op == I_CLEAR)
+		return 1;
+	if (r < 2 && (i->op == I_JSR || i->op == I_DIV || i->op == I_ASHC || i->op == I_MULP))
+		return 1;
+	if ((s_ == M_INC || s_ == M_DEC) && (int)i->s.r == r)
+		return 1;
+	return (d == M_INC || d == M_DEC || i->d.m == M_REG && prop[i->op] & P_DW) && (int)i->d.r == r;
+}
+
+#define ISHOME(o) ((o)->m == M_MEM && (o)->r == B_HOME)
+
+/* A value that went to its place in the frame, or came from there, is still in the register for the next instructions. */
+static void inregisters(int b)
+{
+	struct opnd have[5], *o;	/* the place whose value is in the register, or M_NONE */
+	struct mi *i;
+	int n, k, r, next;
+
+	for (r = 0; r < 5; r++)
+		have[r].m = M_NONE;
+	for (n = mfirst[b]; n; n = next) {
+		i = &mi[n];
+		next = i->next;
+		for (k = 0; k < 2; k++) {
+			o = k ? &i->d : &i->s;
+			if ((o->m & ~DEFER) != M_MEM || o->r != B_HOME || !(o->m & DEFER) && (k && prop[i->op] & P_DW || width((int)i->op) != 2))
+				continue;
+			for (r = 0; r < 5; r++)
+				if (have[r].m && have[r].o == o->o) {
+					o->m = o->m & DEFER ? M_IDX : M_REG;
+					o->r = r;
+					o->o = o->s = 0;
+					break;
+				}
+		}
+		if (i->op == I_MOV && i->s.m == M_REG && same(&i->s, &i->d)) {
+			mdrop(b, n);
+			continue;
+		}
+		for (r = 0; r < 5; r++)
+			if (changes(i, r) || have[r].m && prop[i->op] & P_DW && ISHOME(&i->d) && have[r].o == i->d.o)
+				have[r].m = M_NONE;
+		if (i->op == I_MOV && i->d.m == M_REG && i->d.r < 5 && ISHOME(&i->s))
+			ocopy(&have[i->d.r], &i->s);
+		else if (i->op == I_MOV && i->s.m == M_REG && i->s.r < 5 && ISHOME(&i->d))
+			ocopy(&have[i->s.r], &i->d);
+	}
+}
+
 static void pairs(int b)
 {
 	int n, next, q, m, k;
@@ -294,6 +408,12 @@ static void text(char *s)
 		ch(*s++);
 }
 
+static void sym_(char *s)	/* as symbol() of text.c, but without memory */
+{
+	text(*s == '.' ? "LD" : "_");
+	text(*s == '.' ? s + 1 : s);
+}
+
 static void number_(int k)
 {
 	char s[8];
@@ -345,7 +465,7 @@ static void operand(struct opnd *o)
 	case M_IMM:
 		ch('$');
 		if (o->s) {
-			text(symbol(syms[o->s], (int)strlen(syms[o->s])));
+			sym_(syms[o->s]);
 			if (k)
 				printf("+%d.", k);
 		} else
@@ -356,21 +476,22 @@ static void operand(struct opnd *o)
 			if (o->s == 0)
 				printf("*$%d.", k);
 			else {
-				text(symbol(syms[o->s], (int)strlen(syms[o->s])));
+				sym_(syms[o->s]);
 				if (k)
 					printf("+%d.", k);
 			}
 		} else if (o->r == B_CON)
 			printf("LK%d+%d.", number, 8 * o->s + k);
 		else if (o->r == B_RET)
-			printf("LS%d+%d.", number, k);
+			printf("LS%d+%d.", fnumber, k);
 		else
 			atframe(o->r == B_ARG ? k + 4 : o->r == B_SLOT ? k - (int)sl[o->s].size : k);
 		return;
 	case M_IDX:
-		if (o->s)
-			printf("%s+%d.", symbol(syms[o->s], (int)strlen(syms[o->s])), k);
-		else if (k)
+		if (o->s) {
+			sym_(syms[o->s]);
+			printf("+%d.", k);
+		} else if (k)
 			number_(k);
 		around(o->r);
 		return;
@@ -399,7 +520,7 @@ static char *names[] = {
 	"", "mov", "movb", "clr", "clrb", "add", "sub", "bis", "bisb", "bic", "bicb", "xor", "cmp", "cmpb", "bit", "bitb", "tst", "tstb",
 	"asl", "aslb", "asr", "rol", "ror", "neg", "negb", "com", "comb", "swab", "inc", "incb", "dec", "decb", "adc", "sbc", "clc", "sxt",
 	"mul", "mul", "div", "ashc", "ash", "", "jsr", "", "", "jbr", "", "jmp\tcret", "", "", "", "movf", "clrf", "addf", "subf", "mulf", "divf",
-	"negf", "cmpf", "tstf", "cfcc", "movof", "movfo", "movif", "movfi", "setl", "seti", "sob"
+	"negf", "cmpf", "tstf", "cfcc", "movof", "movfo", "movif", "movfi", "setl", "seti", "sob", ""
 };
 static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos", "jhi", "jhis", "jmi", "jpl"};
 
@@ -453,13 +574,28 @@ static void leave(void)
 	printf("rts\tpc\n");
 }
 
+static void place_(int x)		/* a place of the pieces */
+{
+	if (x > xhighest)
+		xhighest = x;
+	printf("LX%d", xbase + x);
+}
+
+static void label(int b)
+{
+	if (isout(b))
+		place_(mi[mfirst[b]].d.o);
+	else
+		printf("LM%d", base + b);
+}
+
 static void lea(struct mi *i)
 {
 	int k;
 
 	k = i->s.r == B_ARG ? i->s.o + 4 : i->s.r == B_SLOT ? i->s.o - (int)sl[i->s.s].size : i->s.o;
 	if (i->s.r == B_RET) {
-		printf("mov\t$LS%d,", number);
+		printf("mov\t$LS%d,", fnumber);
 		operand(&i->d);
 		ch('\n');
 		return;
@@ -478,7 +614,16 @@ static void jsr(struct mi *i)
 	if (i->s.m == M_IMM && i->s.s) {
 		char *s = syms[i->s.s];
 
-		printf("jsr\tpc,%s\n", *s == '~' ? s + 1 : symbol(s, (int)strlen(s)));
+		if (*s == '"') {
+			puts(s + 1);	/* asm */
+			return;
+		}
+		text("jsr\tpc,");
+		if (*s == '~')
+			text(s + 1);
+		else
+			sym_(s);
+		ch('\n');
 		return;
 	}
 	printf("jsr\tpc,");
@@ -571,10 +716,19 @@ static void put(int n)
 		depth -= i->s.o;
 		return;
 	case I_J:
-		printf("%s\tLM%d\n", jumps[i->x], base + i->d.o);
+		printf("%s\t", jumps[i->x]);
+		label(i->d.o);
+		ch('\n');
 		return;
 	case I_JMP:
-		printf("jbr\tLM%d\n", base + i->d.o);
+		text("jbr\t");
+		label(i->d.o);
+		ch('\n');
+		return;
+	case I_JX:
+		text("jbr\t");
+		place_(i->d.o);
+		ch('\n');
 		return;
 	case I_SOB:
 		printf("sob\tr%d,LM%d\n", i->s.r, base + i->d.o);
@@ -583,7 +737,7 @@ static void put(int n)
 		ntables++;
 		printf("asl\tr%d\njmp\t*LT%d(r%d)\n.data\n.even\nLT%d:", i->s.r, ntables, i->s.r, ntables);
 		for (k = 1; k <= pool[i->d.o]; k++)
-			printf("LM%d\n", base + pool[i->d.o + k]);
+			label(pool[i->d.o + k]), ch('\n');
 		printf(".text\n");
 		return;
 	case I_COPY:
@@ -620,7 +774,7 @@ static int words(int n)		/* the most words that an instruction can need */
 		return 3;
 	if (i->op == I_RET)
 		return 8;
-	if (i->op == I_JMP)
+	if (i->op == I_JMP || i->op == I_JX)
 		return 2;
 	if (i->op == I_COPY || i->op == I_LEA || i->op == I_SWITCH)
 		return 5;
@@ -654,7 +808,7 @@ static void prepare(void)	/* the places of the variables, and which constants th
 	int k, n, j;
 	struct opnd *o;
 
-	for (k = 1; k < nsl; k++)
+	for (k = nshared; k < nsl; k++)
 		sl[k].fl = 0;
 	for (k = 0; k < 60 * big; k++)
 		consts[k] = 0;
@@ -667,7 +821,7 @@ static void prepare(void)	/* the places of the variables, and which constants th
 				o = j ? &mi[n].d : &mi[n].s;
 				if ((o->m & ~DEFER) != M_MEM)
 					continue;
-				if (o->r == B_SLOT && sl[o->s].fl == 0) {
+				if (o->r == B_SLOT && (int)o->s >= nshared && sl[o->s].fl == 0) {
 					sl[o->s].fl = 1;
 					frame += (sl[o->s].size + 1) & ~1;
 					sl[o->s].size = frame;
@@ -686,7 +840,7 @@ static void frameless(void)
 	char *s;
 
 	bare = saved = fixed = depth = wide = 0;
-	if (isglobal && !ownabi || profile)
+	if (isglobal && !ownabi || profile || piece)
 		return;
 	for (k = 0; k < norder; k++) {
 		for (n = mfirst[order_[k]]; n; n = i->next) {
@@ -727,11 +881,14 @@ static void enter(char *name)
 {
 	int k;
 
-	printf("T %d\n.text\n.even\n%s:", reach[1], symbol(name, (int)strlen(name)));
+	printf(".even\n%s:", symbol(name, (int)strlen(name)));
 	if (!bare) {
 		printf("jsr\tr5,csv\n");
 		countcalls(name);
-		stackpointer(-(frame - 8));
+		if (piece)
+			printf("sub\t$LV%d,sp\n", fnumber);
+		else
+			stackpointer(-(frame - 8));
 		return;
 	}
 	for (k = 2; k <= 4; k++)
@@ -740,9 +897,24 @@ static void enter(char *name)
 	stackpointer(-fixed);
 }
 
+/* The jumps from other pieces to blocks that only leave this one. */
+static void stubs(int targets, int from)
+{
+	int k;
+
+	for (k = from; k <= pool[targets]; k++)
+		if (isout(pool[targets + k])) {
+			place_(pool[entries + 2 * k - 1]);
+			text(":jbr\t");
+			label(pool[targets + k]);
+			ch('\n');
+		}
+}
+
+/* name: 0 for the second piece of a function and those behind it. */
 void emit(char *name)
 {
-	int k, n, b, next, at_, m;
+	int k, n, b, next, at_, m, depth, targets = 0;
 	static u16 *start;
 
 	if (order_ == 0) {
@@ -751,8 +923,10 @@ void emit(char *name)
 		consts = (u8 *)table(60 * big, 1);
 	}
 	for (b = 1; b; b = bl[b].next)
-		if (mfirst[b])
+		if (mfirst[b]) {
+			inregisters(b);
 			pairs(b);
+		}
 	layout();
 	at_ = 0;
 	for (b = 0; b < nbl; b++)
@@ -793,35 +967,112 @@ void emit(char *name)
 					start[pool[mi[n].d.o + m]] = 0;
 	number++;
 	base = highest;
-	frameless();
-	enter(name);
-	for (k = 0; k < norder; k++) {
+	printf("T %d\n.text\n", reach[1]);
+	if (name) {
+		fnumber = number;
+		frameless();
+		enter(name);
+	}
+	k = 0;
+	if (piece) {
+		/* block 1 is not in the text */
+		k = 1;
+		targets = mi[mlast[1]].d.o;
+		b = order_[norder - 1];
+		n = mlast[b];
+		if (isout(pool[targets + 1]))
+			stubs(targets, 1);
+		else {
+			/* the next piece is behind this one */
+			m = mi[n].op == I_JMP && isout(mi[n].d.o) ? mfirst[mi[n].d.o] : n;
+			if (norder > 1 && mi[m].op == I_JX && mi[m].d.o == pool[entries + 1] + 1) {
+				for (m = 2; m <= pool[targets] && !isout(pool[targets + m]); m++)
+					;
+				if (m > pool[targets])
+					mdrop(b, n);
+			}
+		}
+	}
+	for (depth = 0; k < norder; k++) {
 		b = order_[k];
+		if ((int)bl[b].depth != depth)
+			/* for tails.c. Labels can be in front of this. */
+			printf("\n=%d\n", depth = bl[b].depth);
+		for (n = 1; targets && n <= pool[targets]; n++)
+			if (pool[targets + n] == b) {
+				place_(pool[entries + 2 * n - 1]);
+				text(":\n");
+			}
 		if (start[b] == 0)
 			printf("LM%d:", base + b);
 		for (n = mfirst[b]; n; n = mi[n].next)
 			put(n);
 	}
+	if (targets && !isout(pool[targets + 1]))
+		stubs(targets, 2);
 	highest += nbl;
 	if (reach[0]) {
 		printf(".data\n.even\nLK%d:", number);
 		for (k = 0; k < ndcon; k++)
 			printf("%d.\n%d.\n%d.\n%d.\n", dcon[k][0], dcon[k][1], dcon[k][2], dcon[k][3]);
 	}
-	if (sl[0].size)
+	if (sl[0].size && !piece)
 		printf(".bss\n.even\nLS%d:.=.+%u.\n", number, (sl[0].size + 1) & ~1);
 	puts("E");
 }
 
-void function(char *name)
+static void code(char *name)
 {
-	frame = 8;
 	findorder();
 	dominators();
 	loopdepth();
 	select_();
 	allocate();
 	emit(name);
+}
+
+/* The variables of all pieces are first in the frame. Its size is not known before the last piece. */
+static void allpieces(char *name)
+{
+	int k, most = 0, shared, area = 0;
+
+	for (k = 1; k < nshared; k++)
+		if (sl[k].fl & INREG)
+			fixedregs |= 1 << sl[k].size;
+		else {
+			frame += (sl[k].size + 1) & ~1;
+			sl[k].size = frame;
+		}
+	shared = frame;
+	for (;;) {
+		code(name);
+		if (frame > most)
+			most = frame;
+		if ((int)sl[0].size > area)
+			area = sl[0].size;
+		if (waiting == 0)
+			break;
+		name = 0;
+		release();
+		readfunction(name);
+		frame = shared;
+	}
+	printf("T 0\nLV%d=%d.\n", fnumber, most - 8);
+	if (area)
+		printf(".bss\n.even\nLS%d:.=.+%u.\n", fnumber, (area + 1) & ~1);
+	puts("E");
+	xbase += xhighest + 1;
+	xhighest = 0;
+}
+
+void function(char *name)
+{
+	frame = 8;
+	fixedregs = 0;
+	if (piece)
+		allpieces(name);
+	else
+		code(name);
 }
 
 int main(int argc, char **argv)

@@ -103,7 +103,9 @@ int getline_(void)
 int nextlabel(void)
 {
 	if (!isahead)
-		isahead = read_(ahead);
+		do
+			isahead = read_(ahead);
+		while (isahead && ahead[0] == 'n' && ahead[1] == ' ');
 	return isahead && ahead[0] == ':' ? atoi(ahead + 1) : 0;
 }
 

@@ -3,6 +3,7 @@
 
 FILE *out, *data, *strs;
 static int lastlabel, lastvalue, lastslot;
+static int since, lastdepth, lastloops;	/* the last value before the last place of between(), and its depth */
 static int lastnumber;		/* of the objects without a name, in the complete file */
 
 int newlabel(void)
@@ -23,6 +24,17 @@ int slotnumber(void)
 void putslot(int n, struct type *t)
 {
 	fprintf(out, "l %d %u %c\n", n, size(t), letter(t));
+}
+
+/* The optimizer can cut a large function here. */
+void between(int depth, int loops)
+{
+	if (lastvalue - since >= 20 || (depth < lastdepth || loops != lastloops) && lastvalue > since) {
+		fprintf(out, "n %d %d\n", depth, loops);
+		since = lastvalue;
+		lastdepth = depth;
+		lastloops = loops;
+	}
 }
 
 int newslot(struct type *t)
@@ -51,7 +63,7 @@ void symbol(FILE *f, struct sym *s)
 
 void genstart(struct sym *f)
 {
-	lastlabel = lastvalue = lastslot = 0;
+	lastlabel = lastvalue = lastslot = since = lastloops = 0;
 	if (f->flags & F_GLOBAL)
 		fprintf(out, "x %s\n", f->name->s);
 	fprintf(out, "F %s\n", f->name->s);
@@ -719,11 +731,53 @@ void genclear(struct sym *s)
 	fprintf(out, "mz s%d 0\n", s->off);
 }
 
-void gencase(int v, i32 c, int l)
+/* A line for the assembler. In a function, it can change r0 and r1, as a call. */
+void genasm(void)
+{
+	next();
+	need('(');
+	if (tok == T_STR && strlen(tokstr) < 250 && strchr(tokstr, '\n') == 0)
+		fprintf(out, "as %s\n", tokstr);
+	else
+		error("asm needs a line of text", (char *)0);
+	next();
+	need(')');
+	need(';');
+}
+
+int genkeep(struct node *n)
+{
+	struct addr a;
+	struct type *t = plain(n->t);
+
+	a.k = 's';
+	a.off = 0;
+	a.n = newslot(t);
+	store(&a, t, gen(n));
+	return a.n;
+}
+
+void gencase(int s, i32 c, int l)
 {
 	int next_ = newlabel();
 
-	fprintf(out, "cl %d %ld\n", ++lastvalue, (long)c);
-	fprintf(out, "br eq l %d %d %d %d\n", v, lastvalue, l, next_);
+	fprintf(out, "Ll %d s%d\ncl %d %ld\n", lastvalue + 1, s, lastvalue + 2, (long)c);
+	lastvalue += 2;
+	fprintf(out, "br eq l %d %d %d %d\n", lastvalue - 1, lastvalue, l, next_);
 	label(next_);
+}
+
+void genless(int s, int c, int yes, int no)
+{
+	fprintf(out, "Lw %d s%d\ncw %d %d\n", lastvalue + 1, s, lastvalue + 2, c);
+	lastvalue += 2;
+	fprintf(out, "br lt w %d %d %d %d\n", lastvalue - 1, lastvalue, yes, no);
+	since = lastvalue - 20;		/* the optimizer can cut the function behind this */
+}
+
+void genswitch(int s, int other, int count)
+{
+	fprintf(out, "Lw %d s%d\n", ++lastvalue, s);
+	fprintf(out, "sw %d %d %d\n", lastvalue, other, count);
+	since = lastvalue - 20;
 }

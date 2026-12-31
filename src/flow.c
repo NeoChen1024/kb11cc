@@ -127,9 +127,10 @@ void taken(u8 *uses)
 {
 	int n;
 
-	argtaken = 0;
+	argtaken = argalways;
 	for (n = 1; n < nsl; n++)
-		sl[n].fl &= ~TAKEN;
+		if (!(sl[n].fl & ALWAYS))
+			sl[n].fl &= ~TAKEN;
 	/* an address that only a COPY reads from is not taken */
 	for (n = 1; n < nin; n++)
 		if (in[n].op == COPY)

@@ -524,9 +524,9 @@ static int samevalue(struct ins *i, int n)
 	}
 	if (a == 0)
 		return 0;
-	/* with an undefined argument, the value must be there on each way */
+	/* with an undefined argument, the value must be there on each way. One of this block is newer than that of the argument */
 	for (k = 0; k < i->mo; k++)
-		if (in[pool[i->x + 2 * k + 1]].op == UNDEF && !dominates((int)in[a].blk, (int)i->blk))
+		if (in[pool[i->x + 2 * k + 1]].op == UNDEF && (in[a].blk == i->blk || !dominates((int)in[a].blk, (int)i->blk)))
 			return 0;
 	return a;
 }
@@ -595,7 +595,7 @@ static int longs(int n)
 			return 0;
 		}
 	}
-	if ((op == MUL || op == UDV || op == URM || op == DIV || op == REM) && (longof(y) & (longof(y) - 1)) == 0) {
+	if ((op == MUL || op == UDV || op == URM || op == DIV || op == REM) && longof(y) && (longof(y) & (longof(y) - 1)) == 0) {
 		for (k = 0; (longof(y) >> k & 1) == 0; k++)
 			;
 		if (op == DIV || op == REM) {

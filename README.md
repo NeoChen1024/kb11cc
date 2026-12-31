@@ -6,9 +6,8 @@ itself.
 It is made for [NeoKB11](https://github.com/NeoChen1024/NeoPDP), a PDP-11/70 with an out-of-order core in an FPGA. Its
 programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
 
-**State:** the compiler works on both computers, optimizes, and compiles itself. The work on the programs of 2.11BSD has
-started. [`docs/design.md`](docs/design.md) has the plan, what is built, and the
-measurements.
+**State:** the compiler works on both computers, optimizes, and compiles itself and all programs of 2.11BSD. The kernel is
+next. [`docs/design.md`](docs/design.md) has the plan, what is built, the measurements and the known limits.
 
 ## Build and test
 
@@ -34,7 +33,10 @@ With `-trad`:
   left side of `->` can be an integer.
 - An `unsigned char` becomes an `unsigned` in an expression, not an `int`.
 - `inline` is a name. `unsigned` can stand before the name of an integer type.
-- A constant that is too large gives a warning, not an error.
+- These give a warning, not an error: a constant that is too large, a `switch` with a pointer, and a variable that is an array
+  without a size.
+
+`asm("text")` is a statement: its text goes to the assembler.
 
 `make` needs only a C compiler. For more than `-S`, and for the tests that run
 programs of 2.11BSD, two things from NeoPDP are necessary. Without them, these tests print SKIPPED:

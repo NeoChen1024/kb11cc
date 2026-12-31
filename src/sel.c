@@ -225,7 +225,7 @@ static struct opnd *ea(struct ins *i, int more)
 		v = x->mb;
 	}
 	if (k == 's')
-		return opnd(M_MEM, v, B_SLOT, o);
+		return sl[v].fl & INREG ? R((int)sl[v].size) : opnd(M_MEM, v, B_SLOT, o);
 	if (k == 'p')
 		return opnd(M_MEM, 0, B_ARG, o);
 	return opnd(M_MEM, s, B_SYM, o);
@@ -802,6 +802,42 @@ static void compareset(struct opnd *a_, struct opnd *b_, int byte)
 		put(byte ? I_CMPB : I_CMP, &a, &b);
 }
 
+/*
+ * `x - c` is the last instruction, and the branch i compares x with c or c - 1: the subtraction has set the flags for this,
+ * as in `while (n--)`. The result is the condition, or -1.
+ */
+static int counting(struct ins *i, int c)
+{
+	struct mi *m = &mi[mlast[cb]];
+	struct ins *p_ = &in[i->prev];
+	int k = i->k, n;
+
+	while (p_->op == CW && p_->prev)
+		p_ = &in[p_->prev];
+	if (p_->op != ADD || p_->t != 'w' || p_->a != i->a || defof((int)p_->b)->op != CW || p_->fl & (LATE | FOLD))
+		return -1;
+	n = -defof((int)p_->b)->mo;
+	if (n <= 0 || mlast[cb] == 0 || m->op != I_ADD || m->d.m != M_REG || m->d.r != half1[p_->d] || !(m->s.m == M_IMM && m->s.s == 0 && m->s.o == -n))
+		return -1;
+	if (c == n - 1) {
+		if (k <= NE && n == 1)
+			k = k == EQ ? LO : HS;
+		else if (k == GT)
+			k = GE;
+		else if (k == LE)
+			k = LT;
+		else
+			return -1;
+	} else if (c != n || k >= LO)
+		return -1;
+	if (k >= LO) {
+		m->op = I_SUB;		/* `dec` does not set the carry */
+		m->s.o = n;
+		m->x = 1;
+	}
+	return k;
+}
+
 static void branch(struct ins *i)
 {
 	struct ins *x = defof((int)i->a), *y = defof((int)i->b);
@@ -829,7 +865,9 @@ static void branch(struct ins *i)
 			compareset(ea(x, 0), y->op == CW ? N(y->mo & 0377) : ea(y, 0), 1);
 			if (x->t == 'u')
 				k = nosign(k);
-		} else {
+		} else if (y->op == CW && (r = counting(i, y->mo)) >= 0)
+			k = r;
+		else {
 			q = w((int)i->a);
 			compareset(q, w((int)i->b), 0);
 		}
@@ -849,7 +887,8 @@ static void branch(struct ins *i)
 		} else {
 			q = l((int)i->a, 0);
 			compareset(q, l((int)i->b, 0), 0);
-			if (k > NE)
+			/* no high half is lower than 0 */
+			if (k > NE && !((k == LO || k == LS) && y->op == CL && y->x == 0))
 				jump(k == LT || k == LE ? LT : k == GT || k == GE ? GT : k == LO || k == LS ? LO : HI, yes);
 			jump(NE, k == NE ? yes : no);
 			q = l((int)i->a, 1);
@@ -906,10 +945,27 @@ static void range(int r, int a, int b, int other)
 	range(r, m + 1, b, other);
 }
 
+static void enterpiece(struct ins *i)
+{
+	int k, m = put(I_SWITCH, NO, NO), n = pool[i->mo], to = poolget(n + 1);
+
+	entries = i->mo;
+	mi[m].d.o = to;
+	pool[to] = n;
+	for (k = 1; k <= n; k++)
+		pool[to + k] = pool[entries + 2 * k];
+}
+
 static void switch_(struct ins *i)
 {
-	int n = pool[i->mo], k, m, r = wreg((int)i->a);
+	int n = pool[i->mo], k, m, r;
 	i16 v, x;
+
+	if (i->a == 0) {
+		enterpiece(i);
+		return;
+	}
+	r = wreg((int)i->a);
 
 	if (cases == 0)
 		cases = (struct cs *)table(260, 4);
@@ -1251,6 +1307,9 @@ static void item(int n)
 	case JP:
 		go(i->x);
 		return;
+	case JX:
+		mi[put(I_JX, NO, NO)].d.o = i->x;
+		return;
 	case SW:
 		switch_(i);
 		return;
@@ -1275,7 +1334,7 @@ static void item(int n)
 
 /* ---- A function ---- */
 
-int irblocks;
+int irblocks, entries;
 
 void select_(void)
 {

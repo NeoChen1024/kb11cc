@@ -644,7 +644,7 @@ static void move(int n)
 			first = 0;
 			if (behind == 2)
 				return;		/* a use of v is before this place */
-		} else if (u->mk == 'v' && (int)u->mb == x && first == 0)
+		} else if (u->mk == 'v' && (int)u->mb == x && first == 0 && behind != 2)
 			first = k;
 	}
 	if (place && in[place].next == 0 || !room(4) || needed(x, n))

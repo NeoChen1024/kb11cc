@@ -31,7 +31,8 @@ enum {
 	I_COPY, I_CLEAR,		/* s: a counter; from (r1) to (r0) */
 	I_MOVSP,			/* d = sp */
 	I_MOVF, I_CLRF, I_ADDF, I_SUBF, I_MULF, I_DIVF, I_NEGF, I_CMPF, I_TSTF, I_CFCC, I_MOVOF, I_MOVFO, I_MOVIF, I_MOVFI, I_SETL,
-	I_SETI, I_SOB
+	I_SETI, I_SOB,
+	I_JX				/* to the place d.o of another piece */
 };
 
 /* What an instruction does with its operands, in prop[] */
@@ -84,6 +85,8 @@ void counts(void);
 void lookahead(int b);
 
 void select_(void);		/* sel.c */
+extern u8 fixedregs;		/* bits for r2 to r4: the variables of all pieces in registers */
+extern int entries;		/* the entries of a piece in pool[]: their number, then the place and the block of each one */
 extern int irblocks;		/* the blocks from this number on are not in rpo[] and preds[] */
 void allocate(void);		/* ra.c */
 void emit(char *name);		/* emit.c */

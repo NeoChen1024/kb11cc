@@ -17,18 +17,48 @@ struct type *newtype(int k, struct type *to)
 	return t;
 }
 
-/* Headers have many functions and arrays of the same type. */
+/* Headers have many types that are the same. */
+#define KNOWN 64
+static struct type *types[KNOWN];
+
+static struct type **placeof(struct type *t)
+{
+	unsigned h = ((unsigned)((char *)t->to - (char *)0) >> 1) + t->k * 5 + t->q;
+	struct param *p;
+
+	if (t->k == K_FUNC)
+		for (p = t->u.arg; p; p = p->next)
+			h = h * 3 + ((unsigned)((char *)p->type - (char *)0) >> 1);
+	else
+		h += t->u.n * 3;
+	return &types[h & KNOWN - 1];
+}
+
+struct type *known(struct type *t)
+{
+	struct type *o = *placeof(t);
+	struct param *p, *q;
+
+	if (o == 0 || o->k != t->k || o->q != t->q || o->to != t->to)
+		return 0;
+	if (o->k != K_FUNC)
+		return o->u.tag == t->u.tag ? o : 0;
+	for (p = o->u.arg, q = t->u.arg; p && q; p = p->next, q = q->next)
+		if (p->type != q->type)
+			return 0;
+	return p == q ? o : 0;
+}
+
 struct type *shared(struct type *t)
 {
-	static struct type *known[32];
-	struct type **k = &known[((unsigned)((char *)t->to - (char *)0) >> 1) + t->k * 5 + t->u.n * 3 + t->q & 31], *o = *k;
+	struct type *o = known(t);
 
-	if (o && o->k == t->k && o->q == t->q && o->to == t->to && o->u.tag == t->u.tag) {
+	if (o) {
 		unalloc((char *)t, (int)sizeof(struct type));
 		return o;
 	}
 	if (!inblock)
-		*k = t;
+		*placeof(t) = t;
 	return t;
 }
 
@@ -162,8 +192,12 @@ struct sym *filenames(void)
 
 struct sym *newsym(struct name *n, struct type *t, int sc)
 {
-	struct sym *s = (struct sym *)alloc((int)sizeof(struct sym));
+	struct sym *s = (struct sym *)0;
+	char *end = (char *)&s->mem;
 
+	if (level == 0 && (sc <= C_TYPEDEF || sc == C_WORD))
+		end = (char *)&s->off;
+	s = (struct sym *)alloc(sc == C_TAG ? (int)sizeof(struct sym) : (int)(end - (char *)0));
 	s->name = n;
 	s->type = t;
 	s->sc = sc;
@@ -189,7 +223,8 @@ struct sym *declare(struct name *n, struct type *t, int sc)
 		s->outer = *TAGS(n);
 		*TAGS(n) = s;
 	} else {
-		s->outer = n->sym;
+		if (level)
+			s->outer = n->sym;
 		n->sym = s;
 	}
 	s->next = block;

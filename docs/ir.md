@@ -45,13 +45,13 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `a SYMBOL N` | An address: the symbol plus N |
 | `z N` | N bytes of zeros |
 | `F SYMBOL` | A function up to `E` |
-| `T N` | The text of a function for the assembler up to `E`, from `k4`. N is 1 if the function needs the floating point |
+| `T N` | The text of a function for the assembler up to `E`, from `k4`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines |
 
 ## Items of a function
 
 | Item | Meaning |
 |---|---|
-| `l N SIZE TYPE` | Slot N |
+| `l N SIZE TYPE` | Slot N. Only in a function in pieces: `a` behind it if the program uses the address, or the number of its register |
 | `: L` | A label |
 | `cw v N`, `cl v N`, `cd v N N N N` | A constant; for `cd`, the four words of the number |
 | `la v A` | The value is the address |
@@ -71,8 +71,21 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `ps TYPE v`, `pm A N` | Push an argument; the last argument comes first |
 | `cg TYPE v NAME N`, `ci TYPE v v N` | Call a function, or the function at an address, with N bytes of arguments. TYPE is `v` without a result, and `m` gives the address of a structure |
 | `rt TYPE v`, `rm A N` | Return a value, nothing (`rt v 0`), or a structure |
+| `as TEXT` | A line for the assembler, from `asm()` |
+| `n DEPTH LOOPS` | From the front end, between two statements: the number of statements and of loops around this place. No value is in use here |
 
 An access with `!` after its name is `volatile`.
+
+### A function in pieces
+
+`k2` divides a function that is too large (["Large functions"](design.md)). The `l` lines of the variables that more than one
+piece uses come first. Then each piece has these lines, before its own `l` lines and its blocks:
+
+| Item | Meaning |
+|---|---|
+| `P N A` | A piece with N entries. A is 1 if the program uses the address of an argument |
+| `e PLACE L` | An entry: a jump to this place goes to the label. The first entry is the start of the piece |
+| `jx PLACE` | A jump to a place in another piece |
 
 The conditions are `eq ne lt le gt ge`, and without sign `lo ls hi hs`.
 

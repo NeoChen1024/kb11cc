@@ -8,6 +8,7 @@ void replace(void);
 int newphi(int b, int t, int n);
 void phiarg(int i, int from, int v);
 void promoteall(void);
+void incoming(void);		/* marks the variables that a piece reads before it writes them, in info[] */
 void leavessa(void);
 
 /* loop.c */
@@ -15,6 +16,14 @@ int loops(void);
 int ranges(void);
 void lasttests(void);
 void sink(void);
+
+/* write.c */
+void optimize(void);
+void writefunction(char *name);
+
+/* piece.c */
+int pieces(char *name);
+extern int smallest, largest;
 
 /* inline.c */
 void threads(void);

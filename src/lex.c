@@ -2,7 +2,6 @@
 #include "k1.h"
 
 #define HASH 128
-#define STRMAX 2100
 
 int tok, errors, inblock;
 int traditional;
@@ -14,7 +13,7 @@ char *tokstr;
 int toklen;
 
 static struct name *names[HASH], *before[HASH];	/* and those before the function */
-static char strbuf[STRMAX];
+char *strbuf;
 static int c = '\n';		/* the next character */
 static int line = 1;
 static char file[80];
@@ -164,7 +163,7 @@ struct name *intern(char *s, int n)
 }
 
 static char *words[] = {
-	"auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
+	"asm", "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
 	"for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct",
 	"switch", "typedef", "union", "unsigned", "void", "volatile", "while", 0
 };
@@ -175,10 +174,10 @@ void lexinit(void)
 	struct sym *s;
 
 	for (i = 0; words[i]; i++)
-		if (!traditional || i != T_INLINE - T_AUTO) {
+		if (!traditional || i != T_INLINE - T_ASM) {
 			s = newsym(intern(words[i], (int)strlen(words[i])), (struct type *)0, C_WORD);
 			s->name->sym = s;
-			s->off = T_AUTO + i;
+			s->word_ = i;
 		}
 	next();
 }
@@ -444,7 +443,7 @@ static int lex(void)
 		tokname = intern(s, n);
 		if (tokname->sym == 0 || tokname->sym->sc != C_WORD)
 			return T_NAME;
-		n = tokname->sym->off;
+		n = T_ASM + tokname->sym->word_;
 		return n == T_RESTRICT ? lex() : n;	/* that one promises something, and changes no type */
 	}
 	if (c >= '0' && c <= '9')
@@ -559,8 +558,8 @@ static char *spell(int t)
 {
 	static char s[4];
 
-	if (t >= T_AUTO)
-		return words[t - T_AUTO];
+	if (t >= T_ASM)
+		return words[t - T_ASM];
 	if (t >= 256)
 		return t == T_EOF ? "the end of the file" : t == T_NAME ? "a name" : "another token";
 	s[0] = '\'';

@@ -32,8 +32,41 @@ char *choose(c, p)
 }
 
 struct list one;
+int i_;
+int end[];		/* of ld */
 struct list none[] = 0;
 double big = 1e50;
+
+lines()
+{
+	asm(".globl _label");
+	asm("_label:");
+	return high(1);
+}
+
+/* a pointer in a switch, and an array without a size */
+kindof(p)
+	char *p;
+{
+	register char *s = p, *t[];
+
+	switch (p) {
+	case 0:
+		return 1;
+	case 1:
+		return 2;
+	}
+	return s != p;
+}
+
+/* the first block is in a loop */
+char *place = "  \t.";
+skip()
+{
+	do
+		i_++;
+	while (*place == ' ' && *place++);
+}
 
 main()
 {
@@ -64,5 +97,9 @@ main()
 	c >>= 1;
 	printf("%d %d %u\n", c, d, samples[0]);
 	printf("%d %d %.10e %d\n", sizeof(none), none[0].kind, big, 0x7fffffffffffffffL == -1);
+	printf("%d %d\n", lines(), (char *)end > (char *)&i_);
+	printf("%d %d %d\n", kindof(0), kindof(1), kindof(2));
+	skip();
+	printf("%d %o\n", i_, *place);
 	exit(0);
 }

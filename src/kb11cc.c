@@ -29,7 +29,7 @@
 #endif
 
 #define MAXARG 200
-#define TEMPS 3
+#define TEMPS 4
 static char *arg[MAXARG + 1];		/* of the command to run */
 static int nargs;
 static char *defs[MAXARG], *files[MAXARG], *objects[MAXARG];
@@ -40,6 +40,8 @@ static int optimize;		/* 1: only k2; 2: all */
 static int ownabi;		/* no frames of csv */
 static int profile;
 static int old;			/* the C of before C89 */
+static int simpler;		/* the optimizer: 1: large functions without variables in registers, 2: none in pieces */
+static int cutting;		/* for tests: all functions in pieces */
 static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
 
 static void clean(void)
@@ -131,7 +133,7 @@ static int run(char *in, char *output)
 		;
 	if (status & 0177)
 		fprintf(stderr, "kb11cc: %s ended with signal %d\n", arg[0], status & 0177);
-	return status != 0;
+	return status >> 8 ? status >> 8 & 0377 : status != 0;
 }
 
 static void preprocess(void)
@@ -179,6 +181,10 @@ static int pass(char *name, char *in, char *out)
 	add(join(passes, name));
 	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-big");
+	if (cutting && strcmp(name, "k2") == 0)
+		add("-cut");
+	if (simpler && strcmp(name, "k2") == 0)
+		add(simpler == 1 ? "-mem" : "-whole");
 	if (old && strcmp(name, "k1") == 0)
 		add("-trad");
 	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
@@ -192,6 +198,7 @@ static int pass(char *name, char *in, char *out)
 static int compile(char *file, int last, char *output)
 {
 	char *s = file, *o;
+	int i;
 
 	if (kind(file) == 'c') {
 		preprocess();
@@ -201,13 +208,19 @@ static int compile(char *file, int last, char *output)
 			return 1;
 		if (last == 'E')
 			return 0;
-		s = last != 'S' ? temp[2] : output ? output : suffix(file, ".s");
+		s = last != 'S' ? temp[3] : output ? output : suffix(file, ".s");
 		if (pass("k1", temp[0], temp[1]))
 			return 1;
 		o = temp[1];
-		if (optimize && pass("k2", o, temp[0]) || optimize > 1 && pass("k4", temp[0], o))
+		simpler = optimize == 1 ? 2 : 0;
+		do {
+			i = optimize ? pass("k2", o, temp[0]) : 0;
+			if (i == 0 && optimize > 1)
+				i = pass("k4", temp[0], temp[2]);
+		} while (i == 3 && ++simpler <= 2);	/* 3: a piece of a function is too large */
+		if (i)
 			return 1;
-		if (pass("k3", optimize == 1 ? temp[0] : o, s))
+		if (pass("k3", optimize == 0 ? o : optimize == 1 ? temp[0] : temp[2], s))
 			return 1;
 	}
 	if (last == 'S' || last == 'E')
@@ -222,7 +235,7 @@ static int compile(char *file, int last, char *output)
 
 int main(int argc, char **argv)
 {
-	int i, n = 0, nd = 0, no = 0, last = 0, sources = 0;
+	int i, k, n = 0, nd = 0, no = 0, last = 0, sources = 0, linked = 0;
 	char *output = 0, *s, *base;
 
 	for (i = 1; i < argc; i++) {
@@ -235,6 +248,10 @@ int main(int argc, char **argv)
 		}
 		switch (s[1]) {
 		case 'c': case 'S': case 'E':
+			if (strcmp(s, "-cut") == 0) {
+				cutting = 1;
+				break;
+			}
 			last = s[1];
 			break;
 		case 'o':
@@ -289,7 +306,7 @@ int main(int argc, char **argv)
 	base = "";
 #endif
 	for (i = 0; i < TEMPS; i++)
-		sprintf(temp[i], "%skc%d.%c", base, getpid(), "i1s"[i]);
+		sprintf(temp[i], "%skc%d.%c", base, getpid(), "i12s"[i]);
 	signal(SIGINT, stop);
 	signal(SIGTERM, stop);
 	for (i = 0; i < n; i++) {
@@ -300,6 +317,14 @@ int main(int argc, char **argv)
 			if (compile(s, last, output))
 				failed = 1;
 			s = suffix(s, ".o");
+		}
+		if (*s != '-' && kind(s) == 'o') {
+			/* as cc: an object is there only one time */
+			for (k = 0; k < no && strcmp(objects[k], s); k++)
+				;
+			if (k < no)
+				continue;
+			linked++;
 		}
 		objects[no++] = s;
 	}
@@ -316,9 +341,9 @@ int main(int argc, char **argv)
 		add(profile ? LIBCP : LIBC);
 		if (run((char *)0, (char *)0))
 			failed = 1;
-		else if (sources == 1)
-			for (i = 0; i < n; i++)
-				if (objects[i] != files[i])
+		else if (sources == 1 && linked == 1)	/* as cc: a program of one file */
+			for (i = 0; i < no; i++)
+				if (*objects[i] != '-' && kind(objects[i]) == 'o')
 					unlink(objects[i]);
 	}
 	clean();
