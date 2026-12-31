@@ -1,7 +1,7 @@
 # The files between the passes
 
-`k1` writes such a file, `k2` changes it, and `k3` reads it. Each line has one item, and its first word is the name of the
-item. Numbers are decimal.
+`k1` writes such a file. `k2` changes it. `k4` replaces functions by their text for the assembler, and `k3` reads the rest.
+Each line has one item, and its first word is the name of the item. Numbers are decimal.
 
 ## Names and addresses
 
@@ -15,9 +15,12 @@ item. Numbers are decimal.
 | `p` and a number | The arguments: byte n after the first one |
 | `g` and a symbol | An object or a function |
 | `v` and a number | The address is a value |
+| `gSYMBOL+N:v` and a number | The sum of the symbol, the distance and the value. Only `k2` writes it |
 
 The front end defines each value once, and each use comes after it on every way through the function. Variables of the
 program are in slots. The optimizer moves them into values.
+
+Behind `k2`, a value that comes from more than one way through the function has a definition with `mv` on each way.
 
 ## Types
 
@@ -42,6 +45,7 @@ program are in slots. The optimizer moves them into values.
 | `a SYMBOL N` | An address: the symbol plus N |
 | `z N` | N bytes of zeros |
 | `F SYMBOL` | A function up to `E` |
+| `T N` | The text of a function for the assembler up to `E`, from `k4`. N is 1 if the function needs the floating point |
 
 ## Items of a function
 
@@ -58,6 +62,8 @@ program are in slots. The optimizer moves them into values.
 | `add sub mul div rem and or xor shl shr`, each `TYPE v v v` | The result is the first value. The count of a shift is a `w` |
 | `udv urm usr` | The same without sign |
 | `neg com`, each `TYPE v v` | |
+| `mv TYPE v v` | The first value becomes the same as the second one (`k2`) |
+| `wml l v v v` | The product of two `w` with sign as an `l` (`k2`) |
 | `cv HOW v v` | A conversion (below) |
 | `br CONDITION TYPE v v L L` | To the first label if the condition is true, or to the second one |
 | `jp L` | |

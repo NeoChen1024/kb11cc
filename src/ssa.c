@@ -233,7 +233,7 @@ join:
 /* The variable s (> 0), or the argument at the distance -s - 1. */
 static void promote(int s, int t)
 {
-	int i, k, b, q, n = 0, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
+	int i, k, b, q, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
 
 	if (local(start, t))
 		return;

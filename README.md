@@ -6,8 +6,9 @@ itself.
 It is made for [NeoKB11](https://github.com/NeoChen1024/NeoPDP), a PDP-11/70 with an out-of-order core in an FPGA. Its
 programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
 
-**State:** the front end and a simple code generator work, on both computers. There is no optimization yet.
-[`docs/design.md`](docs/design.md) has the plan and what is built.
+**State:** the compiler works on both computers, optimizes, and compiles itself. It does not yet compile all programs of
+2.11BSD, whose sources use C from before C89. [`docs/design.md`](docs/design.md) has the plan, what is built, and the
+measurements.
 
 ## Build and test
 
@@ -18,6 +19,13 @@ make check    # the tests
 
 `build/kb11cc -Bbuild/ -o prog prog.c` compiles a program. It has the options of `cc`: `-c`, `-S`, `-E`, `-o`, `-D`, `-U`, `-I`, `-p`,
 and those of `ld`. `-B` gives the directory of the passes.
+These are its own:
+
+| Option | Meaning |
+|---|---|
+| `-O0`, `-O1`, `-O` | No optimizer, the optimizer with the simple code generator, or everything. Without an option it is `-O0` |
+| `-private` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
+| `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
 
 `make` needs only a C compiler. For more than `-S`, and for the tests that run
 programs of 2.11BSD, two things from NeoPDP are necessary. Without them, these tests print SKIPPED:
