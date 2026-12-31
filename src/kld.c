@@ -22,6 +22,7 @@ static int nmembers, nextone;
 int xflag, Xflag, sflag, Sflag, rflag, trace;
 static int dflag, nflag, iflag, Oflag, quiet, map;
 static int keep;			/* -r is an option, not only the consequence of an error */
+static int forms = 1;			/* all objects have a second form (docs/linker.md) */
 int errors;
 static int leaves = 4;			/* the exit code of a fatal error */
 static char *output = "l.out";
@@ -43,6 +44,7 @@ static void leave(void)
 {
 	int mask;
 
+	ltoclean();
 	unlink("l.out");
 	if (leaves == 0) {
 		mask = umask(0);
@@ -72,6 +74,7 @@ void error(int how, char *text)
 static u16 add(u16 a, u16 b, char *text)
 {
 	if ((u16)(a + b) < a) {
+		smaller();
 		printf("%s", text);
 		error(FATAL, " overflow");
 	}
@@ -243,16 +246,18 @@ static int scantable(void)
 
 static void first(char *name, int fatal)
 {
-	i32 at;
+	i32 at, len;
 	int k = openfile(name, fatal);
 
 	if (map)
 		printf("%s\n", filename);
 	if (k < 0)
 		return;
-	if (k == 0)
+	if (k == 0) {
 		scan(0, (i32)0);
-	else {
+		forms &= irplace((i32)0, membersize, &len) != 0;
+	} else {
+		forms = 0;
 		k = contents();
 		if (k == 1)
 			while (scantable())
@@ -524,8 +529,13 @@ static void arguments(char **p, int pass)
 		if (*s != '-') {
 			if (pass == 1)
 				first(s, 1);
-			else
+			else if (pass == 2)
 				second(s);
+			else {
+				openfile(s, 2);
+				copyforms((i32)0);
+				closefile();
+			}
 			continue;
 		}
 		while (*++s) {
@@ -626,22 +636,6 @@ next:		;
 	}
 }
 
-static char *places[] = {"/lib", "/usr/lib", "/usr/local/lib"};
-
-/* On another computer, the libraries of 2.11BSD are in KB11_ROOT. */
-static char *libraries(char *s)
-{
-#ifndef pdp11
-	char *root = getenv("KB11_ROOT"), *t = root ? malloc(strlen(root) + strlen(s) + 1) : 0;
-
-	if (t) {
-		strcpy(t, root);
-		return strcat(t, s);
-	}
-#endif
-	return s;
-}
-
 int main(int argc, char **argv)
 {
 	static struct header h;
@@ -658,8 +652,8 @@ int main(int argc, char **argv)
 				error(FATAL, "-L: too many directories");
 			dirs[ndirs++] = argv[k] + 2;
 		}
-	for (k = 0; k < 3; k++)
-		dirs[ndirs++] = libraries(places[k]);
+	defaultdirs();
+	argv = lto(argc, argv);
 	arguments(argv + 1, 1);
 	filename = 0;
 	if (noverlays)
@@ -673,6 +667,8 @@ int main(int argc, char **argv)
 		for (k = 0; k < nsym; k++)
 			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
 	outend(&h, noverlays ? ovhead : (u16 *)0);
+	if (keep && forms && !sflag)
+		arguments(argv + 1, 3);
 	if (strcmp(output, "l.out") == 0) {
 		if (rename("l.out", "a.out") < 0)
 			error(FATAL, "cannot move l.out to a.out");
@@ -681,6 +677,7 @@ int main(int argc, char **argv)
 	all = (i32)dsize + bsize;
 	if (!rflag && (nflag ? page((i32)tsize) + page((i32)ovhead[0]) + all > 57344 :
 	    iflag ? page((i32)tsize) + page((i32)ovhead[0]) > 65536 || all > 57344 : tsize + all > 57344)) {
+		smaller();
 		fprintf(stderr, "ld: too big for type %o\n", h.magic);
 		errors = 2;
 	}

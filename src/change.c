@@ -1,0 +1,73 @@
+/* What only the optimizer does to the lists of instructions and to the flow graph. */
+#include "k2.h"
+
+/* The places of dropped instructions can have new ones. No list can have their numbers any more. */
+void recycle(void)
+{
+	int n;
+
+	nfree = 0;
+	for (n = nin - 1; n > 0; n--)
+		if (in[n].op == NOP) {
+			in[n].next = nfree;
+			nfree = n;
+		}
+}
+
+void after(int at, int i)
+{
+	struct blk *b = &bl[in[at].blk];
+
+	in[i].blk = in[at].blk;
+	in[i].prev = at;
+	in[i].next = in[at].next;
+	if (in[at].next)
+		in[in[at].next].prev = i;
+	else
+		b->last = i;
+	in[at].next = i;
+}
+
+static void unlink_(int i)
+{
+	struct blk *b = &bl[in[i].blk];
+
+	if (in[i].prev)
+		in[in[i].prev].next = in[i].next;
+	else
+		b->first = in[i].next;
+	if (in[i].next)
+		in[in[i].next].prev = in[i].prev;
+	else
+		b->last = in[i].prev;
+}
+
+void drop(int i)
+{
+	unlink_(i);
+	in[i].op = NOP;
+}
+
+void movebefore(int at, int i)
+{
+	unlink_(i);
+	before(at, i);
+}
+
+void moveto(int b, int i)
+{
+	unlink_(i);
+	append(b, i);
+}
+
+void setsucc(int b, int n, int to)
+{
+	struct ins *i = &in[bl[b].last];
+
+	if (n == 0)
+		i->x = to;
+	else if (i->op == BR)
+		i->mo = to;
+	else
+		pool[i->mo + 2 * n] = to;
+}

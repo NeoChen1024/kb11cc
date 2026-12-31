@@ -11,6 +11,7 @@ void fatal(char *s);
 char *symbol(char *s, int n);	/* the name in the assembler */
 extern int profile;		/* -p */
 void countcalls(char *name);
+void ownframe(void);
 
 /*
  * A function that is too large comes in pieces (docs/design.md, "Large functions"). `piece` is the number of the one in the
@@ -121,7 +122,8 @@ void recycle(void);
 extern int maxpool, maxslot;
 
 extern int cutting, inmemory;	/* -cut, -mem */
-extern int ownabi;		/* the calls of functions in this program need no frame of csv */
+extern int tight;		/* -size: the number of bytes is more important than the time */
+extern int ownabi;		/* the calls of functions in this program need no frame of csv: 1 for all, 2 for those without X_SEES */
 extern int isglobal;		/* other files see the function */
 extern unsigned worksize;
 char *work_(int n, int size);	/* memory for a part of the pass */

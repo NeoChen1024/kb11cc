@@ -37,10 +37,12 @@ static int failed, verbose;
 static int optimize;		/* 1: only k2; 2: all */
 static int ownabi;		/* no frames of csv */
 static int profile;
+static int second;		/* -lto: the objects also have the output of the front end, for kld */
 static int old;			/* the C of before C89 */
 static int written;		/* each access to the memory stays, as if all of it was volatile */
 static int simpler;		/* the optimizer: 1: large functions without variables in registers, 2: none in pieces */
 static int cutting;		/* for tests: all functions in pieces */
+static int tight;		/* less text is more important than less time */
 static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
 
 static void clean(void)
@@ -180,6 +182,8 @@ static int pass(char *name, char *in, char *out)
 	add(join(passes, name));
 	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-big");
+	if (tight && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
+		add("-size");
 	if (cutting && strcmp(name, "k2") == 0)
 		add("-cut");
 	if (simpler && strcmp(name, "k2") == 0)
@@ -193,6 +197,34 @@ static int pass(char *name, char *in, char *out)
 	if (ownabi && strcmp(name, "k4") == 0)
 		add("-priv");
 	return run(in, out);
+}
+
+/* The output of the front end behind an object (docs/linker.md). The result is 0 if it is right. */
+static int append(char *object, char *ir)
+{
+	FILE *f = fopen(object, "a"), *g = fopen(ir, "r");
+	long n;
+	int c;
+
+	if (f == 0 || g == 0)
+		return 1;
+	fseek(g, 0L, 2);
+	n = ftell(g);
+	rewind(g);
+	fseek(f, 0L, 2);
+	if (ftell(f) & 1)
+		putc(0, f);
+	fprintf(f, "klto");
+	putc((int)(n >> 16) & 0377, f);		/* as a long of the PDP-11: the high word first */
+	putc((int)(n >> 24) & 0377, f);
+	putc((int)n & 0377, f);
+	putc((int)(n >> 8) & 0377, f);
+	while ((c = getc(g)) != EOF)
+		putc(c, f);
+	fclose(g);
+	c = fflush(f) != 0 || ferror(f);
+	fclose(f);
+	return c;
 }
 
 /* Up to the step with the letter `last`. The result is 0 if it is right. */
@@ -229,9 +261,16 @@ static int compile(char *file, int last, char *output)
 	guest(AS);
 	add("-u");
 	add("-o");
-	add(last == 'c' && output ? output : suffix(file, ".o"));
+	o = last == 'c' && output ? output : suffix(file, ".o");
+	add(o);
 	add(s);
-	return run((char *)0, (char *)0);
+	if (run((char *)0, (char *)0))
+		return 1;
+	if (second && !profile && kind(file) == 'c' && append(o, temp[1])) {
+		fprintf(stderr, "kb11cc: %s is not complete\n", o);
+		return 1;
+	}
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -297,6 +336,18 @@ int main(int argc, char **argv)
 			break;
 		case 'd': case 'g': case 'w':
 			break;
+		case 's':
+			if (strcmp(s, "-size") == 0)
+				tight = 1;
+			else
+				files[n++] = s;
+			break;
+		case 'l':
+			if (strcmp(s, "-lto") == 0)
+				second = 1;
+			else
+				files[n++] = s;
+			break;
 		default:
 			files[n++] = s;	/* for ld, in its order */
 		}
@@ -334,6 +385,8 @@ int main(int argc, char **argv)
 	}
 	if (last == 0 && !failed) {
 		nargs = 0;
+		if (tight)
+			setenv("KLDSIZE", "1", 1);	/* see ldlto.c. -s is an option of ld */
 		add(join(passes, "kld"));
 		add("-X");
 		s = profile ? MCRT0 : CRT0;

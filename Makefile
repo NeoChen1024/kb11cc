@@ -8,12 +8,13 @@ PYTHON  ?= python3
 export KB11_EXEC KB11_ROOT
 
 K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c src/irout.c
-K2 = src/ir.c src/read.c src/calls.c src/mem.c src/irin.c src/irout.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
+K2 = src/ir.c src/read.c src/change.c src/calls.c src/mem.c src/irin.c src/irout.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
 K4 = src/ir.c src/read.c src/mem.c src/asm.c src/irin.c src/irout.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
 K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c
-LD = src/kld.c src/ldfile.c src/ldout.c
+LD = src/kld.c src/ldfile.c src/ldout.c src/ldlto.c
+LTO = src/klto.c src/ldfile.c src/irin.c src/irout.c
 
-all: build/k1 build/k2 build/k3 build/k4 build/kld build/kb11cc build/irtext
+all: build/k1 build/k2 build/k3 build/k4 build/kld build/klto build/kb11cc build/irtext
 build/k1: $(K1) src/k1.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K1)
@@ -33,6 +34,9 @@ build/irtext: src/irtext.c src/irin.c src/irin.h src/irfile.h src/port.h
 build/kld: $(LD) src/kld.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(LD)
+build/klto: $(LTO) src/kld.h src/irin.h src/irfile.h src/port.h
+	@mkdir -p $(@D)
+	$(CC) $(STRICT) $(CFLAGS) -o $@ $(LTO)
 build/kb11cc: src/kb11cc.c
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ src/kb11cc.c

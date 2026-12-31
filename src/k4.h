@@ -85,6 +85,8 @@ void counts(void);
 void lookahead(int b);
 
 void select_(void);		/* sel.c */
+extern int argregs;		/* the words of the arguments of this function that come in r0 and r1 */
+extern int argplace;		/* of a function in pieces: their place below r5 */
 extern u8 fixedregs;		/* bits for r2 to r4: the variables of all pieces in registers */
 extern int entries;		/* the entries of a piece in pool[]: their number, then the place and the block of each one */
 extern int irblocks;		/* the blocks from this number on are not in rpo[] and preds[] */

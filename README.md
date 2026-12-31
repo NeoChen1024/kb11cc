@@ -34,6 +34,8 @@ These are its own:
 | `-O0`, `-O1`, `-O` | No optimizer, the optimizer with the simple code generator, or everything. Without an option it is `-O0` |
 | `-trad` | The C of before C89, as the `cc` of 2.11BSD takes it (below) |
 | `-priv` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
+| `-lto` | The objects also have the output of the front end, and the linker optimizes the complete program: it removes functions without a use, and functions with known callers get their arguments in registers. It is an option of the compiler: the linker finds the objects that have it ([`docs/linker.md`](docs/linker.md)) |
+| `-size` | Less text is more important than less time |
 | `-vol` | All of the memory is `volatile`, apart from the variables in the frame. The kernel needs it: its drivers read device registers, and its page registers change what an address means |
 | `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
 

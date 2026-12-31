@@ -13,6 +13,7 @@ char *symbol(char *s, int n);
 extern int profile;
 void tails(void);		/* tails.c */
 void countcalls(char *name);
+void ownframe(void);
 
 char *pass = "k3";
 static int floats;		/* the file has floating point */
@@ -31,6 +32,8 @@ struct ins {
 	struct addr *m, *m2;
 	i16 *w;			/* the words of a constant */
 };
+
+static int argregs;		/* the words of the arguments of this function that come in r0 and r1. They go to the variable 0 */
 
 static struct addr *addr(void)
 {
@@ -51,6 +54,12 @@ static struct addr *addr(void)
 	}
 	if (c & X_OFFSET)
 		a->off += num();
+	if (a->k == 'p') {
+		if (a->off < 2 * argregs)
+			a->k = 's';
+		else
+			a->off -= 2 * argregs;
+	}
 	if (c & X_INDEX) {
 		a->k = 'v';
 		a->n = num();
@@ -470,9 +479,13 @@ static int passing(struct ins *i)	/* arguments, calls and results; 0: it is anot
 		return 1;
 	case 'c' << 8 | 'g':
 	case 'c' << 8 | 'i':
-		if (i->op[1] == 'g')
+		if (i->op[1] == 'g') {
+			for (t = 0; t < i->c; t++)
+				printf("mov\t(sp)+,r%d\n", t);
+			t = i->t[0];
+			i->b -= 2 * i->c;
 			printf("jsr\tpc,%s\n", (char *)i->w);
-		else {
+		} else {
 			op1("mov", i->a, 0, "r0");
 			printf("jsr\tpc,(r0)\n");
 		}
@@ -687,6 +700,7 @@ static struct ins *read_(int code)
 		if (k == X_CALL) {
 			s = name_();
 			i->w = (i16 *)symbol(s, (int)strlen(s));
+			i->c = INREGS(s);
 		} else
 			i->a = num();
 		i->b = num();
@@ -793,9 +807,18 @@ static void function(char *name)
 
 	start = place();
 	printf(".text\n.even\n%s:", symbol(name, (int)strlen(name)));
-	printf("~~%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", name, ++number);
+	argregs = INREGS(name);
+	printf("~~%s:", PLAINNAME(name));
+	if (argregs)
+		ownframe();
+	else
+		printf("jsr\tr5,csv\n");
+	printf("sub\t$LF%d,sp\n", ++number);
 	countcalls(name);
 	frame = nvalues = 0;
+	slots[0] = room(4);
+	for (k = 0; k < argregs; k++)
+		printf("mov\tr%d,%d.(r5)\n", k, 2 * k - slots[0]);
 	nspare[0] = nspare[1] = nspare[2] = 0;
 	base = highest;
 	for (;;) {
@@ -886,18 +909,19 @@ static void function(char *name)
 int main(int argc, char **argv)
 {
 	char *s;
-	int c, n, k;
+	int c, n, k, inprogram;
 
-	(void)argv;
-	profile = argc > 1;	/* -p */
+	/* -p, or -lto: the linker has the functions of printf() that write floating point, if the program needs them */
+	inprogram = argc > 1 && argv[1][1] == 'l';
+	profile = argc > 1 && !inprogram;
 	while ((c = next()) != X_EOF) {
 		s = 0;
-		if (c == X_SEES || c >= X_COMMON && c <= X_DATA || c == X_ADDRESS) {
+		if (c == X_SEES || c == X_OWN || c >= X_COMMON && c <= X_DATA || c == X_ADDRESS) {
 			s = name_();
 			s = symbol(s, (int)strlen(s));
 		}
 		switch (c) {
-		case X_SEES:
+		case X_SEES: case X_OWN:
 			printf(".globl\t%s\n", s);
 			break;
 		case X_COMMON:
@@ -938,7 +962,7 @@ int main(int argc, char **argv)
 		if (c != X_FUNC)
 			release();
 	}
-	if (floats)
+	if (floats && !inprogram)
 		printf(".globl\tfltused\n");
 	if (fflush(stdout) != 0 || ferror(stdout))
 		fatal("the output is not complete");

@@ -156,7 +156,7 @@ static int enter(int n, int b)
 		if (f->kinds[k] && push[k] == 0)
 			return 0;
 	if (f->weight > CHEAP + o / 2) {
-		if (spent + f->weight > BUDGET)
+		if (tight || spent + f->weight > BUDGET)
 			return 0;
 		spent += f->weight;
 	}

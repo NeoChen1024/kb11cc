@@ -408,8 +408,9 @@ static void text(char *s)
 		ch(*s++);
 }
 
-static void sym_(char *s)	/* as symbol() of mem.c, but without memory */
+static void sym_(char *s)	/* as symbol() of asm.c, but without memory */
 {
+	s = PLAINNAME(s);
 	text(*s == '.' ? "LD" : "_");
 	text(*s == '.' ? s + 1 : s);
 }
@@ -603,10 +604,19 @@ static void lea(struct mi *i)
 		ch('\n');
 		return;
 	}
-	printf(bare ? "mov\tsp," : "mov\tr5,");
-	operand(&i->d);
 	if (bare)
 		k = distance(k);
+	if (bare && i->d.m == M_PUSH) {
+		/* `mov sp,-(sp)` is not the same on all PDP-11 */
+		printf("tst\t-(sp)\n");
+		depth += 2;
+		k += 2;
+		i->d.m = M_TOP;
+	}
+	printf(bare ? "mov\tsp," : "mov\tr5,");
+	operand(&i->d);
+	if (i->d.m == M_PUSH)
+		i->d.m = M_TOP;
 	printf(k < 0 ? "\nsub\t$%d.," : "\nadd\t$%d.,", k < 0 ? -k : k);
 	operand(&i->d);
 	ch('\n');
@@ -843,7 +853,7 @@ static void frameless(void)
 	char *s;
 
 	bare = saved = fixed = depth = wide = 0;
-	if (isglobal && !ownabi || profile || piece)
+	if (isglobal && ownabi != 1 || profile || piece)
 		return;
 	for (k = 0; k < norder; k++) {
 		for (n = mfirst[order_[k]]; n; n = i->next) {
@@ -856,7 +866,8 @@ static void frameless(void)
 				depth -= i->s.o;
 			if (i->op == I_JSR && i->s.m == M_IMM && i->s.s) {
 				s = syms[i->s.s];
-				if (strcmp(s, "setjmp") == 0 || strcmp(s, "_setjmp") == 0 || strcmp(s, "sigsetjmp") == 0 || strcmp(s, "alloca") == 0)
+				/* a line for the assembler can use r5 for an argument */
+				if (*s == '"' || strcmp(s, "setjmp") == 0 || strcmp(s, "_setjmp") == 0 || strcmp(s, "sigsetjmp") == 0 || strcmp(s, "alloca") == 0)
 					return;
 			}
 			for (j = 0; j < 2; j++) {
@@ -878,6 +889,9 @@ static void frameless(void)
 	fixed += frame - 8;
 	wide = 0;
 	bare = ownabi || saved == 0;
+	/* csv and cret have 8 bytes for any number of registers, but csv does not keep arguments in registers */
+	if (tight && !argregs && (saved & saved - 1 || saved && fixed))
+		bare = 0;
 }
 
 static void enter(char *name)
@@ -886,12 +900,18 @@ static void enter(char *name)
 
 	/* as cc: the second label is for the debuggers. ld changes the first one for a function in an overlay */
 	printf(".even\n%s:", symbol(name, (int)strlen(name)));
-	printf("~~%s:", name);
+	printf("~~%s:", PLAINNAME(name));
 	if (!bare) {
-		printf("jsr\tr5,csv\n");
+		if (argregs)
+			ownframe();
+		else
+			printf("jsr\tr5,csv\n");
 		countcalls(name);
-		if (piece)
+		if (piece) {
 			printf("sub\t$LV%d,sp\n", fnumber);
+			for (k = 0; k < argregs; k++)
+				printf("mov\tr%d,-%d.(r5)\n", k, argplace - 2 * k);
+		}
 		else
 			stackpointer(-(frame - 8));
 		return;
@@ -1043,6 +1063,7 @@ static void allpieces(char *name)
 {
 	int k, most = 0, shared, area = 0;
 
+	argplace = frame += 2 * argregs;
 	for (k = 1; k < nshared; k++)
 		if (sl[k].fl & INREG)
 			fixedregs |= 1 << sl[k].size;
@@ -1078,6 +1099,7 @@ void function(char *name)
 {
 	frame = 8;
 	fixedregs = 0;
+	argregs = INREGS(name);
 	if (piece)
 		allpieces(name);
 	else

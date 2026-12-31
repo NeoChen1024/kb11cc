@@ -3,7 +3,7 @@
 2.11BSD has no dynamic libraries, so the linker sees the complete program. `kb11cc` compiles one file at a time, and it must
 expect that each function can have an unknown caller. `kld` is a linker that removes this limit.
 
-The first step ("The order") is built: `kld` has the functions of `ld`. The others are the plan.
+The steps 1 to 3 of "The order" are built. The others are the plan.
 
 ## What it can give
 
@@ -51,61 +51,88 @@ table in the memory: 1900 symbols with 17000 characters of names. The largest pr
 
 On another computer, `kld` finds the libraries in `KB11_ROOT`.
 
-## The design of the optimization
+## The optimization of a program
 
 ### Objects with two forms
 
 With the option `-lto`, an object has its usual contents and also the output of `k1`, behind the table of the strings. `ld`,
-`ar`, `ranlib` and `nm` do not read this part, so an old Makefile and the old linker still work. `kld` uses it.
+`ar`, `ranlib` and `nm` do not read this part, so an old Makefile and the old linker still work. `kld` uses it, and `kld -r`
+keeps it.
 
 The output of `k1` ([`ir.md`](ir.md)) has 0.77 to 0.78 times the bytes of the object **[measured]** (`libc`, and `kb11cc` itself).
 
 ### The steps of a link
 
-1. **Symbols.** `kld` reads the symbols of the objects and the libraries, with the rules of `ld`.
-2. **Summary.** For each function with a second form, `kld` reads what it calls, how often, which addresses it takes, its
-   arguments and its size. This is small. The bodies stay in the files.
-3. **Decisions.** From the start of the program, `kld` marks what the program reaches. It gives each marked function its
-   convention, and it selects the functions that go to the place of their calls.
-4. **Code.** `k2`, `k4` and `k3` compile the marked functions, one at a time, from the called functions to their callers. So
-   the compiler knows which registers a called function changes. A function that is not marked gets no code.
-5. **Layout.** `kld` puts the parts together, as `ld`.
+If one of the objects in the command has the second form, `kld` optimizes the program. An object of a library is not sufficient,
+so a program without `-lto` has a usual link.
 
-The steps are different programs with files between them, as the passes of the compiler. Only the steps 1 to 3 need tables of the
-complete program. No program has more than 417 functions **[measured]**, and `ld` has room for 2000 symbols.
+1. `klto` reads the second forms, and the symbols of the objects that have only the usual one. It finds what the program reaches
+   from its start and from these objects. A library gives its files with the rules of `ld`.
+2. `klto` writes the reached functions and objects into units, a called function before its callers. A unit is as large as a file
+   that the passes can compile. An overlay has its own units.
+3. `k2`, `k4`, `k3` and `as` compile each unit.
+4. `kld` links the units in the place of the objects, together with the usual objects.
+
+A static name that two files have gets a number in the units. If the program is too large for the tables of `klto` (1450 names,
+180 files), `kld` makes the usual link.
+
+An overlay has only 8 KiB. So in a program with overlays, all units have less text and not the highest speed, as with `-size`. If
+another program is too large, `kld` links it a second time in this way.
+
+`printf` writes floating point only if the program needs the symbol `fltused`. `klto` gives a program these functions if it has
+floating point and reaches `printf`.
 
 ### The convention of a private function
 
-A function is private if `kld` knows all its callers: nobody takes its address, and all its callers have the second form.
+A function is private if `klto` knows all its calls: nothing takes its address, all callers have the second form, no other
+overlay calls it, and it has no lines for the assembler.
 
-- The first two words of the arguments are in `r0` and `r1`. The others are on the stack.
-- There is no `csv`. `r5` is one more register for variables.
-- The caller knows which of `r0`, `r1` and `ac0` to `ac5` the function changes. It keeps values in the others.
+- The first two words of the arguments are in `r0` and `r1`. The others are on the stack. This needs calls that all give the same
+  number of words, and a function that uses its arguments only as words and bytes.
+- The function has no frame of `csv`. It keeps the registers of `r2` to `r4` that it uses.
 
-All other functions keep the ABI of `cc`. In a program with overlays, only a function that another overlay calls needs `csv`.
+A function that takes its arguments from the stack also has no frame if `klto` knows all of the program that can use it. These
+functions keep the frame of `csv`:
 
-`longjmp` of 2.11BSD goes through the frames of `csv`, and `bt` of a debugger too. So a program with private functions needs
-another pair of `setjmp` and `longjmp` that keeps the registers. The kernel has its own pair, which already does this.
+- A function that an object without the second form uses.
+- A function of an overlay that another overlay or the base calls. The calls go through `ovhndlr`, which makes this frame.
+- A function of the base that an overlay calls, if the function can call another overlay. `cret` maps an overlay again only if it
+  returns to one, so the function of the base must do this for its caller.
+- A function that calls `setjmp`, or that has a line for the assembler.
 
-A debugger does not see a private function in `bt`. The kernel keeps the ABI at first.
+`longjmp` works over functions without a frame. A debugger does not see such a function in `bt`. So the kernel keeps the ABI at
+first.
+
+**[measured]** 2026-12-31, on the RTL model of the core, for the programs of [`design.md`](design.md) with the same libraries.
+The speed is against `cc -O`:
+
+| | `-O` | `-O -priv` | `-O -lto` |
+|---|---|---|---|
+| Speed, geometric mean of 14 programs | 1.22 | 1.28 | 1.29 |
+| Text of the four passes of `kb11cc`, bytes | 176832 | 180544 | 171136 |
+
+### Not built
+
+- `r5` as one more register for variables.
+- A caller that knows which registers a private function changes, and keeps values in the others.
+- Each string one time in the program.
 
 ### Overlays
 
 A Makefile now says which file is in which overlay. `kld` can divide the functions itself, because it knows the calls and
-their number: few calls between overlays, and 8 KiB for each one. The six programs that are too large with `kb11cc`
-([`design.md`](design.md), "Known limits") need this or the removal of functions.
+their number: few calls between overlays, and 8 KiB for each one.
 
 ## The order
 
 | Step | Contents | End |
 |---|---|---|
 | 1 | Built: `kld` with all functions of `ld`: the formats 0407, 0410, 0411, 0430 and 0431, `-r`, libraries, overlays. It runs on both computers | Each program and object of 2.11BSD is the same as from `ld`, byte for byte |
-| 2 | `-lto`: no code for functions that the program does not reach, and each string one time. `libc` and `libm` with the second form | The programs give the same output. `csh`, `ex` and the other four fit |
-| 3 | Private functions, with `r5` as a register | The 19 workloads and the programs of [`design.md`](design.md) are faster than with `-priv` |
+| 2 | Built: `-lto`, no code for functions that the program does not reach. `libc` and `libm` with the second form | The programs give the same output. `csh`, `ex` and the other programs with overlays fit |
+| 3 | Built: private functions | The programs of [`design.md`](design.md) are faster than with `-priv` |
 | 4 | Functions of other files in the place of their calls | As step 3 |
 | 5 | Overlays that `kld` divides itself, also for the kernel | Fewer calls of `ovhndlr` |
 
-`kb11cc` takes the place of `cc` in the system after step 2, because all programs fit then.
+`kb11cc` takes the place of `cc` in the system next, because all programs fit now.
 
 These are not worth the work now: equal ends of different functions (0.9 % of the text), and the front end together with the
 preprocessor in one program (43 KB and 30 KB of text, and a program has 64 KiB).

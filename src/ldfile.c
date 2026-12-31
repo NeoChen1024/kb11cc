@@ -15,7 +15,8 @@ int ndirs;
 
 static int fd;
 static u8 inbuf[4][BUFFER];
-static i32 filedate, memberdate, membersize;
+static i32 filedate, memberdate;
+i32 membersize;
 static i32 strings;		/* the place of the names of this object */
 static u16 symsleft;
 
@@ -31,22 +32,29 @@ void infill(struct in *s)
 	s->at += s->left;
 }
 
-/* The buffers start at even places, so a word is never in two of them. */
-void inseek(struct in *s, i32 at)
+/*
+ * An object in a library can start at an odd place. Words must be at even places of the buffer, so that a PDP-11 can read them
+ * and a word is never in two buffers.
+ */
+static void seek_(struct in *s, i32 at, int names)
 {
 	int k;
 
 	if (s->at >= 0 && at < s->at && at >= s->at - (s->p - s->buf) - s->left) {
 		k = (int)(at - (s->at - s->left));
-		s->p += k;
-		s->left -= k;
-		return;
+		if (names || !(s->p - s->buf + k & 1)) {
+			s->p += k;
+			s->left -= k;
+			return;
+		}
 	}
-	k = (int)at & 1;
-	s->at = at - k;
+	s->at = at;
 	infill(s);
-	s->p += k;
-	s->left -= k;
+}
+
+void inseek(struct in *s, i32 at)
+{
+	seek_(s, at, 0);
 }
 
 u16 inword(struct in *s)
@@ -77,7 +85,7 @@ void inname(struct in *s, i32 at, char *name)
 {
 	int k;
 
-	inseek(s, at);
+	seek_(s, at, 1);
 	for (k = 0; k < MAXNAME; k++) {
 		if (s->left == 0)
 			infill(s);
@@ -171,6 +179,7 @@ int openfile(char *name, int fatal)
 	}
 	fstat(fd, &st);
 	filedate = (i32)st.st_mtime;
+	membersize = (i32)st.st_size;
 	for (k = 0; k < 4; k++) {
 		in[k].buf = inbuf[k];
 		in[k].at = -1;
@@ -220,6 +229,56 @@ i32 symplace(void)
 	return 16 + 2 * ((i32)head.text + head.data);
 }
 
+/*
+ * The second form of an object (docs/linker.md) is behind its names: at an even distance from its start, `klto`, the length as a
+ * long, and the output of k1. `ld -r` can put more than one of them into an object. The result is the place of the output of k1,
+ * or 0.
+ */
+i32 irnext(i32 at, i32 size, i32 here, i32 *len)
+{
+	struct in *s = &in[SYMBOLS];
+
+	here += here - at & 1;
+	if (here + 8 > at + size)
+		return 0;
+	inseek(s, here);
+	if (inword(s) != ('k' | 'l' << 8) || inword(s) != ('t' | 'o' << 8))
+		return 0;
+	*len = inlong(s);
+	return *len > 65000 ? 0 : here + 8;	/* klto has only 16 bits for a place in it */
+}
+
+i32 irplace(i32 at, i32 size, i32 *len)		/* header() has read the object */
+{
+	i32 here = at + symplace() + head.syms;
+
+	if (here + 4 > at + size)
+		return 0;
+	inseek(&in[SYMBOLS], here);
+	return irnext(at, size, here + inlong(&in[SYMBOLS]), len);
+}
+
+/* The places of libraries. On another computer, those of 2.11BSD are in KB11_ROOT. */
+static char *places[] = {"/lib", "/usr/lib", "/usr/local/lib"};
+
+void defaultdirs(void)
+{
+	int k;
+	char *s;
+
+	for (k = 0; k < 3; k++) {
+		s = places[k];
+#ifndef pdp11
+		if (getenv("KB11_ROOT")) {
+			s = malloc(strlen(getenv("KB11_ROOT")) + 20);
+			strcpy(s, getenv("KB11_ROOT"));
+			strcat(s, places[k]);
+		}
+#endif
+		dirs[ndirs++] = s;
+	}
+}
+
 void startsymbols(i32 at)
 {
 	at += symplace();
@@ -264,7 +323,7 @@ int readsymbol(int want)
 			cur.type = EXT + ABS;
 	}
 	if (!(cur.type & EXT) && want != 1) {
-		inseek(&in[STRINGS], at);
+		seek_(&in[STRINGS], at, 1);
 		if (in[STRINGS].left == 0)
 			infill(&in[STRINGS]);
 		cur.name[0] = *in[STRINGS].p;

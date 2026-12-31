@@ -62,6 +62,10 @@ int header(i32 at);			/* the header of the object at this place */
 i32 symplace(void);			/* the places of its parts, behind its start */
 int member(i32 at);			/* the header of the member of a library */
 i32 nextmember(void);
+extern i32 membersize;			/* or that of the file, if it is no library */
+i32 irplace(i32 at, i32 size, i32 *len);	/* the second form of an object */
+i32 irnext(i32 at, i32 size, i32 here, i32 *len);
+void defaultdirs(void);
 int contents(void);			/* 1: the first member is a table of contents, 2: an old one */
 extern struct header head;
 extern char membername[256];
@@ -125,4 +129,8 @@ extern int xflag, Xflag, sflag, Sflag, rflag, trace;
 extern int overlay, within;	/* the overlay of the files that come now, and if there is one */
 extern u16 atext, adata, abss;	/* pass 2: the addresses for the next object */
 void load(i32 at);		/* pass 2 */
+void copyforms(i32 at);		/* behind the output: the second forms of an object */
+char **lto(int argc, char **argv);	/* ldlto.c */
+void ltoclean(void);
+void smaller(void);		/* the program is too large: once more with less text, if that is possible */
 extern int localbase;		/* the number of the first symbol of the table in the output */

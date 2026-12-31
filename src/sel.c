@@ -131,6 +131,8 @@ static void home(int v, int t)	/* gives registers to the value, if it has none *
 }
 
 static struct opnd *ea(struct ins *i, int more);
+int argregs, argplace;
+static int argvalue[2];		/* the arguments that come in registers */
 
 /* A word: a constant, a place in the memory, or a register. */
 static struct opnd *w(int v)
@@ -226,8 +228,11 @@ static struct opnd *ea(struct ins *i, int more)
 	}
 	if (k == 's')
 		return sl[v].fl & INREG ? R((int)sl[v].size) : opnd(M_MEM, v, B_SLOT, o);
-	if (k == 'p')
-		return opnd(M_MEM, 0, B_ARG, o);
+	if (k == 'p') {
+		if (o >= 2 * argregs)
+			return opnd(M_MEM, 0, B_ARG, o - 2 * argregs);
+		return piece ? opnd(M_MEM, 0, B_HOME, o - argplace) : R(argvalue[o / 2]);
+	}
 	return opnd(M_MEM, s, B_SYM, o);
 }
 
@@ -1051,14 +1056,17 @@ static void clear(struct ins *i)
 
 static int pushed, top;		/* since the last call: the bytes on the stack, and if the free word at its end has one */
 
+static void pushes(int op, struct opnd *o)
+{
+	if (pushed == 0)
+		top = 1;
+	put(op, o, opnd(pushed ? M_PUSH : M_TOP, 0, 0, 0));
+	pushed += 2;
+}
+
 static void push(struct opnd *o)
 {
-	if (pushed == 0) {
-		top = 1;
-		put(I_MOV, o, opnd(M_TOP, 0, 0, 0));
-	} else
-		put(I_MOV, o, opnd(M_PUSH, 0, 0, 0));
-	pushed += 2;
+	pushes(I_MOV, o);
 }
 
 static void store(struct ins *i)
@@ -1171,13 +1179,43 @@ static void one_(struct ins *i)		/* MV, NEG, COM */
 		one(I_SBC, to(v, 'l'));
 }
 
+/* The arguments for registers of the next call. A register can change up to there, so each one is a new value. */
+static struct opnd passed[2];
+
+static int forregister(struct ins *i)		/* PUSH: 1 if the function wants this argument in a register */
+{
+	int n = i->next, k = 0;
+	struct opnd *q;
+
+	for (; n && in[n].op != CALL && in[n].op != CALLI; n = in[n].next)
+		if (in[n].op == PUSH || in[n].op == PUSHM)
+			k++;
+	if (n == 0 || in[n].op == CALLI || k >= INREGS(syms[in[n].ms]))
+		return 0;
+	q = w((int)i->a);
+	if (q->m == M_IMM)
+		ocopy(&passed[k], q);
+	else {
+		ocopy(&passed[k], R(newv(0)));
+		put(I_MOV, q, &passed[k]);
+	}
+	return 1;
+}
+
 static void argument(struct ins *i)		/* PUSH, PUSHM */
 {
 	struct opnd *q, o;
 	int t = i->t, k;
 
 	if (i->op == PUSH) {
-		if (t == 'w')
+		if (t == 'w' && forregister(i))
+			return;
+		q = 0;
+		if (tight && t == 'w' && defof((int)i->a)->op == LA && defof((int)i->a)->mk == 's' && single((int)i->a))
+			q = ea(defof((int)i->a), 0);
+		if (q && q->m == M_MEM)
+			pushes(I_LEA, q);	/* without a register */
+		else if (t == 'w')
 			push(w((int)i->a));
 		else if (t == 'l') {
 			push(l((int)i->a, 1));
@@ -1206,14 +1244,17 @@ static void argument(struct ins *i)		/* PUSH, PUSHM */
 static void call(struct ins *i)
 {
 	struct opnd o;
-	int v = i->d, t = i->t;
+	int v = i->d, t = i->t, regs = 0, k;
 
-	if (i->op == CALL)
+	if (i->op == CALL) {
+		regs = INREGS(syms[i->ms]);
 		ocopy(&o, opnd(M_IMM, (int)i->ms, 0, 0));
-	else
+		for (k = 0; k < regs; k++)
+			put(I_MOV, &passed[k], R(k));
+	} else
 		ocopy(&o, w((int)i->a));
-	put(I_JSR, &o, NO);
-	popped(i->x - 2 * top);
+	mi[put(I_JSR, &o, NO)].x = regs == 2 ? 3 : regs;
+	popped(i->x - 2 * (top + regs));
 	pushed = top = 0;
 	if (t == 'v' || cnt[v] == 0)
 		return;
@@ -1359,6 +1400,11 @@ void select_(void)
 	for (b = 1; b; b = bl[b].next)
 		if (bl[b].order)
 			lookahead(b);
+	for (n = 0; n < argregs && !piece; n++) {
+		cb = 1;
+		argvalue[n] = newv(0);
+		put(I_MOV, R(n), R(argvalue[n]));
+	}
 	for (b = 1; b; b = next) {
 		next = bl[b].next;
 		if (!bl[b].order)

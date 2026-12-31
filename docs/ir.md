@@ -8,6 +8,8 @@ item, and its first word is the name of the item. Numbers are decimal.
 ## Names and addresses
 
 - A symbol is a name of C, or `.` and a number for an object that only this file has.
+- `klto` puts the byte 1 or 2 before the name of a function that has so many words of its arguments in `r0` and `r1`. `irtext`
+  prints it as `/1` or `/2` behind the name. The other arguments are on the stack, as if the first ones did not exist.
 - `L` in the tables is the number of a label in a function, `v` the number of a value.
 - An address `A` is one word: a base and an optional distance, for example `s3+4`.
 
@@ -40,6 +42,7 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | Item | Meaning |
 |---|---|
 | `x SYMBOL` | Other files see the symbol |
+| `y SYMBOL` | Another unit of the program sees the symbol, but it does not need the ABI of `cc`. Only `klto` writes it |
 | `C SYMBOL SIZE` | An object without a value at the start, which other files can have too |
 | `B SYMBOL SIZE` | An object of zeros |
 | `D SYMBOL` | An object with the contents of the next lines |

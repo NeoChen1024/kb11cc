@@ -7,7 +7,7 @@ static char *names[] = {
 	"L", "S", "L", "S", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "udv", "urm", "usr", "neg", "com",
 	"mv", "wml", "ps", "cg", "ci", "br", "rt",
 	"cw", "cl", "cd", "la", "mc", "mz", "cv", "pm", "sw", "rm", "jp", "jx", "as",
-	":", "k", "l", "n", "P", "e", "E", "F", "T", "x", "C", "B", "D", "b", "w", "a", "z"
+	":", "k", "l", "n", "P", "e", "E", "F", "T", "x", "C", "B", "D", "b", "w", "a", "z", "y"
 };
 static char *conds[] = {"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"};
 static char *convs[] = {"bw", "cw", "wl", "ul", "lw", "wd", "ud", "ld", "nd", "dw", "du", "dl", "dn", "df"};
@@ -16,6 +16,17 @@ void fatal(char *s)
 {
 	fprintf(stderr, "irtext: %s\n", s);
 	exit(1);
+}
+
+static char *named(void)		/* /1 or /2 behind it: so many words of the arguments are in registers */
+{
+	static char t[2][90];
+	static int k;
+	char *s = name_();
+
+	k = !k;
+	sprintf(t[k], INREGS(s) ? "%s/%d" : "%s", PLAINNAME(s), INREGS(s));
+	return t[k];
 }
 
 static void numbers(int n)
@@ -30,7 +41,7 @@ static void address(void)
 
 	printf(" %c", "spgv"[c & 3]);
 	if ((c & 3) == X_G)
-		printf("%s", name_());
+		printf("%s", named());
 	else
 		printf("%d", c < 0360 ? c >> 4 : num());
 	if (c & X_OFFSET) {
@@ -77,7 +88,7 @@ int main(void)
 			break;
 		case X_CALL:
 			numbers(1);
-			printf(" %s", name_());
+			printf(" %s", named());
 			numbers(1);
 			break;
 		case X_BR:
@@ -131,15 +142,15 @@ int main(void)
 			while (s = textline(), puts(s), strcmp(s, "E"))
 				;
 			continue;
-		case X_FUNC: case X_SEES: case X_DATA:
-			printf(" %s", name_());
+		case X_FUNC: case X_SEES: case X_DATA: case X_OWN:
+			printf(" %s", named());
 			break;
 		case X_COMMON: case X_ZERO:
-			printf(" %s", name_());
+			printf(" %s", named());
 			printf(" %u", (u16)num());
 			break;
 		case X_ADDRESS:
-			printf(" %s", name_());
+			printf(" %s", named());
 			numbers(1);
 			break;
 		case X_BYTES:
@@ -147,8 +158,8 @@ int main(void)
 				printf(n && n % 16 == 0 ? "\nb %d" : " %d", *ip++);
 			break;
 		case X_WORDS:
-			for (n = *ip++; n; n--, ip += 2)
-				printf(" %d", (i16)(ip[0] | ip[1] << 8));
+			for (k = *ip++, n = 0; n < k; n++, ip += 2)
+				printf(n && n % 16 == 0 ? "\nw %d" : " %d", (i16)(ip[0] | ip[1] << 8));
 		}
 		putchar('\n');
 	}

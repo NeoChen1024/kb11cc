@@ -34,13 +34,14 @@ PASSES = [
     ("k4", "cut", "k4", None),
     ("k3", "k4", "k3", None),
 ]
-LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol"]
+LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -lto", "-O -lto -size"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt irout".split(),
-    "k2": "ir read calls mem irin irout flow ssa simple opt loop inline piece write".split(),
+    "k2": "ir read change calls mem irin irout flow ssa simple opt loop inline piece write".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read mem asm irin irout flow fold sel ra emit".split(),
-    "kld": ["kld", "ldfile", "ldout"],
+    "kld": ["kld", "ldfile", "ldout", "ldlto"],
+    "klto": ["klto", "ldfile", "irin", "irout"],
     "kb11cc": ["kb11cc"],
 }
 
@@ -408,6 +409,146 @@ def linker(options):
             return f"{line}: the exit code, the messages, the program, its mode: {same}; {out[0][:2]} and {out[1][:2]}"
 
     return one, LINKS
+
+
+# ---- Complete programs ----
+
+# Files with equal names, code that nothing uses, a library, a table of functions, and jumps over other functions. The table is not
+# in an overlay: the address of a function of the same file would be that in the overlay. `between` and `through` return from
+# an overlay to another one through the base.
+WHOLE = {
+    "main": """#include <setjmp.h>
+extern int first(), second(), third(), fourth(); int (*table[])() = { first, second, third, fourth }; extern int count, big[]; int common; jmp_buf env; static int own() { return 1; } int nobody() { return 5; }
+int back(n) { if (n == 0) longjmp(env, 7); return back(n - 1) + n; }
+main() { register int i = 3, k; k = setjmp(env); if (k == 0) back(4); for (i = 0; i < 4; i++) count += (*table[i])(i, 2);
+printf("%d %d %d %d %d\\n", k, own(), count, common, big[3]); return 0; }""",
+    "one": """extern int common; static int own(a, b) { return a * 3 + b; } static char *text[] = { "same", "text" };
+int first(a, b) { static int calls; common += strlen(text[a & 1]); return own(a, b) + calls++; } int second(a, b) { return first(b, a) - own(a, b); }
+int between(a) { extern int third(); return third(a) + 1; } int through(f, a) int (*f)(); { return (*f)(a) + 2; }""",
+    "two": """int third(); static int own(n) { return n ? own(n - 1) + 2 : 0; } int count = 5, unused[300] = { 1 };
+int fourth(a, b) { return third(a) + between(a) + through(third, b) + own(b); }""",
+    "lib1": """int common, big[9], shared; int third(a) { extern int deep(); double x = a; big[3] = byasm(1, a + 1); common++;
+if (a > 1) printf("%.3f\\n", x / 7); return deep(a, a); }""",
+    "asm": 'int byasm(a, b) { asm("mov 6(r5),r0"); asm("sub 4(r5),r0"); }',  # it needs the frame
+    "plain": "int count, shared; int fifth() { return shared + count; }",  # objects without a value, which "two" and "lib1" have too
+    "lib2": "static int own = 9; int back(n) { return n; } int deep(a, b) { return own - a * b; } int nobody2() { return 6; }",
+}
+WAYS = [
+    "-i main one two lib",
+    "-n main one two lib",
+    "main one two lib",
+    "-i main one -Z two -Z lib1 -Y lib",
+    "-i main -Z one two -Y lib",
+]
+WAYS += [
+    "-i plain main one two lib",
+    "-i main one two lib1 plain lib",
+    "-i -Z main -Z one two -Y lib",
+    "-i main one two object lib2 asm",
+]
+
+
+@Part("complete programs")
+def whole(options):
+    """A program from objects with two forms does the same as one from the usual objects. One file is without the second form."""
+
+    def one(job):
+        way, without = job
+        where = place(f"whole{WAYS.index(way)}{without or ''}")
+        out = []
+        for option in [], ["-lto"]:
+            for n, text in WHOLE.items():
+                (where / f"{n}.c").write_text(text)
+                r = kb11cc(where, "-O", "-trad", *(option if n != without else []), "-c", f"{n}.c")
+                if r.returncode:
+                    return f"{n}.c: {(r.stdout + r.stderr).decode()[:500]}"
+                if way == WAYS[0] and n != "main":  # as many Makefiles do
+                    r = run([BUILD / "kld", "-X", "-r", f"{n}.o"], where)
+                    os.replace(where / "a.out", where / f"{n}.o")
+            (where / "lib.a").unlink(missing_ok=True)
+            for command in ["ar", "r", "lib.a", "lib1.o", "lib2.o", "asm.o"], ["ranlib", "lib.a"]:
+                guest(command, where)
+            run([BUILD / "kld", "-r", "-o", "liblib1.a", "lib1.o"], where)
+            names = {"lib": "lib.a", "object": "-llib1", **{n: f"{n}.o" for n in WHOLE}}
+            r = kb11cc(where, "-L.", "-o", "p", *(names.get(w, w) for w in way.split()))
+            if r.returncode or r.stderr:
+                return f"{way} {option}: {(r.stdout + r.stderr).decode()[:500]}"
+            out.append(result(guest(["./p"], where)))
+            text = guest(["nm", "p"], where).stdout
+            if option and not without and (b"nobody" in text or b"_unused" in text):
+                return f"{way}: the program has code that it does not use"
+        if out[0] != out[1] or b"exit 0" not in out[0]:
+            return f"{way}, {without}: {out}"
+
+    return one, [(w, n) for w in WAYS for n in (None, "main", "one", "two", "lib1", "lib2", "plain")]
+
+
+# As in the C library: a line for the assembler defines `fltused`, which each object with floating point needs. The usual object
+# fp.o needs conv.o, and a part of conv.o is in the optimized program already.
+FLOATING = {
+    "main": "double half = 0.5; main() { put(digits((int)(half * 1234))); return 0; }",
+    "put": "put(n) { char c = 48 + n; write(1, &c, 1); }",
+    "fp": 'int pfp(n) { asm(".globl fltused; fltused:"); return conv(n); }',
+    "conv": "int last = 7; int conv(n) { return n + last; } int digits(n) { return last = n % 10; }",
+}
+
+
+@Part("the size of programs")
+def sizes(options):
+    """What the linker leaves out, and what it does if a program is too large."""
+
+    def floating(where, native):
+        """A program without printf() does not get the functions that write floating point, but for a usual object they are there."""
+        for n, text in FLOATING.items():
+            (where / f"{n}.c").write_text(text)
+            kb11cc(where, "-O", "-trad", *([] if n == native else ["-lto"]), "-c", f"{n}.c")
+        guest(["ar", "r", "lib.a", "fp.o", "conv.o"], where)
+        guest(["ranlib", "lib.a"], where)
+        r = kb11cc(where, "-i", "-o", "p", "main.o", "put.o", "lib.a")
+        there = b"_pfp" in guest(["nm", "p"], where).stdout
+        out = guest(["./p"], where).stdout
+        if r.returncode or r.stderr or r.stdout or there != (native == "main") or out != b"7":
+            return f"{(r.stdout + r.stderr).decode()[:500]!r}, the function is there: {there}, {out}"
+
+    def large(where, _):
+        """The program has more than 64 KiB, but not with -size: the linker finds this out."""
+
+        def link(count, *more):
+            """Functions that are only in a table: their arguments are on the stack, and -size gives them the usual frame."""
+            files = [f"part{k}.c" for k in range(0, count, 100)]
+            for k, f in enumerate(files):
+                some = range(100 * k, min(100 * k + 100, count))
+                text = "".join(
+                    f"int f{n}(a, b, c) {{ int x = mix(a), y = mix(b); return mix(x + y) + mix(x - c) + y + {n}; }}\n" for n in some
+                )
+                (where / f).write_text(text)
+            text = (
+                "int mix(n) { return (n ^ n >> 3) + (n & 7) * 5; }\nextern int "
+                + ", ".join(f"f{n}()" for n in range(count))
+                + ";\n"
+            )
+            text += "int (*table[])() = { " + ",\n".join(f"f{n}" for n in range(count)) + " };\n"
+            text += f'main() {{ int s = 0, n; for (n = 0; n < {count}; n++) s += (*table[n])(n, 2, s); printf("%d\\n", s); return 0; }}\n'
+            (where / "main.c").write_text(text)
+            r = kb11cc(where, "-O", "-lto", "-trad", *more, "-i", "-o", "p", "main.c", *files)
+            return r, int(guest(["size", "p"], where).stdout.split()[5])
+
+        fast, small = [[link(n, *o)[1] for n in (400, 700)] for o in ([], ["-size"])]
+        count = 400 + int(300 * (2 * 65536 - fast[0] - small[0]) / (fast[1] - fast[0] + small[1] - small[0]))
+        fast, small = [a + (b - a) * (count - 400) // 300 for a, b in (fast, small)]
+        r, size = link(count)
+        out = guest(["./p"], where)
+        if r.returncode or r.stderr or out.returncode or fast < 66000 or size > 65535:
+            return (
+                f"{count} functions, {fast} and {small} bytes; {size}, {(r.stdout + r.stderr).decode()[-300:]!r}, {out.returncode}"
+            )
+
+    def one(job):
+        f, argument = job
+        r = f(place(f"size-{f.__name__}-{argument}"), argument)
+        return r and f"{f.__name__}: {r}"
+
+    return one, [(floating, None), (floating, "main"), (large, None)]
 
 
 # ---- The compiler on 2.11BSD ----

@@ -68,7 +68,7 @@ i32 place(void)
 
 void goback(i32 to_)
 {
-	if (at - to_ <= last - buffer) {
+	if (to_ <= at && at - to_ <= last - buffer) {
 		ip = last - (int)(at - to_);
 		return;
 	}
@@ -76,6 +76,13 @@ void goback(i32 to_)
 		fatal("the input must be a file");
 	ip = last = buffer;
 	at = to_;
+	ended = 0;
+}
+
+void newinput(void)
+{
+	ip = last = buffer;
+	at = 0;
 	ended = 0;
 }
 
@@ -110,12 +117,13 @@ static char *parts[] = {"na", "an", "na", "an", "nnn", "nnn", "nnn", "nnn", "nnn
 	"nn", "nn", "nn", "nnn", "n", "nsn", "nnn", "cnnnn", "n",
 	"nn", "nnn", "nd", "na", "aan", "an", "cnn", "an", "nnn", "an", "n", "n", "t",
 	"n", "nn", "nnc", "nn", "nn", "nn", "",
-	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n"};
-void (*onname)();
+	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n", "s"};
+void (*onname)(), (*onasm)();
 
 void skip(int c)
 {
 	char *q, *s;
+	int k;
 
 	for (q = parts[c < X_PLAIN ? c >> 3 : c - X_PLAIN + X_RET + 1]; *q; q++)
 		switch (*q) {
@@ -123,25 +131,27 @@ void skip(int c)
 			num();
 			break;
 		case 'a':
-			c = *ip++;
-			if ((c & 3) == X_G) {
+			k = *ip++;
+			if ((k & 3) == X_G) {
 				s = name_();
 				if (onname)
-					(*onname)(s);
-			} else if (c >= 0360)
+					(*onname)(s, c);
+			} else if (k >= 0360)
 				num();
-			if (c & X_OFFSET)
+			if (k & X_OFFSET)
 				num();
-			if (c & X_INDEX)
+			if (k & X_INDEX)
 				num();
 			break;
 		case 's':
 			s = name_();
 			if (onname)
-				(*onname)(s);
+				(*onname)(s, c);
 			break;
 		case 't':
-			name_();
+			s = name_();
+			if (onasm)
+				(*onasm)(s);
 			break;
 		case 'c':
 			ip++;
@@ -150,11 +160,11 @@ void skip(int c)
 			ip += 8;
 			break;
 		case 'b':
-			c = *ip++;
-			ip += c;
+			k = *ip++;
+			ip += k;
 			break;
 		case 'w':
-			c = *ip++;
-			ip += 2 * c;
+			k = *ip++;
+			ip += 2 * k;
 		}
 }

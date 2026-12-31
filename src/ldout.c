@@ -13,6 +13,7 @@ static int fd;
 static u8 outbuf[7][BUFFER / 2];
 static i32 namesize;			/* of the names of the symbols */
 static u16 written;			/* symbols */
+static i32 end;				/* of the names in the file */
 
 /* The symbols of the object that have a number in its relocation: their number there, and in the table. */
 #define EXTERNALS 900
@@ -94,6 +95,7 @@ void outend(struct header *h, u16 *overlays)
 			flush(&out[k]);
 	if (!sflag) {
 		k = ONAMES;
+		end = out[k].at;
 		outplace(k, out[k].at - (namesize - 4) - 4);
 		outword(&out[k], (u16)(namesize >> 16));
 		outword(&out[k], (u16)namesize);
@@ -112,7 +114,6 @@ void outend(struct header *h, u16 *overlays)
 		for (k = 0; k <= MAXOV; k++)
 			outword(&out[OTEXT], overlays[k]);
 	flush(&out[OTEXT]);
-	close(fd);
 }
 
 /* ---- An object ---- */
@@ -229,4 +230,31 @@ void load(i32 at)
 	atext += head.text;
 	adata += head.data;
 	abss += head.bss;
+}
+
+/* With -r, the second forms go behind the names. */
+void copyforms(i32 at)
+{
+	struct out *o = &out[OTREL];
+	struct in *s = &in[TEXT];
+	i32 here, len, k;
+
+	header(at);
+	for (here = irplace(at, membersize, &len); here; here = irnext(at, membersize, here + len, &len)) {
+		end += end & 1;
+		outplace(OTREL, end);
+		outword(o, (u16)('k' | 'l' << 8));
+		outword(o, (u16)('t' | 'o' << 8));
+		outword(o, (u16)(len >> 16));
+		outword(o, (u16)len);
+		inseek(s, here);
+		for (k = len; k; k--) {
+			if (s->left == 0)
+				infill(s);
+			s->left--;
+			outbyte(o, *s->p++);
+		}
+		flush(o);
+		end += 8 + len;
+	}
 }

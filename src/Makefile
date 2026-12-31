@@ -4,12 +4,13 @@ CFLAGS=	-O
 DEST=	/usr/local
 
 K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o irout.o
-K2=	ir.o read.o calls.o mem.o irin.o irout.o flow.o ssa.o simple.o opt.o loop.o inline.o \
+K2=	ir.o read.o change.o calls.o mem.o irin.o irout.o flow.o ssa.o simple.o opt.o loop.o inline.o \
 	piece.o write.o
 K3=	k3.o tails.o mem.o asm.o irin.o
 K4=	ir.o read.o mem.o asm.o irin.o irout.o flow.o fold.o sel.o ra.o emit.o
-KLD=	kld.o ldfile.o ldout.o
-ALL=	k1 k2 k3 k4 kld kb11cc
+KLD=	kld.o ldfile.o ldout.o ldlto.o
+KLTO=	klto.o ldfile.o irin.o irout.o
+ALL=	k1 k2 k3 k4 kld klto kb11cc
 
 all:	${ALL}
 
@@ -23,6 +24,8 @@ k4:	${K4}
 	${CC} ${CFLAGS} -i -o k4 ${K4}
 kld:	${KLD}
 	${CC} ${CFLAGS} -i -o kld ${KLD}
+klto:	${KLTO}
+	${CC} ${CFLAGS} -i -o klto ${KLTO}
 kb11cc:	kb11cc.o
 	${CC} ${CFLAGS} -i -o kb11cc kb11cc.o
 
@@ -34,6 +37,7 @@ ${K2}:	k2.h ir.h read.h irin.h irfile.h port.h
 ${K3}:	ir.h irin.h irfile.h port.h
 ${K4}:	k4.h ir.h read.h irin.h irfile.h port.h
 ${KLD}:	kld.h port.h
+klto.o:	kld.h irin.h irfile.h port.h
 kb11cc.o:	port.h
 
 install: all
@@ -43,6 +47,7 @@ install: all
 	install -c -s -m 755 k3 ${DEST}/lib/kb11cc
 	install -c -s -m 755 k4 ${DEST}/lib/kb11cc
 	install -c -s -m 755 kld ${DEST}/lib/kb11cc
+	install -c -s -m 755 klto ${DEST}/lib/kb11cc
 	install -c -s -m 755 kb11cc ${DEST}/bin
 
 clean:

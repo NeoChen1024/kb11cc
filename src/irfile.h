@@ -4,6 +4,13 @@
 #include <stdio.h>
 #include "port.h"
 
+/*
+ * A name of a function starts with the byte 1 or 2 if so many words of its arguments are in r0 and r1. Only klto makes such
+ * names, for functions with calls that are all known. Their other arguments are on the stack as if the first ones did not exist.
+ */
+#define INREGS(name) (*(name) == 1 || *(name) == 2 ? *(name) : 0)
+#define PLAINNAME(name) ((name) + (*(name) == 1 || *(name) == 2))
+
 /* An item starts with its code. The first ones have a type in the low 3 bits. */
 #define XTYPES "wldfbuvm"
 enum {
@@ -16,6 +23,7 @@ enum {
 	X_CW = X_PLAIN, X_CL, X_CD, X_LA, X_COPY, X_CLEAR, X_CV, X_PUSHM, X_SW, X_RETM, X_JP, X_JX, X_ASM,
 	X_LABEL, X_CASE, X_SLOT, X_BETWEEN, X_PIECE, X_ENTRY, X_END,
 	X_FUNC, X_TEXT, X_SEES, X_COMMON, X_ZERO, X_DATA, X_BYTES, X_WORDS, X_ADDRESS, X_SKIP,
+	X_OWN,			/* as X_SEES, but no function in this file needs the frame of csv because of it */
 	X_EOF = 255
 };
 

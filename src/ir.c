@@ -19,7 +19,7 @@ int big = 1;
 int maxin = 800, maxbl = 260;
 int maxread = 640;		/* instructions in the input; the rest of the table is for the passes */
 #define MAXPOOL (maxpool * big)
-int ownabi, isglobal, cutting, inmemory;
+int ownabi, isglobal, cutting, inmemory, tight;
 int (*large)();
 int maxpool = 1800;		/* k4 has no PHI and needs less */
 int maxslot = 150;
@@ -103,6 +103,10 @@ void options(int argc, char **argv)
 			cutting = 1;
 		else if (strcmp(argv[argc - 1], "-mem") == 0)
 			inmemory = 1;
+		else if (strcmp(argv[argc - 1], "-lto") == 0)
+			ownabi = 2;
+		else if (strcmp(argv[argc - 1], "-size") == 0)
+			tight = 1;
 		else
 			ownabi = 1;	/* -priv */
 	maxin *= big;
@@ -150,19 +154,6 @@ int newins(int op, int t)
 	in[n].op = op;
 	in[n].t = t;
 	return n;
-}
-
-/* The places of dropped instructions can have new ones. No list can have their numbers any more. */
-void recycle(void)
-{
-	int n;
-
-	nfree = 0;
-	for (n = nin - 1; n > 0; n--)
-		if (in[n].op == NOP) {
-			in[n].next = nfree;
-			nfree = n;
-		}
 }
 
 int room(int n)
@@ -255,20 +246,6 @@ int isvalue(int n)
 
 /* ---- Lists of instructions ---- */
 
-void after(int at, int i)
-{
-	struct blk *b = &bl[in[at].blk];
-
-	in[i].blk = in[at].blk;
-	in[i].prev = at;
-	in[i].next = in[at].next;
-	if (in[at].next)
-		in[in[at].next].prev = i;
-	else
-		b->last = i;
-	in[at].next = i;
-}
-
 void before(int at, int i)
 {
 	struct blk *b = &bl[in[at].blk];
@@ -300,38 +277,6 @@ void append(int b, int i)
 	before(bl[b].last, i);
 }
 
-static void unlink_(int i)
-{
-	struct blk *b = &bl[in[i].blk];
-
-	if (in[i].prev)
-		in[in[i].prev].next = in[i].next;
-	else
-		b->first = in[i].next;
-	if (in[i].next)
-		in[in[i].next].prev = in[i].prev;
-	else
-		b->last = in[i].prev;
-}
-
-void drop(int i)
-{
-	unlink_(i);
-	in[i].op = NOP;
-}
-
-void movebefore(int at, int i)
-{
-	unlink_(i);
-	before(at, i);
-}
-
-void moveto(int b, int i)
-{
-	unlink_(i);
-	append(b, i);
-}
-
 /* ---- The flow graph ---- */
 
 int nsucc(int b)
@@ -346,18 +291,6 @@ int succ(int b, int n)
 	struct ins *i = &in[bl[b].last];
 
 	return n == 0 ? i->x : i->op == BR ? i->mo : pool[i->mo + 2 * n];
-}
-
-void setsucc(int b, int n, int to)
-{
-	struct ins *i = &in[bl[b].last];
-
-	if (n == 0)
-		i->x = to;
-	else if (i->op == BR)
-		i->mo = to;
-	else
-		pool[i->mo + 2 * n] = to;
 }
 
 /* The order, and the lists of predecessors. Block 1 is the first one of the function. */

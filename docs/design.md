@@ -128,10 +128,11 @@ A loop gets a second copy of its test before the loop only if the test is small.
 | `src/dfloat.c` | Numbers in the D format for the front end |
 | `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | The files between the passes: the writer, the reader, and the tool that prints them |
 | `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `mem.c` | For `k2` and `k4`: the tables of a function, its instructions from the items, the flow graph with dominators and loops |
-| `src/k2.h`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
+| `src/k2.h`, `change.c`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
 | `src/k4.h`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
 | `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
 | `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | The linker: the options with the first pass and the addresses, the files that it reads, and the second pass with the output |
+| `klto.c`, `ldlto.c` | The optimization of a program: `klto` selects the functions and writes the units, and `ldlto.c` of `kld` compiles them |
 | `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones |
 
 The tests compare the output of random programs with that of the host compiler for each level. The compiler also compiles
@@ -179,7 +180,7 @@ times the data.
 
 **Not planned:** an order of the instructions for two units, because the core finds it itself.
 
-The next work is the optimization of complete programs and an own preprocessor ([`linker.md`](linker.md)).
+The work after this is the optimization of complete programs and an own preprocessor ([`linker.md`](linker.md)).
 
 ## Optimizations
 
@@ -214,11 +215,14 @@ clocks of a loop.
 
 ## Known limits
 
-These programs work, but they use the memory of a PDP-11 nearly completely, and a small difference between two compilers is
-sufficient. A new linker and the removal of unused code are the better solution, not changes for each program.
+These programs use the memory of a PDP-11 nearly completely, and a small difference between two compilers is sufficient:
 
-- `csh`, `ex`, `jove`, `uucico`, `warp` and the first pass of `f77` have overlays with no free room. With `kb11cc`, `ld` says
-  that they are too large.
+- `csh`, `ex`, `jove`, `uucico`, `warp` and the first pass of `f77` have overlays with no free room. With `kb11cc -O`, `ld` says
+  that they are too large. With `-lto` ([`linker.md`](linker.md)), they fit.
 - The second pass of `cc` has its instructions and its data in the same 64 KiB. With `kb11cc`, its text is some bytes longer
   than five pages of 8 KiB. It then has less room for the expressions of a function, and one program of 2.11BSD is too large
   for it.
+
+In a program with overlays from `kb11cc -O` without `-lto`, a `static` function of the base has no frame of `csv`. If an overlay
+calls it through a pointer, and it calls another overlay, the return goes to the wrong overlay. `-lto`
+has no such limit.

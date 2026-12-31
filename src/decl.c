@@ -428,22 +428,42 @@ static u16 pos;			/* the bytes in `data` so far */
 static u16 heldoff, heldword;	/* a word with bit fields */
 static int held;
 
+/* Words that follow each other are one item. */
+#define MOST 100
+static u16 words[MOST];
+static int nwords;
+
+static void putwords(void)
+{
+	int k;
+
+	if (nwords) {
+		putop(X_WORDS);
+		putop(nwords);
+		for (k = 0; k < nwords; k++) {
+			putop(words[k] & 0377);
+			putop(words[k] >> 8);
+		}
+	}
+	nwords = 0;
+}
+
 static void putword(u16 w)
 {
-	putop(w & 0377);
-	putop(w >> 8);
+	if (nwords == MOST)
+		putwords();
+	words[nwords++] = w;
 }
 
 static void putbytes(int n, i32 v)		/* a number with 1, 2 or 4 bytes */
 {
 	if (n == 1) {
+		putwords();
 		putop(X_BYTES);
 		putop(1);
 		putop((int)v & 0377);
 		return;
 	}
-	putop(X_WORDS);
-	putop(n / 2);
 	if (n == 4)
 		putword((u16)(v >> 16));
 	putword((u16)v);
@@ -461,6 +481,7 @@ static void fill(u16 off)
 		pos += off == heldoff + 1 ? 1 : 2;
 	}
 	if (off > pos) {
+		putwords();
 		putop(X_SKIP);
 		putnum((int)(off - pos));
 	}
@@ -528,14 +549,13 @@ static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 	pos += size(t);
 	if (n->op == O_CON)
 		putbytes((int)size(t), n->v);
-	else if (n->op == O_FCON) {
-		putop(X_WORDS);
-		putop((int)size(t) / 2);
+	else if (n->op == O_FCON)
 		for (k = 0; k < (int)size(t) / 2; k++)
 			putword(n->f[k]);
-	} else if (size(t) == 2 && address(n, &base, &v))
+	else if (size(t) == 2 && address(n, &base, &v)) {
+		putwords();
 		putaddressof(base, (int)v);
-	else
+	} else
 		error("this needs a constant", (char *)0);
 }
 
@@ -637,6 +657,7 @@ static void object(struct sym *s)
 	autovar = 0;
 	initial(s->type, (struct sym *)0, 0);
 	fill(size(s->type));
+	putwords();
 	xout = stdout;
 }
 
