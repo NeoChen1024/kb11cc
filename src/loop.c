@@ -250,6 +250,32 @@ static int newcounter(int h, int p, int next, int step, int n, int v)
 	return q;
 }
 
+static int usesof(int v)
+{
+	int n, k, c = 0;
+
+	for (n = 1; n < nin; n++) {
+		if (in[n].op == NOP)
+			continue;
+		c += ((int)in[n].a == v) + ((int)in[n].b == v) + (in[n].mk == 'v' && (int)in[n].mb == v);
+		if (in[n].op == PHI)
+			for (k = 0; k < in[n].mo; k++)
+				c += pool[in[n].x + 2 * k + 1] == v;
+	}
+	return c;
+}
+
+/* If n has no other use than products with constants: these become counters too, and then n goes away. */
+static int scaled(int n)
+{
+	int k, some = 0;
+
+	for (k = 1; k < nin; k++)
+		if ((in[k].op == SHL || in[k].op == MUL) && (int)in[k].a == n && in[in[k].b].op == CW && at[in[k].blk])
+			some++;
+	return some && some == usesof(n);
+}
+
 static void counters(int h)
 {
 	int p, i, n, next, step, more, b, v, made = 0, q;
@@ -288,7 +314,7 @@ static void counters(int h)
 						v = in[n].b;
 					} else if (in[n].op == ADD && (int)in[n].a == p)
 						v = in[n].b;
-					if (v == 0 || !outside(v) || in[n].op == ADD && (in[v].op == CW || !isaddress(n)) || !room(20) || !poolroom(8))
+					if (v == 0 || !outside(v) || in[n].op == ADD && (in[v].op == CW || !isaddress(n) && !scaled(n)) || !room(20) || !poolroom(8))
 						continue;
 					q = newcounter(h, p, next, step, n, v);
 					rep[n] = q;
@@ -357,21 +383,6 @@ static int lowword(int v)	/* in the entry */
 	in[n].t = 0;
 	in[n].k = LW;
 	return n;
-}
-
-static int usesof(int v)
-{
-	int n, k, c = 0;
-
-	for (n = 1; n < nin; n++) {
-		if (in[n].op == NOP)
-			continue;
-		c += ((int)in[n].a == v) + ((int)in[n].b == v) + (in[n].mk == 'v' && (int)in[n].mb == v);
-		if (in[n].op == PHI)
-			for (k = 0; k < in[n].mo; k++)
-				c += pool[in[n].x + 2 * k + 1] == v;
-	}
-	return c;
 }
 
 /*

@@ -853,6 +853,10 @@ static int simplify(int n)
 			tow(n, 0);
 			return 0;
 		}
+		if (x->op == USR && uses[a] == 1 && isc((int)x->b) && ((u32)(u16)c & ~((u32)0xffffL >> (in[x->b].mo & 15))) == 0) {
+			x->op = SHR;	/* the bits of the sign go away */
+			return 0;
+		}
 		k = x->op == CV && x->k == LW ? x->a : 0;
 		if (k && uses[a] == 1 && uses[k] == 1 && (in[k].op == SHR || in[k].op == USR) && isc((int)in[k].b) &&
 		    ((u32)(u16)c << (in[in[k].b].mo & 31)) >> 16 == 0 && (in[in[k].b].mo & 31) < 16) {
