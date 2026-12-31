@@ -7,7 +7,7 @@ static char *names[] = {
 	"L", "S", "L", "S", "add", "sub", "mul", "div", "rem", "and", "or", "xor", "shl", "shr", "udv", "urm", "usr", "neg", "com",
 	"mv", "wml", "ps", "cg", "ci", "br", "rt",
 	"cw", "cl", "cd", "la", "mc", "mz", "cv", "pm", "sw", "rm", "jp", "jx", "as",
-	":", "k", "l", "n", "P", "e", "E", "F", "T", "x", "C", "B", "D", "b", "w", "a", "z", "y"
+	":", "k", "l", "n", "P", "e", "E", "F", "T", "x", "C", "B", "D", "b", "w", "a", "z", "y", "hsb"
 };
 static char *conds[] = {"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"};
 static char *convs[] = {"bw", "cw", "wl", "ul", "lw", "wd", "ud", "ld", "nd", "dw", "du", "dl", "dn", "df"};
@@ -139,7 +139,7 @@ int main(void)
 			break;
 		case X_TEXT:
 			printf(" %d\n", *ip++);
-			while (s = textline(), puts(s), strcmp(s, "E"))
+			while (s = textline(), puts(s), strcmp(s, "="))
 				;
 			continue;
 		case X_FUNC: case X_SEES: case X_DATA: case X_OWN:

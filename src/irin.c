@@ -117,7 +117,7 @@ static char *parts[] = {"na", "an", "na", "an", "nnn", "nnn", "nnn", "nnn", "nnn
 	"nn", "nn", "nn", "nnn", "n", "nsn", "nnn", "cnnnn", "n",
 	"nn", "nnn", "nd", "na", "aan", "an", "cnn", "an", "nnn", "an", "n", "n", "t",
 	"n", "nn", "nnc", "nn", "nn", "nn", "",
-	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n", "s"};
+	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n", "s", "nnn"};
 void (*onname)(), (*onasm)();
 
 void skip(int c)

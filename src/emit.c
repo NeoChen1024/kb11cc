@@ -495,7 +495,7 @@ static void operand(struct opnd *o)
 			}
 		} else if (o->r == B_CON) {
 			say("LK%", number);
-			plus(8 * o->s + k);
+			plus(8 * o->s - 8 + k);	/* there is no constant 0 */
 		} else if (o->r == B_RET) {
 			say("LS%", fnumber);
 			plus(k);
@@ -1072,7 +1072,7 @@ void emit(char *name)
 	highest += nbl;
 	if (reach[0]) {
 		say(".data\n.even\nLK%:", number);
-		for (k = 0; k < ndcon; k++)
+		for (k = 1; k < ndcon; k++)
 			for (n = 0; n < 4; n++) {
 				number_(dcon[k][n]);
 				putop('\n');
@@ -1080,7 +1080,7 @@ void emit(char *name)
 	}
 	if (sl[0].size && !piece)
 		bss(number, (int)sl[0].size);
-	puttext("E\n");
+	puttext("=\n");
 }
 
 static void code(char *name)
@@ -1126,7 +1126,7 @@ static void allpieces(char *name)
 	say("%.\n", most - 8);
 	if (area)
 		bss(fnumber, area);
-	puttext("E\n");
+	puttext("=\n");
 	xbase += xhighest + 1;
 	xhighest = 0;
 }

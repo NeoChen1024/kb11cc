@@ -201,7 +201,7 @@ static void print(void)
 	first += nlabels;
 }
 
-/* The lines up to `E`. */
+/* The lines up to a `=` alone. */
 void tails(void)
 {
 	int used = 0, n, data = 0, depth = 0;
@@ -223,7 +223,7 @@ void tails(void)
 	nlines = nlabels = nends = 0;
 	memset((char *)places, 0, NPLACES * (int)sizeof(u16));
 	hash[0] = 0;
-	while (p = textline(), p[0] != 'E' || p[1]) {
+	while (p = textline(), p[0] != '=' || p[1]) {
 		if (*p == '=') {
 			depth = atoi(p + 1);
 			continue;
@@ -237,7 +237,7 @@ void tails(void)
 			do
 				if (*p != '=')
 					puts(p);
-			while (p = textline(), p[0] != 'E' || p[1]);
+			while (p = textline(), p[0] != '=' || p[1]);
 			return;
 		}
 		s = strcpy(text + used, p);
@@ -247,8 +247,10 @@ void tails(void)
 		for (; *s == 'L' && s[1] == 'M' && strchr(s, ':'); s = strchr(s, ':') + 1)
 			places[atoi(s + 2) & NPLACES - 1] = nlines;
 		s = code(s);
-		if (*s == '.' && s[1] != 'e')	/* not `.even` */
-			data = s[1] != 't';
+		if (strncmp(s, ".text", 5) == 0)
+			data = 0;
+		else if (strncmp(s, ".data", 5) == 0 || strncmp(s, ".bss", 4) == 0)
+			data = 1;
 		h = 0;
 		if (!data && *s != '.' && *s)
 			for (h = 1; *s; s++)

@@ -24,6 +24,7 @@ enum {
 	X_LABEL, X_CASE, X_SLOT, X_BETWEEN, X_PIECE, X_ENTRY, X_END,
 	X_FUNC, X_TEXT, X_SEES, X_COMMON, X_ZERO, X_DATA, X_BYTES, X_WORDS, X_ADDRESS, X_SKIP,
 	X_OWN,			/* as X_SEES, but no function in this file needs the frame of csv because of it */
+	X_HSB,			/* half of the 17 bits of a - b */
 	X_EOF = 255
 };
 

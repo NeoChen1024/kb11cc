@@ -50,7 +50,7 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `a SYMBOL N` | An address: the symbol plus N |
 | `z N` | N bytes of zeros |
 | `F SYMBOL` | A function up to `E` |
-| `T N` | The text of a function for the assembler up to `E`, from `k4`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines |
+| `T N` | The text of a function for the assembler, from `k4`, up to a line with only `=`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines |
 
 ## Items of a function
 
@@ -65,7 +65,7 @@ Behind `k2`, a value that comes from more than one way through the function has 
 | `mc A A N` | Copy N bytes to the first address |
 | `mz A N` | Clear N bytes |
 | `add sub mul div rem and or xor shl shr`, each `TYPE v v v` | The result is the first value. The count of a shift is a `w` |
-| `sub u v v v` | Half of the difference, with its carry: the first step of a distance of pointers |
+| `hsb v v v` | Half of the difference, with its carry: the first step of a distance of pointers |
 | `udv urm usr` | The same without sign |
 | `neg com`, each `TYPE v v` | |
 | `mv TYPE v v` | The first value becomes the same as the second one (`k2`) |
@@ -118,6 +118,6 @@ The conditions are `eq ne lt le gt ge`, and without sign `lo ls hi hs`.
 - An address starts with a byte. Its low 2 bits are the base: 0 `s`, 1 `p`, 2 `g`, 3 `v`. 4 is added if a distance follows, and
   8 if the number of a value follows. The high 4 bits are the number of the base if it is below 15, or 15 if it follows.
 - `b` and `w` have the number of their bytes or words in one byte.
-- `T` has the byte N, and then lines of text up to the line `E`.
+- `T` has the byte N, and then lines of text up to the line `=`.
 
 An item has a maximum of 340 bytes, so that a reader always has it as a whole in its buffer.

@@ -100,6 +100,9 @@ main()
 	printf("%d %d\n", lines(), (char *)end > (char *)&i_);
 	printf("%d %d %d\n", kindof(0), kindof(1), kindof(2));
 	skip();
+	/* a line of assembly can be an expression: this is a nop */
+	asm("E = 240");
+	asm("E");
 	printf("%d %o\n", i_, *place);
 	/* a cast on the left side */
 	(char *)i_ = "abc" + 1;

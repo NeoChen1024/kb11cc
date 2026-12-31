@@ -368,9 +368,9 @@ static void arith(struct ins *i)
 		printf("ash\tr1,r0\n");
 	} else if (o == 'a' && q == 'd')
 		op1("add", b, 0, "r0");
-	else if (o == 's') {
+	else if (o == 's' || o == 'h') {
 		op1("sub", b, 0, "r0");
-		if (i->t[0] == 'u')
+		if (o == 'h')
 			printf("ror\tr0\n");		/* half of the distance of two pointers */
 	}
 	else if (o == 'o')
@@ -634,9 +634,13 @@ static struct ins *read_(int code)
 	char *s;
 	int k = code < X_PLAIN ? code >> 3 : code;
 
-	strcpy(i->op, names[code < X_PLAIN ? k : code - X_PLAIN + X_RET + 1]);
 	if (code < X_PLAIN)
 		i->t[0] = XTYPES[code & 7];
+	if (code == X_HSB || k == X_SUB && i->t[0] == 'u') {	/* the second one: as in read.c */
+		strcpy(i->op, "hsb");
+		i->t[0] = 'w';
+	} else
+		strcpy(i->op, names[code < X_PLAIN ? k : code - X_PLAIN + X_RET + 1]);
 	switch (k) {
 	case X_LOAD: case X_LOADV:
 		i->op[1] = i->t[0];

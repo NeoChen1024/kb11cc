@@ -104,6 +104,7 @@ int readins(int c)
 		}
 		i->op = c == X_WMUL ? WMUL : c - X_ADD + ADD;
 		if (c == X_SUB && t == 'u') {
+			/* libraries for -lto from before X_HSB */
 			i->op = HSB;
 			i->t = 'w';
 		}
@@ -113,6 +114,13 @@ int readins(int c)
 		return n;
 	}
 	switch (c) {
+	case X_HSB:
+		i->op = HSB;
+		i->t = 'w';
+		i->d = num();
+		i->a = num();
+		i->b = num();
+		return n;
 	case X_CW: case X_CL:
 		i->op = c == X_CW ? CW : CL;
 		i->d = num();

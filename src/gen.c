@@ -598,8 +598,8 @@ static int choice(struct node *n)
 }
 
 /*
- * p - q for objects of more than one byte. The distance in bytes can have 17 bits, but the result has 16. X_SUB for the type
- * `u` gives half of the distance, with its carry.
+ * p - q for objects of more than one byte. The distance in bytes can have 17 bits, but the result has 16. X_HSB gives half
+ * of the distance, with its carry.
  */
 static int distance(struct node *n)
 {
@@ -610,7 +610,9 @@ static int distance(struct node *n)
 		v = two(X_SUB, 'l', conv(p, &tuint, &tlong), conv(q, &tuint, &tlong));
 		return conv(two(X_DIV, 'l', v, constlong((i32)s)), &tlong, &tint);
 	}
-	v = two(X_SUB, 'u', p, q);
+	putop(X_HSB);
+	putnums(v = ++lastvalue, p);
+	putnum(q);
 	while (((s >>= 1) & 1) == 0)
 		k++;
 	if (k)

@@ -141,7 +141,7 @@ static void instruction(int n)
 		return;
 	}
 	if (i->op == HSB)
-		putop(TY(X_SUB, 'u'));
+		putop(X_HSB);
 	else
 		putop(TY(i->op == WMUL ? X_WMUL : i->op - ADD + X_ADD, i->t));
 	k = value(n);
