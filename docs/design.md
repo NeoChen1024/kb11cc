@@ -68,7 +68,19 @@ frame, and only the registers that a function needs. The rules keep it safe:
 
 A `static` function whose address is not used can have private calls also without the option.
 
+## Parts
+
+| File | Contents |
+|---|---|
+| `src/kb11cc.c` | The command. On another computer it runs `as` and `ld` with `KB11_EXEC` |
+| `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
+| `src/dfloat.c` | Numbers in the D format for the front end |
+| `src/k3.c` | The simple code generator. Each value has a place in the frame. It stays as the reference for the optimizer |
+| `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones |
+
 ## Stages
+
+Stage 1 is complete.
 
 | Stage | Contents | End |
 |---|---|---|
@@ -110,6 +122,8 @@ clocks of a loop.
 
 ## To find out
 
+- **`unsigned char` in an expression:** C89 makes it an `int`. The `cc` of 2.11BSD makes it an `unsigned`, so `c << 8` as a
+  `long` and a comparison with a negative number differ. The compiler follows C89. The old programs can need an option.
 - **The C of 2.11BSD:** which programs use what C89 does not permit, for example a member of another structure. This decides
   what stage 3 needs.
 - **The largest function** of the system: it gives the memory that each pass needs.

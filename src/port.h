@@ -1,0 +1,13 @@
+/* The types of the target, on each computer. The cc of 2.11BSD defines pdp11. */
+#ifdef pdp11
+typedef int i16;
+typedef unsigned u16;
+typedef long i32;
+typedef unsigned long u32;
+#else
+typedef short i16;
+typedef unsigned short u16;
+typedef int i32;
+typedef unsigned u32;
+#endif
+typedef unsigned char u8;

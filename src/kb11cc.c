@@ -1,0 +1,290 @@
+/*
+ * The command. On 2.11BSD, cpp, as and ld are those of the system. On another computer, KB11_EXEC and KB11_ROOT (README.md)
+ * run as and ld of 2.11BSD, and the cpp of that computer reads the headers of 2.11BSD.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#ifdef pdp11
+#define PASSES "/usr/local/lib/kb11cc/"
+#define CPP "/lib/cpp"
+#define AS "/bin/as"
+#define LD "/bin/ld"
+#define CRT0 "/lib/crt0.o"
+#define MCRT0 "/lib/mcrt0.o"
+#define LIBC "-lc"
+#define LIBCP "-lc_p"
+#else
+#include <unistd.h>
+#include <sys/wait.h>
+#define PASSES ""
+#define CPP "cpp"
+#define AS "as"
+#define LD "ld"
+#define CRT0 "/lib/crt0.o"
+#define MCRT0 "/lib/mcrt0.o"
+#define LIBC "-lc"
+#define LIBCP "-lc_p"
+#endif
+
+#define MAXARG 200
+#define TEMPS 3
+static char *arg[MAXARG + 1];		/* of the command to run */
+static int nargs;
+static char *defs[MAXARG], *files[MAXARG], *objects[MAXARG];
+static char temp[TEMPS][30];		/* the files between the passes */
+static char *passes = PASSES;
+static int failed, verbose;
+
+static void clean(void)
+{
+	int i;
+
+	for (i = 0; i < TEMPS; i++)
+		if (temp[i][0])
+			unlink(temp[i]);
+}
+
+static void stop(int s)
+{
+	(void)s;
+	clean();
+	exit(1);
+}
+
+static void fatal(char *text, char *what)
+{
+	fprintf(stderr, "kb11cc: %s%s\n", text, what);
+	clean();
+	exit(1);
+}
+
+static char *join(char *a, char *b)
+{
+	char *s = malloc((unsigned)(strlen(a) + strlen(b) + 1));
+
+	if (s == 0)
+		fatal("no memory", "");
+	strcpy(s, a);
+	strcat(s, b);
+	return s;
+}
+
+static void add(char *s)
+{
+	if (nargs >= MAXARG)
+		fatal("too many arguments", "");
+	arg[nargs++] = s;
+}
+
+/* A program of 2.11BSD. */
+static void guest(char *s)
+{
+	nargs = 0;
+#ifndef pdp11
+	{
+		char *program = getenv("KB11_EXEC"), *root = getenv("KB11_ROOT");
+
+		if (program == 0 || root == 0)
+			fatal("KB11_EXEC and KB11_ROOT are not set: only -S and -E work", "");
+		add(program);
+		add("--root");
+		add(root);
+		add("--work");
+		add(".");
+	}
+#endif
+	add(s);
+}
+
+/* Runs the command with its standard input and output. The result is 0 if it is right. */
+static int run(char *in, char *output)
+{
+	int i, status, pid;
+
+	arg[nargs] = 0;
+	if (verbose) {
+		for (i = 0; i < nargs; i++)
+			fprintf(stderr, "%s ", arg[i]);
+		fprintf(stderr, "%s%s %s%s\n", in ? "<" : "", in ? in : "", output ? ">" : "", output ? output : "");
+	}
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		if (in && freopen(in, "r", stdin) == 0 || output && freopen(output, "w", stdout) == 0) {
+			perror(in ? in : output);
+			_exit(1);
+		}
+		execvp(arg[0], arg);
+		perror(arg[0]);
+		_exit(1);
+	}
+	if (pid < 0)
+		fatal("no process", "");
+	while ((i = wait(&status)) != pid && i != -1)
+		;
+	if (status & 0177)
+		fprintf(stderr, "kb11cc: %s ended with signal %d\n", arg[0], status & 0177);
+	return status != 0;
+}
+
+static void preprocess(void)
+{
+	int i;
+
+	nargs = 0;
+	add(CPP);
+#ifndef pdp11
+	if (getenv("KB11_ROOT")) {
+		add("-nostdinc");
+		add("-isystem");
+		add(join(getenv("KB11_ROOT"), "/usr/include"));
+	}
+	add("-undef");
+	add("-Dpdp11=1");
+	add("-Dunix=1");
+	add("-DBSD2_11=1");
+#endif
+	add("-D__KB11CC__=1");
+	for (i = 0; defs[i]; i++)
+		add(defs[i]);
+}
+
+static char *suffix(char *file, char *end)	/* x/y.c -> y.o */
+{
+	char *s = strrchr(file, '/');
+
+	s = join(s ? s + 1 : file, end);
+	strcpy(s + strlen(s) - strlen(end) - 2, end);
+	return s;
+}
+
+static int kind(char *s)	/* the letter behind the point */
+{
+	int n = strlen(s);
+
+	return n > 2 && s[n - 2] == '.' ? s[n - 1] : 0;
+}
+
+/* Runs one pass. */
+static int pass(char *name, char *in, char *out)
+{
+	nargs = 0;
+	add(join(passes, name));
+	return run(in, out);
+}
+
+/* Up to the step with the letter `last`. The result is 0 if it is right. */
+static int compile(char *file, int last, char *output)
+{
+	char *s = file, *o;
+
+	if (kind(file) == 'c') {
+		preprocess();
+		add(file);
+		o = last == 'E' ? output : temp[0];
+		if (run((char *)0, o))
+			return 1;
+		if (last == 'E')
+			return 0;
+		s = last != 'S' ? temp[2] : output ? output : suffix(file, ".s");
+		if (pass("k1", temp[0], temp[1]) || pass("k3", temp[1], s))
+			return 1;
+	}
+	if (last == 'S' || last == 'E')
+		return 0;
+	guest(AS);
+	add("-u");
+	add("-o");
+	add(last == 'c' && output ? output : suffix(file, ".o"));
+	add(s);
+	return run((char *)0, (char *)0);
+}
+
+int main(int argc, char **argv)
+{
+	int i, n = 0, nd = 0, no = 0, last = 0, sources = 0, profile = 0;
+	char *output = 0, *s, *base;
+
+	for (i = 1; i < argc; i++) {
+		s = argv[i];
+		if (*s != '-') {
+			files[n++] = s;
+			if (kind(s) == 'c' || kind(s) == 's')
+				sources++;
+			continue;
+		}
+		switch (s[1]) {
+		case 'c': case 'S': case 'E':
+			last = s[1];
+			break;
+		case 'o':
+			if (++i >= argc)
+				fatal("-o needs a name", "");
+			output = argv[i];
+			if (kind(output) == 'c')
+				fatal("-o would destroy ", output);
+			break;
+		case 'D': case 'U': case 'I':
+			defs[nd++] = s;
+			break;
+		case 'B':
+			passes = s + 2;
+			break;
+		case 'v':
+			verbose = 1;
+			break;
+		case 'p':
+			profile = 1;
+			break;
+		case 'O': case 'g': case 'w':
+			break;
+		default:
+			files[n++] = s;	/* for ld, in its order */
+		}
+	}
+	if (n == 0)
+		fatal("no file", "");
+	if (last && last != 'E' && output && sources > 1)
+		fatal("-o with more than one file", "");
+	base = "/tmp/";
+#ifndef pdp11
+	base = "";
+#endif
+	for (i = 0; i < TEMPS; i++)
+		sprintf(temp[i], "%skc%d.%c", base, getpid(), "i1s"[i]);
+	signal(SIGINT, stop);
+	signal(SIGTERM, stop);
+	for (i = 0; i < n; i++) {
+		s = files[i];
+		if (*s != '-' && (kind(s) == 'c' || kind(s) == 's')) {
+			if (sources > 1)
+				printf("%s:\n", s);
+			if (compile(s, last, output))
+				failed = 1;
+			s = suffix(s, ".o");
+		}
+		objects[no++] = s;
+	}
+	if (last == 0 && !failed) {
+		guest(LD);
+		add("-X");
+		add(profile ? MCRT0 : CRT0);
+		if (output) {
+			add("-o");
+			add(output);
+		}
+		for (i = 0; i < no; i++)
+			add(objects[i]);
+		add(profile ? LIBCP : LIBC);
+		if (run((char *)0, (char *)0))
+			failed = 1;
+		else if (sources == 1)
+			for (i = 0; i < n; i++)
+				if (objects[i] != files[i])
+					unlink(objects[i]);
+	}
+	clean();
+	return failed;
+}

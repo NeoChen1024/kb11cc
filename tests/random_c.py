@@ -1,0 +1,191 @@
+"""Random C programs for a test of the compiler.
+
+Each step of an expression has a cast to a type with a size, so a computer with an `int` of 16 bits and one with 32 bits give
+the same results. The programs have no undefined behaviour with -fwrapv, and no result depends on the order in which a
+compiler does two parts of an expression. Numbers of the type double stay whole and below 2**50, so each format of floating
+point gives the same ones.
+"""
+
+import random
+
+BITS = {"U8": 8, "S8": 8, "U16": 16, "S16": 16, "U32": 32, "S32": 32}
+NUMBERS = [0, 1, 2, 3, 7, 10, 100, 127, 128, 255, 256, 1000, 32767]
+COMPARE = "< <= > >= == !=".split()
+HEAD = """#ifdef pdp11
+typedef unsigned U16; typedef int S16; typedef unsigned long U32; typedef long S32;
+#else
+typedef unsigned short U16; typedef short S16; typedef unsigned U32; typedef int S32;
+#endif
+typedef unsigned char U8; typedef signed char S8;
+extern int printf(const char *, ...);
+struct st { S8 c; U16 w; S32 l; unsigned f3:3, f7:7, f9:9; U8 b[3]; double d; struct { S16 h; U32 u; } in; };
+S32 in[] = {0, 1, -1, 5, 127, 128, -128, 255, 256, 0x1234, 32767, 32768L, -32768L, 65535L, 65536L, 0x12345678L, -0x12345678L,
+    0x7fffffffL};
+#define N (sizeof in / sizeof in[0])
+U8 g8[16]; U16 g16[16]; U32 g32[16]; struct st gs[4], *gp = &gs[1];
+"""
+# A `=` of the first type can have the value of any expression.
+PLACES = ["g8[(i + 3) & 15]", "g16[(i + 5) & 15]", "g32[(i + 7) & 15]", "gs[i & 3].c", "gs[i & 3].w", "gs[i & 3].l", "gp->in.h",
+    "gp->in.u", "gp[i & 1].b[i % 3]", "gs[i & 3].in.u"]
+FIELDS = ["gs[i & 3].f3", "gp->f7", "gp[1].f9"]
+
+
+class Function:
+    def __init__(self, r, number, types):
+        self.r, self.number, self.names, self.loops = r, number, list("abcxyzs"), 0
+        self.types = types  # the types of the arguments of each function so far
+
+    def expression(self, depth):
+        r = self.r
+        t = r.choice(list(BITS))
+        if depth <= 0 or r.random() < 0.15:
+            return f"({t}){r.choice(self.names) if r.random() < 0.75 else r.choice(NUMBERS)}"
+
+        def part(kind=t):
+            return f"({kind})({self.expression(depth - 1)})"
+
+        a, k = part(), r.random()
+        # A shift to the left of a negative number is not defined.
+        shift = "<<" if t[0] == "U" and r.random() < 0.5 else ">>"
+        if k < 0.46:
+            return f"({t})({a} {r.choice('+-*&|^+-')} {part()})"
+        if k < 0.56:
+            return f"({t})({a} {shift} {r.randrange(BITS[t])})"
+        if k < 0.64:
+            return f"({t})({a} {shift} ({part('U16')} & {BITS[t] - 1}))"
+        if k < 0.71:
+            u = "U" + t[1:]
+            return f"({u})(({u}){a} {r.choice('/%')} ({u})({part(u)} | 1))"
+        if k < 0.75:
+            return f"({t})({a} {r.choice('/%')} ({t}){r.choice([3, 5, 7, 10, 13, 100])})"
+        if k < 0.79:
+            return f"({t}){r.choice('-~!')}{a}"
+        if k < 0.83:
+            return f"({t})(S32)((double){part('S16')} {r.choice('+-*')} (double){part('S16')})"
+        compare = self.condition(depth - 1)
+        return f"({t})({compare} ? {part()} : {part()})" if k < 0.93 else f"({t})({compare})"
+
+    def condition(self, depth):
+        r, t = self.r, self.r.choice(list(BITS))
+        k = r.random()
+        if depth > 0 and k < 0.3:
+            return f"({self.condition(depth - 1)} {r.choice(['&&', '||'])} {self.condition(depth - 1)})"
+        if k < 0.36:
+            return f"!{self.condition(depth - 1)}"
+        if k < 0.42:
+            return f"((double)(S16)({self.expression(depth - 1)}) {r.choice(COMPARE)} (double)(S16)({self.expression(depth - 1)}))"
+        if k < 0.5:
+            return f"({r.choice(self.names)})"
+        return f"(({t})({self.expression(depth - 1)}) {r.choice(COMPARE)} ({t})({self.expression(depth - 1)}))"
+
+    def statement(self, depth):
+        r, k = self.r, self.r.random()
+        places = ["x", "y", "z", "s", *(PLACES if "i" in self.names else [])]
+        if depth > 0:
+            if k < 0.12:
+                other = f" else {{ {self.statements(depth - 1, 2)} }}" if r.random() < 0.5 else ""
+                return f"if ({self.condition(2)}) {{ {self.statements(depth - 1, 2)} }}{other}"
+            if k < 0.20 and self.loops < 2:
+                return self.loop(depth)
+            if k < 0.27:
+                return self.switch(depth)
+        if k < 0.33:
+            return f"{r.choice(places)}{r.choice(['++', '--'])};" if r.random() < 0.5 else f"{r.choice(['++', '--'])}{r.choice(places)};"
+        if k < 0.38:
+            # the variable of the step is not in the rest of the statement
+            step = r.choice(["x++", "--x", "x--", "++x"])
+            old, self.names = self.names, [n for n in self.names if n != "x"]
+            text = f"{r.choice(['y', 'z', 's'])} = (S32)({step}) + (S32){self.expression(1)};"
+            self.names = old
+            return text
+        if k < 0.42 and self.number:
+            f = r.randrange(self.number)
+            call = f"f{f}" if r.random() < 0.7 else f"((U32 (*)({', '.join(self.types[f])}))table[{f}])"
+            return f"if (calls++ < 40) s ^= {call}({self.expression(1)}, {self.expression(1)}, {self.expression(1)});"
+        if k < 0.46 and "i" in self.names:
+            return f"{r.choice(FIELDS)} {r.choice(['=', '+=', '^=', '|='])} {self.expression(1)};"
+        if k < 0.49 and "i" in self.names:
+            return r.choice(["gs[i & 3] = gs[(i + 1) & 3];", "gs[2] = change(gs[i & 3], (S16)y);", "*gp = gs[3];",
+                "s += change(gs[i & 3], (S16)x).l;", "gs[i & 3].d = (double)y; z ^= (S32)gs[i & 3].d;"])
+        if k < 0.52:
+            return f"k0 += {self.expression(1)}; y ^= k0;"
+        if k < 0.55:
+            return f"{r.choice(['x', 'g8[2]', 'g16[3]', 's'])} {r.choice(['<<=', '>>='])} {r.randrange(8)};"
+        if k < 0.58:
+            return f"{r.choice(['g16[4]', 's', 'g8[1]'])} {r.choice(['/=', '%='])} {r.choice([3, 7, 10, 200])};"
+        if k < 0.61:
+            return f"{{ U16 *q = g16; S32 t = 0; while (q < g16 + {r.randrange(1, 17)}) t += *q++; z += t; }}"
+        if k < 0.64:
+            return f'{{ static char m[] = "{r.choice(["abc", "a longer text", "x"])}"; char *q = m; while (*q) s = s * 3 + *q++; }}'
+        if k < 0.67:
+            return f"{{ S16 v[4] = {{ {r.randrange(99)}, (S16)({self.expression(1)}) }}; z += (S32)v[0] + v[1] - v[{r.randrange(4)}]; }}"
+        return f"{r.choice(places)} {r.choice(['=', '+=', '^=', '-=', '&=', '|=', '*='])} {self.expression(3)};"
+
+    def statements(self, depth, most):
+        return " ".join(self.statement(depth) for _ in range(self.r.randrange(1, most + 1)))
+
+    def loop(self, depth):
+        r = self.r
+        self.loops += 1
+        v, n, k = "ij"[self.loops - 1], r.randrange(1, 12), r.randrange(3)
+        old, self.names = self.names, self.names + [v] + (["g8[i & 15]", "g16[i & 15]", "g32[i & 15]", "gs[i & 3].l", "gp->w", "gp->f7",
+            "gs[i & 3].f3", "gs[i & 3].c", "gp->in.u"] if v == "i" else [])
+        body = self.statements(depth - 1, 3)
+        if r.random() < 0.3:
+            body += f" if ({self.condition(1)}) {r.choice(['break', 'continue'])};"
+        self.names, self.loops = old, self.loops - 1
+        if k == 0:
+            return f"for ({v} = 0; {v} < {n}; {v}++) {{ {body} }}"
+        if k == 1:
+            return f"{v} = {n}; while ({v}-- > 0) {{ {body} }}"
+        return f"{v} = 0; do {{ {body} }} while (++{v} < {n});"
+
+    def switch(self, depth):
+        r = self.r
+        dense = r.random() < 0.6
+        numbers = r.sample(range(8), r.randrange(1, 7)) if dense else r.sample([-5, 0, 3, 100, 300, 5000, -32768], 4)
+        text = f"switch ({'(S16)(' + self.expression(1) + ') & 7' if dense else '(S16)(' + self.expression(1) + ')'}) {{ "
+        for n in numbers:
+            text += f"case {n}: {self.statements(0, 2)} {'break;' if r.random() < 0.7 else ''} "
+        if r.random() < 0.6:
+            text += f"default: {self.statements(0, 1)} "
+        return text + "}"
+
+    def text(self):
+        types = [self.r.choice(list(BITS)) for _ in "abc"]
+        old = self.r.random() < 0.2
+        if old:  # a definition in the old style; its arguments have the types after the conversions
+            types = [self.r.choice(["U16", "S16", "S32", "U32"]) for _ in "abc"]
+            head = f"U32 f{self.number}(a, b, c) {' '.join(f'{t} {v};' for t, v in zip(types, 'abc'))}"
+        else:
+            head = f"U32 f{self.number}({', '.join(f'{t} {v}' for t, v in zip(types, 'abc'))})"
+        self.types.append(types)
+        lines = [head, "{", "    U16 i = 0, j = 0; U32 s = 0; U8 x = a; S16 y = b; S32 z = c; static U32 k0; "]
+        lines += [f"    {self.statement(2)}" for _ in range(self.r.randrange(3, 9))]
+        lines += ["    return s ^ (U32)x ^ (U32)y * 3 ^ (U32)z ^ i ^ j;", "}", ""]
+        proto = f"U32 f{self.number}({', '.join(types)});\n"
+        return proto, "\n".join(lines)
+
+
+def program(seed, functions):
+    """It prints one line for each function, with a hash of its results."""
+    r = random.Random(seed)
+    types = []
+    made = [Function(r, n, types).text() for n in range(functions)]
+    text = HEAD + "int calls;\nstruct st change(struct st v, S16 k) { v.w += k; v.l -= v.w; v.b[1] ^= k; return v; }\n"
+    text += "".join(p for p, _ in made) + "extern U32 (*table[])();\n" + "".join(t for _, t in made)
+    text += f"U32 (*table[])() = {{ {', '.join(f'(U32 (*)())f{n}' for n in range(functions))} }};\n"
+    text += "int main()\n{\n    U16 i, j; U32 h;\n"
+    for n in range(functions):
+        text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 3) {\n        calls = 0;\n"
+        text += f"        h = h * 31 + f{n}(in[i], in[j], in[(i + j) % N]);\n    }}\n"
+        text += f'    printf("f{n} %lx\\n", (unsigned long)h);\n'
+    text += "    for (h = 0, i = 0; i < 16; i++) h = h * 31 + g8[i] + g16[i] * 7L + g32[i];\n"
+    text += "    for (i = 0; i < 4; i++) h = h * 31 + gs[i].c + gs[i].w + gs[i].l + gs[i].f3 + gs[i].f7 + gs[i].f9 + gs[i].b[1] + gs[i].in.u;\n"
+    return text + '    printf("g %lx\\n", (unsigned long)h);\n    return 0;\n}\n'
+
+
+if __name__ == "__main__":
+    import sys
+
+    print(program(int(sys.argv[1]), int(sys.argv[2])))

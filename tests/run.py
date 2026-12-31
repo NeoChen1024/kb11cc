@@ -1,0 +1,301 @@
+"""The tests of kb11cc (README.md). The parts that run programs of 2.11BSD need KB11_EXEC and KB11_ROOT.
+
+run.py [--seeds FIRST,COUNT] [PART...]
+"""
+
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+from pathlib import Path
+
+import random_c
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parent / "build"
+OUT = BUILD / "tests"
+EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
+HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O1", "-fwrapv", "-fsigned-char"]
+PASSES = ["k1", "k3"]
+SOURCES = {"k1": "lex type dfloat expr gen decl stmt".split(), "k3": ["k3"], "kb11cc": ["kb11cc"]}
+
+
+def run(command, where, **more):
+    more.setdefault("stdin", subprocess.DEVNULL if "input" not in more else None)
+    if "input" in more:
+        del more["stdin"]
+    return subprocess.run([str(c) for c in command], cwd=where, capture_output=True, timeout=600, **more)
+
+
+def guest(command, where, **more):
+    return run([EXEC, "--root", ROOT, "--work", ".", *command], where, **more)
+
+
+def result(r):
+    return r.stdout + b"exit %d\n" % r.returncode
+
+
+def kb11cc(where, *arguments):
+    return run([BUILD / "kb11cc", f"-B{BUILD}/", *arguments], where)
+
+
+class Part:
+    """A part of the tests: jobs that give an error text or None."""
+
+    parts = {}
+
+    def __init__(self, name, needs_guest=True):
+        self.name, self.needs_guest = name, needs_guest
+
+    def __call__(self, function):
+        Part.parts[self.name] = (function, self.needs_guest)
+        return function
+
+
+def place(name):
+    where = OUT / name
+    shutil.rmtree(where, ignore_errors=True)
+    where.mkdir(parents=True)
+    return where
+
+
+# ---- Constants ----
+
+
+def d_format(x, bits):
+    """The exact number x as the words of an F (24 bits) or D (56 bits): rounded to the nearest one, and up in the middle."""
+    if x == 0:
+        return 0
+    e = x.numerator.bit_length() - x.denominator.bit_length() + 1
+    if x < Fraction(2) ** (e - 1):
+        e -= 1
+    k = (x / Fraction(2) ** e * 2**bits + Fraction(1, 2)).__floor__()
+    if k == 2**bits:
+        k, e = k // 2, e + 1
+    return 0 if e <= -128 else (e + 128) << 55 | (k << (56 - bits) & (1 << 55) - 1)
+
+
+@Part("constants", needs_guest=False)
+def constants(options):
+    """Decimal numbers against exact fractions."""
+
+    def one(seed):
+        r, numbers = random.Random(seed), ["1.7e38", "0.1", "1e-38", "16777217.0", "9007199254740993.0"]
+        for _ in range(1500):
+            digits = "".join(r.choice("0123456789") for _ in range(r.randrange(1, 24)))
+            k = r.randrange(1, len(digits) + 1)
+            numbers.append(f"{digits[:k]}.{digits[k:]}" + (f"e{r.randrange(-37, 38 - k)}" if k < 37 and r.random() < 0.7 else ""))
+        text = "".join(f"double d{i} = {n}; float f{i} = {n}f;\n" for i, n in enumerate(numbers))
+        lines, words = run([BUILD / "k1"], HERE, input=text.encode()).stdout.decode().splitlines(), {}
+        for line in lines:
+            kind, *rest = line.split()
+            if kind == "D":
+                words[rest[0]] = here = []
+            elif kind == "w":
+                here += [int(w) & 0xFFFF for w in rest]
+        for i, n in enumerate(numbers):
+            for name, bits, count in (f"d{i}", 56, 4), (f"f{i}", 24, 2):
+                want = d_format(Fraction(n), bits)
+                if words.get(name) != [want >> s & 0xFFFF for s in (48, 32, 16, 0)][:count]:
+                    return f"{n} as {name[0]}: {words.get(name)}"
+
+    return one, range(4)
+
+
+# ---- Wrong programs ----
+
+WRONG = """int f(void) { return x; }
+int f(void) { int a; int a; }
+int a[3] = { 1, 2, 3, 4 };
+int f(int a, int b); int g(void) { return f(1); }
+int f(int a); int g(void) { return f(1, 2); }
+struct s { int a; }; int f(struct s x) { return x.b; }
+struct s; int f(struct s *p) { return p->a; }
+int f(void) { 3 = 4; }
+int f(void) { break; }
+int f(void) { goto l; }
+int f(void) { switch (1) { case 1: case 1: ; } }
+int f(int a) { return a; } int f(int b) { return b; }
+int f(void) { return "a" * 2; }
+struct s { int a; } x; int f(void) { return x; }
+int f(void) { int a[]; return 0; }
+double d; int f(void) { return d % 2; }
+int f(void) { return 1 +; }
+int f(void) { return 1; 
+char *s = "abc
+int x; char x;
+int f(void) { return *5; }
+int n; int a[n];
+void f(void) { int x = f(); }
+int f(void) { return 100000000000; }""".split("\n")
+
+
+@Part("wrong programs", needs_guest=False)
+def wrong(options):
+    """Each one must give a message and exit code 1."""
+
+    def one(text):
+        r = run([BUILD / "k1"], HERE, input=text.encode() + b"\n")
+        return None if r.returncode == 1 and r.stderr else f"exit {r.returncode} for: {text}"
+
+    return one, WRONG
+
+
+@Part("damaged programs", needs_guest=False)
+def damaged(options):
+    """Changes of single words in the test programs never stop the front end with a signal or an endless loop."""
+    texts = [re.findall(rb'"(?:\\.|[^"\n])*"|\w+|\s+|.', re.sub(rb"#include.*", b"", f.read_bytes())) for f in sorted((HERE / "c").glob("*.c"))]
+
+    def one(seed):
+        r = random.Random(seed)
+        for _ in range(40):
+            words = list(r.choice(texts))
+            for _ in range(r.choice([1, 1, 2, 5])):
+                i, k = r.randrange(len(words)), r.random()
+                words[i : i + (k < 0.7)] = [r.choice(words)] if k > 0.35 else []
+            text = b"".join(words)
+            try:
+                code = subprocess.run([BUILD / "k1"], input=text, capture_output=True, timeout=20).returncode
+            except subprocess.TimeoutExpired:
+                code = "none"
+            if code not in (0, 1):
+                (OUT / f"damaged{seed}.c").write_bytes(text)
+                return f"exit {code}: {OUT / f'damaged{seed}.c'}"
+
+    return one, range(options.first, options.first + 14)
+
+
+# ---- Programs ----
+
+
+@Part("programs")
+def programs(options):
+    """tests/c: the same output as with the compilers in the first line of each file."""
+
+    def one(file):
+        where, oracles = place(file.stem), file.read_text().split("oracle: ")[1].split(".")[0].split(", ")
+        shutil.copy(file, where)
+        r = kb11cc(where, "-o", "new", file.name)
+        if r.returncode:
+            return f"kb11cc: {r.stderr.decode()[:500]}"
+        got = result(guest(["./new"], where))
+        for oracle in oracles:
+            if oracle == "cc":
+                r, program = guest(["cc", "-o", "old", file.name], where), lambda: guest(["./old"], where)
+            else:
+                r, program = run([*HOST, "-std=gnu89" if "cc" in oracles else "-std=gnu99", "-o", "host", file.name], where), lambda: run(["./host"], where)
+            if r.returncode:
+                return f"{oracle}: {(r.stdout + r.stderr).decode()[:500]}"
+            want = result(program())
+            if got != want:
+                (where / "got").write_bytes(got)
+                (where / "want").write_bytes(want)
+                return f"another output than with {oracle}: {where}/got and want"
+
+    return one, sorted((HERE / "c").glob("*.c"))
+
+
+@Part("random programs")
+def random_programs(options):
+    """tests/random_c.py: the same output as with the host compiler."""
+
+    def one(seed):
+        where = place(f"random{seed}")
+        (where / "r.c").write_text(random_c.program(seed, 8))
+        r = kb11cc(where, "-o", "new", "r.c")
+        if r.returncode:
+            return f"kb11cc: {r.stderr.decode()[:500]}"
+        r = run([*HOST, "-o", "host", "r.c"], where)
+        if r.returncode:
+            return f"host cc: {r.stderr.decode()[:500]}"
+        if result(run(["./host"], where)) != result(guest(["./new"], where)):
+            return f"another output than with the host compiler: {where}"
+        shutil.rmtree(where)
+
+    return one, range(options.first, options.first + options.count)
+
+
+# ---- The compiler on 2.11BSD ----
+
+
+@Part("on 2.11BSD")
+def native(options):
+    """The `cc` of 2.11BSD compiles the compiler, and each pass gives the same output as on this computer."""
+    where = place("native")
+    for f in (HERE.parent / "src").iterdir():
+        shutil.copy(f, where)
+    (where / "bin").mkdir()
+    names = [n for names in SOURCES.values() for n in names]
+    with ThreadPoolExecutor() as pool:
+        for n, r in zip(names, pool.map(lambda n: guest(["cc", "-O", "-c", f"{n}.c"], where), names)):
+            if r.returncode or b"error" in r.stdout + r.stderr:
+                return lambda _: f"{n}.c: {(r.stdout + r.stderr).decode()[:500]}", [0]
+    for program, parts in SOURCES.items():
+        r = guest(["cc", "-i", "-o", f"bin/{program}", *(f"{n}.o" for n in parts)], where)
+        if r.returncode:
+            return lambda _: f"{program}: {(r.stdout + r.stderr).decode()[:500]}", [0]
+    (where / "r.c").write_text(random_c.program(options.first, 8))
+    for f in (HERE / "c").glob("*.c"):
+        shutil.copy(f, where)
+
+    def one(name):
+        r = kb11cc(where, "-E", "-o", f"{name}.i", f"{name}.c")
+        text = (where / f"{name}.i").read_bytes()
+        for p in PASSES:
+            here, there = run([BUILD / p], where, input=text), guest([f"bin/{p}"], where, input=text)
+            if here.returncode or there.returncode or here.stdout != there.stdout:
+                return f"{p} for {name}.c: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+            text = here.stdout
+
+    return one, [*names, "r", *(f.stem for f in (HERE / "c").glob("*.c"))]
+
+
+@Part("the command on 2.11BSD")
+def command(options):
+    """kb11cc on 2.11BSD, with the cpp of the system: from a file of C to a program that runs."""
+    where = OUT / "native"
+
+    def one(_):
+        (where / "one.c").write_text("extern int two();\nint main(void) { printf(\"%d\\n\", two(20)); return 3; }\n#include <stdio.h>\n")
+        (where / "two.c").write_text("int two(int n) { return n * 2 + BASE; }\n")
+        r = guest(["bin/kb11cc", "-Bbin/", "-DBASE=2", "-o", "both", "one.c", "two.c"], where)
+        if r.returncode:
+            return f"exit {r.returncode}: {(r.stdout + r.stderr).decode()[:500]}"
+        r = result(guest(["./both"], where))
+        return None if r == b"42\nexit 3\n" else f"the program gives {r}"
+
+    return one, [0]
+
+
+def main():
+    class Options:
+        first, count = 1, 60
+
+    names = sys.argv[1:]
+    if names[:1] == ["--seeds"]:
+        Options.first, Options.count = map(int, names[1].split(","))
+        names = names[2:]
+    failed = 0
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, (function, needs_guest) in Part.parts.items():
+        if names and name not in names:
+            continue
+        if needs_guest and not (EXEC and ROOT):
+            print(f"{name}: SKIPPED, KB11_EXEC and KB11_ROOT are not set")
+            continue
+        one, items = function(Options)
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            errors = [(i, e) for i, e in zip(items, pool.map(one, items)) if e]
+        print(f"{name}: {len(items) - len(errors)} good, {len(errors)} bad", flush=True)
+        for i, e in errors[:5]:
+            print(f"    {i.name if isinstance(i, Path) else i}: {e}")
+        failed += len(errors)
+    sys.exit(failed != 0)
+
+
+if __name__ == "__main__":
+    main()

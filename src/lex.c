@@ -1,0 +1,544 @@
+/* The tokens, the names, and the memory. */
+#include "k1.h"
+
+#define HASH 128
+#define STRMAX 2100
+
+int tok, errors, inblock;
+struct name *tokname;
+i32 tokval;
+struct type *toktype;
+u16 tokf[4];
+char *tokstr;
+int toklen;
+
+static struct name *names[HASH];
+static char strbuf[STRMAX];
+static int c = '\n';		/* the next character */
+static int line = 1;
+static char file[80];
+static int peeked;		/* a token after this one is known */
+static struct { int tok; struct name *name; i32 val; struct type *type; } ahead;
+
+/* ---- The memory ---- */
+
+/* Three chains of blocks: for the complete file, for the function, and for the trees. */
+#define CHUNK 1000
+#ifdef pdp11
+#define ALIGN 1
+#else
+#define ALIGN 7
+#endif
+struct chunk {
+	struct chunk *next;
+	int used, size;
+};
+#define HEAD ((sizeof(struct chunk) + ALIGN) & ~ALIGN)
+static struct chunk *chunks[3];
+
+static char *get_(int a, int n)
+{
+	struct chunk *k = chunks[a];
+	char *p;
+	int want;
+
+	n = (n + ALIGN) & ~ALIGN;
+	if (k == 0 || k->used + n > k->size) {
+		want = n > CHUNK ? n : CHUNK;
+		k = (struct chunk *)malloc((unsigned)(want + HEAD));
+		if (k == 0)
+			fatal("no memory");
+		k->next = chunks[a];
+		k->used = 0;
+		k->size = want;
+		chunks[a] = k;
+	}
+	p = (char *)k + HEAD + k->used;
+	k->used += n;
+	memset(p, 0, n);
+	return p;
+}
+
+char *alloc(int n)
+{
+	return get_(inblock, n);
+}
+
+char *nalloc(int n)
+{
+	return get_(2, n);
+}
+
+void mark(struct mark *m)
+{
+	m->k = chunks[2];
+	m->used = m->k ? m->k->used : 0;
+}
+
+static void freeto(int a, struct chunk *last)
+{
+	struct chunk *k;
+
+	while ((k = chunks[a]) != last) {
+		chunks[a] = k->next;
+		free((char *)k);
+	}
+}
+
+void release(struct mark *m)
+{
+	freeto(2, m->k);
+	if (m->k)
+		m->k->used = m->used;
+}
+
+void freeblock(void)
+{
+	freeto(1, (struct chunk *)0);
+}
+
+/* ---- Messages ---- */
+
+void error(char *text, char *arg)
+{
+	fprintf(stderr, "%s:%d: %s%s\n", file, line, text, arg ? arg : "");
+	if (++errors > 20)
+		exit(1);
+}
+
+void fatal(char *text)
+{
+	error(text, (char *)0);
+	exit(1);
+}
+
+/* ---- Names ---- */
+
+struct name *intern(char *s, int n)
+{
+	unsigned h = 0;
+	int i, keep;
+	struct name *p;
+
+	for (i = 0; i < n; i++)
+		h = (h * 31 + (s[i] & 0177)) & 077777;
+	for (p = names[h % HASH]; p; p = p->link)
+		if (strncmp(p->s, s, n) == 0 && p->s[n] == 0)
+			return p;
+	keep = inblock;
+	inblock = 0;
+	p = (struct name *)alloc((int)sizeof(struct name) + n);
+	inblock = keep;
+	strncpy(p->s, s, n);
+	p->link = names[h % HASH];
+	names[h % HASH] = p;
+	return p;
+}
+
+static char *words[] = {
+	"auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
+	"for", "goto", "if", "inline", "int", "long", "register", "return", "short", "signed", "sizeof", "static", "struct",
+	"switch", "typedef", "union", "unsigned", "void", "volatile", "while", 0
+};
+
+void lexinit(void)
+{
+	int i;
+
+	for (i = 0; words[i]; i++)
+		intern(words[i], (int)strlen(words[i]))->word = T_AUTO + i;
+	next();
+}
+
+/* ---- Characters ---- */
+
+static void get(void)
+{
+	c = getchar();
+	if (c == '\n')
+		line++;
+}
+
+/* A line of cpp: # NUMBER "FILE" ... */
+static void directive(void)
+{
+	int n = 0, i = 0;
+
+	get();
+	while (c == ' ' || c == '\t' || (c >= 'a' && c <= 'z'))
+		get();
+	if (c >= '0' && c <= '9') {
+		while (c >= '0' && c <= '9') {
+			n = n * 10 + c - '0';
+			get();
+		}
+		while (c == ' ')
+			get();
+		if (c == '"') {
+			get();
+			while (c != '"' && c != '\n' && c != EOF) {
+				if (i < (int)sizeof(file) - 1)
+					file[i++] = c;
+				get();
+			}
+			file[i] = 0;
+		}
+		line = n;
+		while (c != '\n' && c != EOF)
+			c = getchar();
+		return;
+	}
+	while (c != '\n' && c != EOF)
+		get();
+}
+
+static int isletter(int k)
+{
+	return (k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z') || k == '_';
+}
+
+static int digit(int k)
+{
+	if (k >= '0' && k <= '9')
+		return k - '0';
+	if (k >= 'a' && k <= 'f')
+		return k - 'a' + 10;
+	if (k >= 'A' && k <= 'F')
+		return k - 'A' + 10;
+	return 99;
+}
+
+/* A character of a string or of a character constant, after the first look at it. */
+static int character(void)
+{
+	int k = c, n;
+
+	get();
+	if (k != '\\')
+		return k;
+	k = c;
+	get();
+	switch (k) {
+	case 'n': return '\n';
+	case 't': return '\t';
+	case 'b': return '\b';
+	case 'r': return '\r';
+	case 'f': return '\f';
+	case 'v': return 013;
+	case 'a': return 07;
+	case 'x':
+		n = 0;
+		while (digit(c) < 16) {
+			n = (n << 4 | digit(c)) & 0377;
+			get();
+		}
+		return n;
+	}
+	if (k < '0' || k > '7')
+		return k;
+	n = k - '0';
+	for (k = 0; k < 2 && c >= '0' && c <= '7'; k++) {
+		n = n * 8 + c - '0';
+		get();
+	}
+	return n & 0377;
+}
+
+/* ---- Numbers ---- */
+
+static int number(void)
+{
+	char s[60];
+	int n = 0, base = 10, real = 0, i, uns = 0, lng = 0, big = 0;
+	u32 v = 0, limit;
+
+	for (;;) {
+		if (n < (int)sizeof(s) - 1)
+			s[n++] = c;
+		i = c;
+		get();
+		if (c == '.')
+			real = 1;
+		else if ((i == 'e' || i == 'E') && !(s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))) {
+			real = 1;
+			if (c != '+' && c != '-' && !(c >= '0' && c <= '9'))
+				break;
+		} else if (!isletter(c) && !(c >= '0' && c <= '9'))
+			break;
+	}
+	s[n] = 0;
+	if (s[0] == '.')
+		real = 1;
+	if (real) {
+		i = s[n - 1];
+		toktype = i == 'f' || i == 'F' ? &tfloat : &tdouble;
+		d_parse(s, tokf);
+		if (toktype == &tfloat)
+			d_round(tokf);
+		return T_FNUM;
+	}
+	i = 0;
+	if (s[0] == '0') {
+		base = 8;
+		if (s[1] == 'x' || s[1] == 'X') {
+			base = 16;
+			i = 2;
+		}
+	}
+	limit = (u32)0xffffffffL / base;
+	for (; digit(s[i]) < base; i++) {
+		if (v > limit)
+			big = 1;
+		v = v * base + digit(s[i]);
+	}
+	for (; s[i]; i++)
+		if (s[i] == 'u' || s[i] == 'U')
+			uns = 1;
+		else if (s[i] == 'l' || s[i] == 'L')
+			lng = 1;
+		else {
+			error("a wrong number: ", s);
+			break;
+		}
+	if (big)
+		error("this number is too large: ", s);
+	if (v & (u32)0x80000000L)
+		toktype = &tulong;
+	else if (lng || v > (u32)0xffffL)
+		toktype = uns ? &tulong : &tlong;
+	else if (v > (u32)0x7fffL)
+		toktype = uns || base != 10 ? &tuint : &tlong;
+	else
+		toktype = uns ? &tuint : &tint;
+	tokval = (i32)v;
+	return T_NUM;
+}
+
+/* ---- Tokens ---- */
+
+static int two(int second, int yes, int no)
+{
+	if (c != second)
+		return no;
+	get();
+	return yes;
+}
+
+static int lex(void)
+{
+	char s[70];
+	int n, k;
+
+	for (;;) {
+		if (c == '\n') {
+			while (c == '\n')
+				get();
+			if (c == '#')
+				directive();
+			continue;
+		}
+		if (c != ' ' && c != '\t' && c != '\f' && c != '\r' && c != 013)
+			break;
+		get();
+	}
+	if (c == EOF)
+		return T_EOF;
+	if (isletter(c)) {
+		n = 0;
+		while (isletter(c) || (c >= '0' && c <= '9')) {
+			if (n < (int)sizeof(s) - 1)
+				s[n++] = c;
+			get();
+		}
+		s[n] = 0;
+		if (s[0] == 'L' && n == 1 && (c == '\'' || c == '"'))
+			error("no wide characters", (char *)0);
+		tokname = intern(s, n);
+		return tokname->word ? tokname->word : T_NAME;
+	}
+	if (c >= '0' && c <= '9')
+		return number();
+	k = c;
+	if (k == '\'') {
+		get();
+		tokval = 0;
+		n = 0;
+		while (c != '\'' && c != '\n' && c != EOF) {
+			k = character();
+			/* one character has a sign, and the first of two is the low byte */
+			if (n == 0)
+				tokval = k & 0200 ? k - 0400 : k;
+			else
+				tokval = (i16)((tokval & 0377) | k << 8);
+			n++;
+		}
+		if (n == 0 || n > 2 || c != '\'')
+			error("a wrong character constant", (char *)0);
+		get();
+		toktype = &tint;
+		return T_NUM;
+	}
+	if (k == '"') {
+		n = 0;
+		for (;;) {
+			get();
+			while (c != '"') {
+				if (c == '\n' || c == EOF)
+					fatal("a string without an end");
+				k = character();
+				if (n < STRMAX - 1)
+					strbuf[n++] = k;
+				else
+					fatal("a string is too long");
+			}
+			get();
+			while (c == ' ' || c == '\t' || c == '\n') {
+				k = c;
+				get();
+				if (k == '\n' && c == '#')
+					directive();
+			}
+			if (c != '"')
+				break;
+		}
+		strbuf[n] = 0;
+		tokstr = strbuf;
+		toklen = n + 1;
+		return T_STR;
+	}
+	get();
+	switch (k) {
+	case '.':
+		if (c >= '0' && c <= '9') {
+			/* give the point back: number() starts with it */
+			ungetc(c, stdin);
+			c = '.';
+			return number();
+		}
+		if (c == '.') {
+			get();
+			if (c != '.')
+				error("a wrong token", (char *)0);
+			get();
+			return T_DOTS;
+		}
+		return '.';
+	case '+':
+		return c == '+' ? two('+', T_INC, 0) : two('=', T_ADDA, '+');
+	case '-':
+		if (c == '>')
+			return two('>', T_ARROW, 0);
+		return c == '-' ? two('-', T_DEC, 0) : two('=', T_SUBA, '-');
+	case '*': return two('=', T_MULA, '*');
+	case '%': return two('=', T_REMA, '%');
+	case '^': return two('=', T_XORA, '^');
+	case '=': return two('=', T_EQ, '=');
+	case '!': return two('=', T_NE, '!');
+	case '&': return c == '&' ? two('&', T_ANDAND, 0) : two('=', T_ANDA, '&');
+	case '|': return c == '|' ? two('|', T_OROR, 0) : two('=', T_ORA, '|');
+	case '<':
+		if (c == '<') {
+			get();
+			return two('=', T_SHLA, T_SHL);
+		}
+		return two('=', T_LE, '<');
+	case '>':
+		if (c == '>') {
+			get();
+			return two('=', T_SHRA, T_SHR);
+		}
+		return two('=', T_GE, '>');
+	case '/':
+		if (c == '/') {
+			while (c != '\n' && c != EOF)
+				get();
+			return lex();
+		}
+		if (c == '*') {
+			get();
+			for (k = 0; c != EOF && !(k == '*' && c == '/'); get())
+				k = c;
+			get();
+			return lex();
+		}
+		return two('=', T_DIVA, '/');
+	case '(': case ')': case '{': case '}': case '[': case ']': case ';': case ':': case ',': case '?': case '~':
+		return k;
+	}
+	s[0] = k;
+	s[1] = 0;
+	error("a wrong character: ", s);
+	return lex();
+}
+
+void next(void)
+{
+	if (peeked) {
+		peeked = 0;
+		tok = ahead.tok;
+		tokname = ahead.name;
+		tokval = ahead.val;
+		toktype = ahead.type;
+		return;
+	}
+	tok = lex();
+}
+
+/* The token after this one. This one must be a name or one character. */
+int peek(void)
+{
+	struct name *n = tokname;
+	int t = tok;
+
+	if (!peeked) {
+		ahead.tok = lex();
+		ahead.name = tokname;
+		ahead.val = tokval;
+		ahead.type = toktype;
+		peeked = 1;
+		tokname = n;
+		tok = t;
+	}
+	return ahead.tok;
+}
+
+struct name *peekname(void)
+{
+	return ahead.name;
+}
+
+static char *spell(int t)
+{
+	static char s[4];
+
+	if (t >= T_AUTO)
+		return words[t - T_AUTO];
+	if (t >= 256)
+		return t == T_EOF ? "the end of the file" : t == T_NAME ? "a name" : "another token";
+	s[0] = '\'';
+	s[1] = t;
+	s[2] = '\'';
+	return s;
+}
+
+void need(int t)
+{
+	if (tok == t) {
+		next();
+		return;
+	}
+	error("before this place, it needs ", spell(t));
+	/* go on at a place at which a statement can end */
+	while (tok != T_EOF && tok != ';' && tok != '}' && tok != t)
+		next();
+	if (tok == t)
+		next();
+}
+
+int accept(int t)
+{
+	if (tok != t)
+		return 0;
+	next();
+	return 1;
+}

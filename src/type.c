@@ -1,0 +1,166 @@
+/* The types, and the names in the blocks. */
+#include "k1.h"
+
+struct type tchar = {K_CHAR}, tuchar = {K_UCHAR}, tshort = {K_SHORT}, tushort = {K_USHORT}, tint = {K_INT}, tuint = {K_UINT},
+	tlong = {K_LONG}, tulong = {K_ULONG}, tfloat = {K_FLOAT}, tdouble = {K_DOUBLE}, tvoid = {K_VOID};
+struct type *basic[] = {
+	&tchar, &tuchar, &tshort, &tushort, &tint, &tuint, &tlong, &tulong, &tfloat, &tdouble, &tvoid
+};
+static char sizes[] = {1, 1, 2, 2, 2, 2, 4, 4, 4, 8, 1, 2};
+
+struct type *newtype(int k, struct type *to)
+{
+	struct type *t = (struct type *)alloc((int)sizeof(struct type));
+
+	t->k = k;
+	t->to = to;
+	return t;
+}
+
+/* A type has only one pointer type, except for those with a const or volatile of their own. */
+struct type *ptrto(struct type *t)
+{
+	int keep = inblock;
+
+	if (t->ptr == 0) {
+		/* t can live longer than this function */
+		inblock = 0;
+		t->ptr = newtype(K_PTR, t);
+		inblock = keep;
+	}
+	return t->ptr;
+}
+
+/* The type without const and volatile. */
+struct type *plain(struct type *t)
+{
+	struct type *u;
+
+	if ((t->q & (Q_CONST | Q_VOLATILE)) == 0)
+		return t;
+	if (t->k <= K_VOID)
+		return basic[t->k];
+	u = newtype(t->k, t->to);
+	*u = *t;
+	u->ptr = 0;
+	u->q &= ~(Q_CONST | Q_VOLATILE);
+	return u;
+}
+
+u16 size(struct type *t)
+{
+	switch (t->k) {
+	case K_ARRAY:
+		return t->n * size(t->to);
+	case K_FUNC:
+		return 1;
+	case K_STRUCT:
+		if ((t->mem->flags & F_DEFINED) == 0)
+			error("the contents of this structure are not known", (char *)0);
+		return t->mem->off;
+	}
+	return sizes[t->k];
+}
+
+int align(struct type *t)
+{
+	while (t->k == K_ARRAY)
+		t = t->to;
+	return t->k <= K_UCHAR ? 1 : 2;
+}
+
+/* If two types are the same, without a look at the const and volatile of the outer one. */
+int same(struct type *a, struct type *b)
+{
+	struct param *p, *q;
+
+	if (a == b)
+		return 1;
+	if (a->k != b->k)
+		return 0;
+	switch (a->k) {
+	case K_PTR:
+		return same(a->to, b->to);
+	case K_ARRAY:
+		return (a->n == b->n || a->n == 0 || b->n == 0) && same(a->to, b->to);
+	case K_STRUCT:
+		return a->mem == b->mem;
+	case K_FUNC:
+		if (!same(a->to, b->to))
+			return 0;
+		if ((a->q | b->q) & Q_OLD)
+			return 1;
+		for (p = a->arg, q = b->arg; p && q; p = p->next, q = q->next)
+			if (!same(p->type, q->type))
+				return 0;
+		return p == q;
+	}
+	return 1;
+}
+
+int letter(struct type *t)
+{
+	return t->k <= K_PTR ? "buwwwwllfd?w"[t->k] : 'm';
+}
+
+int class(struct type *t)
+{
+	return t->k <= K_PTR ? "wwwwwwllddvw"[t->k] : t->k == K_STRUCT ? 'm' : 'w';
+}
+
+/* ---- The blocks ---- */
+
+int level;
+static struct sym *block;	/* the names of this block */
+static struct sym *blocks[40];
+
+void enter(void)
+{
+	if (level >= 39)
+		fatal("too many blocks");
+	blocks[level++] = block;
+	block = 0;
+}
+
+void leave(void)
+{
+	for (; block; block = block->next)
+		if (block->sc == C_TAG)
+			block->name->tag = block->outer;
+		else
+			block->name->sym = block->outer;
+	block = blocks[--level];
+}
+
+struct sym *filenames(void)
+{
+	return block;
+}
+
+struct sym *newsym(struct name *n, struct type *t, int sc)
+{
+	struct sym *s = (struct sym *)alloc((int)sizeof(struct sym));
+
+	s->name = n;
+	s->type = t;
+	s->sc = sc;
+	s->level = level;
+	return s;
+}
+
+/* Puts a name into this block. C_TAG has names of its own. */
+struct sym *declare(struct name *n, struct type *t, int sc)
+{
+	struct sym *s = newsym(n, t, sc);
+
+	if (sc == C_TAG) {
+		s->outer = n->tag;
+		n->tag = s;
+	} else {
+		s->outer = n->sym;
+		n->sym = s;
+	}
+	s->next = block;
+	block = s;
+	return s;
+}
