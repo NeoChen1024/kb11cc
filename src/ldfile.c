@@ -261,6 +261,53 @@ i32 irplace(i32 at, i32 size, i32 *len)		/* header() has read the object */
 /* The places of libraries. On another computer, those of 2.11BSD are in KB11_ROOT. */
 static char *places[] = {"/lib", "/usr/lib", "/usr/local/lib"};
 
+/* ---- The table of contents of a library ---- */
+
+static i32 entry, entries, entrynames;
+i32 entryplace;
+
+void startcontents(void)
+{
+	member((i32)8);
+	entry = 8 + inside;
+	inseek(&in[TABLE], entry);
+	entries = inlong(&in[TABLE]);
+	entry += 4;
+	entrynames = entry + entries + 4;
+	entries /= 8;
+}
+
+/* The next symbol that is not of the member at `done`; its own member is at entryplace. The result is 0 at the end. */
+int nextentry(char *name, i32 done)
+{
+	i32 at;
+
+	for (; entries; entries--, entry += 8) {
+		/* a user of the table can need the buffers too */
+		inseek(&in[TABLE], entry);
+		at = inlong(&in[TABLE]);
+		entryplace = inlong(&in[TABLE]);
+		if (entryplace == done && done)
+			continue;
+		inname(&in[TABNAMES], entrynames + at, name);
+		entries--;
+		entry += 8;
+		return 1;
+	}
+	return 0;
+}
+
+/* ---- Names ---- */
+
+int hash(char *s)
+{
+	unsigned h = 0;
+
+	while (*s)
+		h = h * 5 + *s++;
+	return (h ^ h >> 7) & 511;
+}
+
 void adddir(char *s)
 {
 	if (ndirs == MAXDIR)

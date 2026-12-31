@@ -281,21 +281,20 @@ static char **options(int *argc, char **argv)
 	return new;
 }
 
-int main(int argc, char **argv)
-{
-	int i, k, n = 0, nd = 0, no = 0, last = 0, sources = 0, linked = 0;
-	char *output = 0, *s, *base;
+static int nfiles, ndefs, nobjects, sources;	/* files: also the options of the linker, in their order */
+static int linked;		/* the objects of the link */
+static int last;		/* the letter of the option for the last pass, or 0: a program */
+static char *output;
 
-	/* in the place of the compiler of 2.11BSD */
-	s = strrchr(argv[0], '/');
-	old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
-	argv = options(&argc, argv);
-	if (argc > MAXARG)
-		fatal("too many arguments", "");
+static void arguments(int argc, char **argv)
+{
+	int i;
+	char *s;
+
 	for (i = 1; i < argc; i++) {
 		s = argv[i];
 		if (*s != '-') {
-			files[n++] = s;
+			files[nfiles++] = s;
 			if (kind(s) == 'c' || kind(s) == 's')
 				sources++;
 			continue;
@@ -319,7 +318,7 @@ int main(int argc, char **argv)
 			if (strcmp(s, "-trad") == 0)
 				old = 1;
 			else
-				files[n++] = s;
+				files[nfiles++] = s;
 			break;
 		case 'M': case 'P':		/* as cc: -P writes x.i without the lines with # */
 			last = s[1] == 'M' ? 'E' : 'P';
@@ -331,7 +330,7 @@ int main(int argc, char **argv)
 					fatal("a text is missing behind ", s);
 				s = join(s, argv[i]);
 			}
-			defs[nd++] = s;
+			defs[ndefs++] = s;
 			break;
 		case 'B':
 			passes = s + 2;
@@ -363,22 +362,69 @@ int main(int argc, char **argv)
 			if (strcmp(s, "-size") == 0)
 				tight = 1;
 			else
-				files[n++] = s;
+				files[nfiles++] = s;
 			break;
 		case 'l':
 			if (strcmp(s, "-lto") == 0)
 				second = 1;
 			else
-				files[n++] = s;
+				files[nfiles++] = s;
 			break;
 		default:
-			files[n++] = s;	/* for ld, in its order */
+			files[nfiles++] = s;	/* for ld, in its order */
 		}
 	}
-	if (n == 0)
+	if (nfiles == 0)
 		fatal("no file", "");
 	if (last && last != 'E' && last != 'P' && output && sources > 1)
 		fatal("-o with more than one file", "");
+}
+
+/* The objects to a program. */
+static void link_(void)
+{
+	int i;
+	char *s;
+
+	nargs = 0;
+	if (tight)
+		setenv("KLDSIZE", "1", 1);	/* see ldlto.c. -s is an option of ld */
+	add(join(passes, "kld"));
+	add("-X");
+	s = profile == 2 ? GCRT0 : profile ? MCRT0 : CRT0;
+#ifndef pdp11
+	if (getenv("KB11_ROOT") == 0)
+		fatal("KB11_ROOT is not set: there are no libraries", "");
+	s = join(getenv("KB11_ROOT"), s);
+#endif
+	add(s);
+	if (output) {
+		add("-o");
+		add(output);
+	}
+	for (i = 0; i < nobjects; i++)
+		add(objects[i]);
+	add(profile ? LIBCP : LIBC);
+	if (run((char *)0, (char *)0))
+		failed = 1;
+	else if (sources == 1 && linked == 1)	/* as cc: a program of one file */
+		for (i = 0; i < nobjects; i++)
+			if (*objects[i] != '-' && kind(objects[i]) == 'o')
+				unlink(objects[i]);
+}
+
+int main(int argc, char **argv)
+{
+	int i, k;
+	char *s, *base;
+
+	/* in the place of the compiler of 2.11BSD */
+	s = strrchr(argv[0], '/');
+	old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
+	argv = options(&argc, argv);
+	if (argc > MAXARG)
+		fatal("too many arguments", "");
+	arguments(argc, argv);
 	base = "/tmp/";
 #ifndef pdp11
 	base = "";
@@ -387,7 +433,7 @@ int main(int argc, char **argv)
 		sprintf(temp[i], "%skc%d.%c", base, getpid(), "i12s"[i]);
 	signal(SIGINT, stop);
 	signal(SIGTERM, stop);
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < nfiles; i++) {
 		s = files[i];
 		if (*s != '-' && (kind(s) == 'c' || kind(s) == 's')) {
 			if (sources > 1 && last != 'E') {
@@ -400,41 +446,16 @@ int main(int argc, char **argv)
 		}
 		if (*s != '-' && kind(s) == 'o') {
 			/* as cc: an object is there only one time */
-			for (k = 0; k < no && strcmp(objects[k], s); k++)
+			for (k = 0; k < nobjects && strcmp(objects[k], s); k++)
 				;
-			if (k < no)
+			if (k < nobjects)
 				continue;
 			linked++;
 		}
-		objects[no++] = s;
+		objects[nobjects++] = s;
 	}
-	if (last == 0 && !failed) {
-		nargs = 0;
-		if (tight)
-			setenv("KLDSIZE", "1", 1);	/* see ldlto.c. -s is an option of ld */
-		add(join(passes, "kld"));
-		add("-X");
-		s = profile == 2 ? GCRT0 : profile ? MCRT0 : CRT0;
-#ifndef pdp11
-		if (getenv("KB11_ROOT") == 0)
-			fatal("KB11_ROOT is not set: there are no libraries", "");
-		s = join(getenv("KB11_ROOT"), s);
-#endif
-		add(s);
-		if (output) {
-			add("-o");
-			add(output);
-		}
-		for (i = 0; i < no; i++)
-			add(objects[i]);
-		add(profile ? LIBCP : LIBC);
-		if (run((char *)0, (char *)0))
-			failed = 1;
-		else if (sources == 1 && linked == 1)	/* as cc: a program of one file */
-			for (i = 0; i < no; i++)
-				if (*objects[i] != '-' && kind(objects[i]) == 'o')
-					unlink(objects[i]);
-	}
+	if (last == 0 && !failed)
+		link_();
 	clean();
 	return failed;
 }

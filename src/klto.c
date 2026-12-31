@@ -17,7 +17,6 @@
 #define MAXNONE 1200		/* objects without one */
 #define NONE 8192		/* the number of the first of them */
 #define MAXREF 1200
-#define MAXUNIT 60
 #define FULL 14000		/* bytes of a unit */
 
 static char *files[MAXFILE];
@@ -108,15 +107,6 @@ static char *keep(char *s)
 }
 
 /* ---- The table ---- */
-
-static int hash(char *s)
-{
-	unsigned h = 0;
-
-	while (*s)
-		h = h * 5 + *s++;
-	return (h ^ h >> 7) & 511;
-}
 
 /* The object with this name that all files see (m = -1), or that of the module if it has its own one; or 0. */
 static int known(char *s, int m)
@@ -481,7 +471,6 @@ static int missing(char *symbol)
 	return n && (def[n].flags & (NEEDED | DEFINED)) == NEEDED ? n : 0;
 }
 
-#define PRINTING 128		/* in the plan: no unit has to ask for the functions that write floating point */
 static int printing;
 
 /* The member of a library at this place, which has the symbol n, and what it needs. */
@@ -520,8 +509,7 @@ static void addmember(i32 at, int l, int n)
 static int search(int l)
 {
 	char name[MAXNAME + 2];
-	struct in *f = &in[TABLE];
-	i32 n, table, text, at, done = 0;
+	i32 at = 0;
 	int k, some = 0;
 
 	/* printf() can only write floating point if a program needs this symbol. k3 makes it a part of each unit with floating point */
@@ -544,24 +532,13 @@ static int search(int l)
 		closefile();
 		return some;
 	}
-	table = 8 + inside;
-	inseek(f, table);
-	n = inlong(f);
-	table += 4;
-	text = table + n + 4;
-	for (n /= 8; n; n--, table += 8) {
-		inseek(f, table);
-		at = inlong(f);
-		if (inlong(f) == done && done)
-			continue;
-		inname(&in[TABNAMES], text + at, name);
+	startcontents();
+	while (nextentry(name, at)) {
 		k = missing(name);
-		if (k == 0)
-			continue;
-		inseek(f, table + 4);
-		done = inlong(f);
-		addmember(done, l, k);
-		some = 1;
+		if (k) {
+			addmember(at = entryplace, l, k);
+			some = 1;
+		}
 	}
 	closefile();
 	return some;
@@ -883,40 +860,34 @@ static void writeone(int n)
 			copyitem(c);
 }
 
-int main(int argc, char **argv)
+/* The files of the link, with the flags of the symbols that its options need. The result is the number of overlays. */
+static int arguments(int argc, char **argv)
 {
-	char *s, *prefix = argv[1], name[40];
+	char *s;
 	int i, k, n, ov = 0, last = 0, lib;
-	static char buffer[512];
 
-	filename = 0;
-	for (i = 2; i < argc; i++)
+	for (i = 0; i < argc; i++)
 		if (argv[i][0] == '-' && argv[i][1] == 'L')
 			adddir(argv[i] + 2);
 	defaultdirs();
-	for (i = 2; i < argc; i++) {
+	for (i = 0; i < argc; i++) {
 		s = argv[i];
 		lib = 0;
 		if (*s == '-') {
-			while (*++s) {
-				if (*s == 'o' || *s == 'D')
-					i++;
-				else if (*s == 'u' || *s == 'e') {
-					if (++i >= argc)
-						break;
-					strncpy(cur.name, argv[i], MAXNAME);
-					n = look(ofsymbol(cur.name), -1);
-					def[n].flags |= NEEDED | NATIVE;
-				} else if (*s == 'Z')
-					ov = ++last;
-				else if (*s == 'Y')
-					ov = 0;
-				else if (*s == 'L')
-					break;
-				else if (*s == 'l') {
+			while (*++s && *s != 'L') {
+				if (*s == 'l') {
 					*--s = '-';
 					lib = 1;
 					break;
+				}
+				if (*s == 'Z')
+					ov = ++last;
+				else if (*s == 'Y')
+					ov = 0;
+				else if (HASTEXT(*s) && ++i < argc && (*s == 'u' || *s == 'e')) {
+					strncpy(cur.name, argv[i], MAXNAME);
+					n = look(ofsymbol(cur.name), -1);
+					def[n].flags |= NEEDED | NATIVE;
 				}
 			}
 			if (!lib)
@@ -940,6 +911,40 @@ int main(int argc, char **argv)
 		}
 		closefile();
 	}
+	return last;
+}
+
+/* A file for each unit, and the last one with one byte for each of them. */
+static void writefiles(char *prefix)
+{
+	static char buffer[512], name[40];
+	int k;
+
+	for (unit = 0; unit <= nunits; unit++) {
+		sprintf(name, unit < nunits ? "%s%d" : "%sp", prefix, unit);
+		xout = fopen(name, "w");
+		if (xout == 0)
+			fatal("cannot write the files");
+		setvbuf(xout, buffer, _IOFBF, sizeof buffer);
+		if (unit < nunits) {
+			for (k = 0; k < norder; k++)
+				if (unitof((int)order[k]) == unit)
+					writeone((int)order[k]);
+		} else
+			for (k = 0; k < nunits; k++)
+				putop((int)unitov[k] | printing);
+		if (fflush(xout) != 0 || ferror(xout))
+			fatal("cannot write the files");
+		fclose(xout);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	int i, k, n, withov;
+
+	filename = 0;
+	withov = arguments(argc - 2, argv + 2);
 	/* first all files, and then once more from the start, so that each function comes behind those that it calls */
 	do {
 		visitall();
@@ -958,28 +963,11 @@ int main(int argc, char **argv)
 		unit = unitof((int)order[k]);
 		names_((int)order[k], across, (void (*)())0);
 	}
-	if (last)
+	if (withov)
 		overlays();
 	registers();
 	onname = rename_;
 	onasm = 0;
-	/* the last file has one byte for each unit */
-	for (unit = 0; unit <= nunits; unit++) {
-		sprintf(name, unit < nunits ? "%s%d" : "%sp", prefix, unit);
-		xout = fopen(name, "w");
-		if (xout == 0)
-			fatal("cannot write the files");
-		setvbuf(xout, buffer, _IOFBF, sizeof buffer);
-		if (unit < nunits) {
-			for (k = 0; k < norder; k++)
-				if (unitof((int)order[k]) == unit)
-					writeone((int)order[k]);
-		} else
-			for (k = 0; k < nunits; k++)
-				putop((int)unitov[k] | printing);
-		if (fflush(xout) != 0 || ferror(xout))
-			fatal("cannot write the files");
-		fclose(xout);
-	}
+	writefiles(argv[1]);
 	return 0;
 }

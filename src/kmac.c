@@ -1118,6 +1118,32 @@ static u8 *keep(u8 **start, u8 *p)
 	return p;
 }
 
+/* The macro m from s to p, and the text from *start on is not written yet. The result is the place behind the call. */
+static u8 *usemacro(struct macro *m, u8 **start, u8 *s, u8 *p)
+{
+	ip = p;
+	if (m->flags & FUNCTION) {
+		if (*p == '(')
+			ip++;
+		else {
+			emit(*start, (int)(s - *start));
+			*start = s;
+			if (!paren(start))
+				return ip;
+			s = *start;
+		}
+	}
+	emit(*start, (int)(s - *start));
+	emitedge();
+	if (m->flags & PLAIN && !(m->flags & FUNCTION)) {
+		s = bodyof(m);
+		emit(s, (int)strlen((char *)s));
+		emitedge();
+	} else
+		expand(m);
+	return *start = ip;
+}
+
 /*
  * The text up to the end of a source with `stop`, or up to the end of all files. `start` is the start of the text that is not in the
  * output yet.
@@ -1127,7 +1153,7 @@ void scan(void)
 	register u8 *p;
 	register unsigned h;
 	register int c;
-	u8 *start, *s, *e;
+	u8 *start, *s;
 	struct macro *m;
 
 	if (src->isfile && !newline())
@@ -1169,29 +1195,7 @@ void scan(void)
 					p = kept(s, p);
 				continue;
 			}
-			ip = p;
-			if (m->flags & FUNCTION) {
-				if (*p == '(')
-					ip++;
-				else {
-					emit(start, (int)(s - start));
-					start = s;
-					if (!paren(&start)) {
-						p = ip;
-						continue;
-					}
-					s = start;
-				}
-			}
-			emit(start, (int)(s - start));
-			emitedge();
-			if (m->flags & PLAIN && !(m->flags & FUNCTION)) {
-				e = bodyof(m);
-				emit(e, (int)strlen((char *)e));
-				emitedge();
-			} else
-				expand(m);
-			p = start = ip;
+			p = usemacro(m, &start, s, p);
 			continue;
 		case C_DIGIT:
 			p = number(p - 1);

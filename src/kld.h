@@ -71,10 +71,20 @@ extern struct header head;
 extern char membername[256];
 extern i32 inside;			/* the length of the header of the member */
 extern char *filename;
+void startcontents(void);		/* the symbols in its table of contents */
+int nextentry(char *name, i32 done);
+extern i32 entryplace;
+int hash(char *s);			/* of a name, below 512 */
+#define HASTEXT(c) ((c) == 'o' || (c) == 'u' || (c) == 'e' || (c) == 'D')	/* the next argument belongs to this option */
 #define MAXDIR 25
 extern char *dirs[MAXDIR];
 extern int ndirs;
 void adddir(char *s);
+
+/* ---- klto and ldlto.c ---- */
+
+#define MAXUNIT 60
+#define PRINTING 128		/* in the byte of a unit: no unit has to ask for the functions that write floating point */
 
 /* ---- The symbols ---- */
 

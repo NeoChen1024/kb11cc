@@ -83,15 +83,6 @@ static u16 add(u16 a, u16 b, char *text)
 
 /* ---- Symbols ---- */
 
-static int hash(char *s)
-{
-	unsigned h = 0;
-
-	while (*s)
-		h = h * 5 + *s++;
-	return (h ^ h >> 7) & 511;
-}
-
 int find(char *name)
 {
 	int n;
@@ -216,30 +207,15 @@ static int scanmember(i32 at)
 /* One time through the table of contents. The result is 1 if the program got a member, because this one can need others. */
 static int scantable(void)
 {
-	struct in *s = &in[TABLE];
 	char name[MAXNAME + 1];
-	i32 n, table, text, at, place = 0;
+	i32 place = 0;
 	int k, before = nmembers;
 
-	member((i32)8);
-	table = 8 + inside;
-	inseek(s, table);
-	n = inlong(s);
-	table += 4;
-	text = table + n + 4;
-	for (n /= 8; n; n--, table += 8) {
-		/* scan() needs the buffers too */
-		inseek(s, table);
-		at = inlong(s);
-		if (place == inlong(s) && place)
-			continue;
-		inname(&in[TABNAMES], text + at, name);
+	startcontents();
+	while (nextentry(name, place)) {
 		k = find(name);
-		if (k < 0 || sym[k].type != EXT + UNDEF)
-			continue;
-		inseek(s, table + 4);
-		place = inlong(s);
-		scanmember(place);
+		if (k >= 0 && sym[k].type == EXT + UNDEF)
+			scanmember(place = entryplace);
 	}
 	return nmembers != before;
 }
@@ -515,6 +491,22 @@ static void newoverlay(void)
 	within = 1;
 }
 
+/* The second forms of all files go behind the output. */
+static void allforms(char **p)
+{
+	char *s;
+
+	while ((s = *p++) != 0)
+		if (*s != '-') {
+			openfile(s, 2);
+			copyforms((i32)0);
+			closefile();
+		} else
+			while (*++s && *s != 'L')
+				if (HASTEXT(*s))
+					p++;
+}
+
 /* All arguments, for one of the passes. */
 static void arguments(char **p, int pass)
 {
@@ -529,18 +521,11 @@ static void arguments(char **p, int pass)
 		if (*s != '-') {
 			if (pass == 1)
 				first(s, 1);
-			else if (pass == 2)
+			else
 				second(s);
-			else {
-				openfile(s, 2);
-				copyforms((i32)0);
-				closefile();
-			}
 			continue;
 		}
 		while (*++s) {
-			if (pass == 3 && (*s == 'l' || *s == 'Y' || *s == 'Z'))
-				goto next;
 			switch (*s) {
 			case 'L':
 				goto next;
@@ -668,7 +653,7 @@ int main(int argc, char **argv)
 			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
 	outend(&h, noverlays ? ovhead : (u16 *)0);
 	if (keep && forms && !sflag)
-		arguments(argv + 1, 3);
+		allforms(argv + 1);
 	if (strcmp(output, "l.out") == 0) {
 		if (rename("l.out", "a.out") < 0)
 			error(FATAL, "cannot move l.out to a.out");

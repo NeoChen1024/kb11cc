@@ -6,6 +6,7 @@
 /* mem.c: memory that release() gives back */
 extern char *pass;		/* the name for messages */
 char *alloc(int n);
+char *table(int n, int size);	/* memory that stays, with n objects of 0 */
 void release(void);
 void fatal(char *s);
 char *symbol(char *s, int n);	/* the name in the assembler */
@@ -119,7 +120,6 @@ int nsucc(int b);
 int succ(int b, int n);
 void findorder(void);		/* order, rpo, pred */
 int poolget(int n);
-char *table(int n, int size);	/* memory that stays */
 int sym(char *s, int n);
 int bytes(int t);
 

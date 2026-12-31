@@ -39,16 +39,6 @@ void giveup(void)
 	longjmp(start, 1);
 }
 
-char *table(int n, int size)
-{
-	char *q = malloc((unsigned)n * size);
-
-	if (q == 0)
-		fatal("no memory");
-	memset(q, 0, n * size);
-	return q;
-}
-
 /*
  * One large piece of memory for tables that only a part of a pass needs. malloc() of 2.11BSD would leave holes between them
  * and the tables that stay.

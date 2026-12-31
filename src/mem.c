@@ -14,6 +14,16 @@ void fatal(char *s)
 	exit(1);
 }
 
+char *table(int n, int size)
+{
+	char *q = malloc((unsigned)n * size);
+
+	if (q == 0)
+		fatal("no memory");
+	memset(q, 0, n * size);
+	return q;
+}
+
 #define CHUNK 500
 #define ALIGN 8			/* of a pointer on each computer */
 struct chunk {

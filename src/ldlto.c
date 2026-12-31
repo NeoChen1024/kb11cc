@@ -180,7 +180,7 @@ static int hasform(char *name)
 	return k;
 }
 
-static u8 overlays[60];		/* of the units; 255: the unit is an argument already */
+static u8 overlays[MAXUNIT];		/* of the units; 255: the unit is an argument already */
 
 /* The new objects for an overlay, behind the first n arguments. */
 static int put(char **args, int n, int ov)
@@ -217,7 +217,7 @@ char **lto(int argc, char **argv)
 				return argv;
 			else if (*s == 'Z')
 				tight = 1;	/* an overlay has only 8 KiB, and the base has little room too */
-			else if (*s == 'o' || *s == 'u' || *s == 'e' || *s == 'D')
+			else if (HASTEXT(*s))
 				i++;
 	}
 	if (!some)
@@ -237,7 +237,7 @@ char **lto(int argc, char **argv)
 	sprintf(prefix, "%skl%d.", TEMP, getpid());
 	signal(SIGINT, stop);
 	signal(SIGTERM, stop);
-	args = (char **)calloc((unsigned)argc + 62, sizeof(char *));
+	args = (char **)calloc((unsigned)argc + MAXUNIT + 2, sizeof(char *));
 	if (args == 0)
 		error(FATAL, "no memory");
 	args[0] = join(passes, "klto");
@@ -259,8 +259,8 @@ char **lto(int argc, char **argv)
 	units = read(f, (char *)overlays, sizeof overlays);
 	close(f);
 	for (k = 0; k < units; k++) {
-		printing |= overlays[k] & 128;		/* see klto.c */
-		overlays[k] &= 127;
+		printing |= overlays[k] & PRINTING;
+		overlays[k] &= ~PRINTING;
 	}
 	for (k = 0; k < units; k++)
 		if (compile(k))
@@ -286,7 +286,7 @@ char **lto(int argc, char **argv)
 				ov = ++last;
 			else if (*s == 'Y')
 				ov = 0;
-			else if (*s == 'o' || *s == 'u' || *s == 'e' || *s == 'D')
+			else if (HASTEXT(*s))
 				args[n++] = argv[++i];
 	}
 	args[n] = 0;

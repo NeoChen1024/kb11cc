@@ -7,7 +7,7 @@
 #include <string.h>
 #include "irin.h"
 
-void fatal(char *s);
+char *table(int n, int size);
 
 void tails(void);
 
@@ -209,16 +209,14 @@ void tails(void)
 	unsigned h;
 
 	if (text == 0) {
-		text = malloc(MAXTEXT);
-		line = (char **)malloc(MAXLINES * sizeof(char *));
-		hash = (u16 *)malloc(MAXLINES * sizeof(u16));
-		target = (small *)malloc(MAXLINES * sizeof(small));
-		jump = (small *)malloc(MAXLINES * sizeof(small));
-		ends = (u16 *)malloc(MAXENDS * sizeof(u16));
-		loops = malloc(MAXENDS);
-		places = (u16 *)malloc(NPLACES * sizeof(u16));
-		if (text == 0 || places == 0 || loops == 0 || line == 0 || hash == 0 || target == 0 || jump == 0 || ends == 0)
-			fatal("no memory");
+		text = table(MAXTEXT, 1);
+		line = (char **)table(MAXLINES, (int)sizeof(char *));
+		hash = (u16 *)table(MAXLINES, 2);
+		target = (small *)table(MAXLINES, (int)sizeof(small));
+		jump = (small *)table(MAXLINES, (int)sizeof(small));
+		ends = (u16 *)table(MAXENDS, 2);
+		loops = table(MAXENDS, 1);
+		places = (u16 *)table(NPLACES, 2);
 	}
 	nlines = nlabels = nends = 0;
 	memset((char *)places, 0, NPLACES * (int)sizeof(u16));

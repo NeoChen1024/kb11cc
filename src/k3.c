@@ -12,6 +12,7 @@ void fatal(char *s);
 char *symbol(char *s, int n);
 extern int profile;
 void tails(void);		/* tails.c */
+char *table(int n, int size);
 extern char ownframe[], mcount1[], mcount2[];
 
 char *pass = "k3";
@@ -858,13 +859,11 @@ static void function(char *name)
 		}
 		release();
 	}
-	places = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
-	last = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
-	types = (char *)calloc((unsigned)nvalues + 1, 1);
-	fixed = (char *)calloc((unsigned)nvalues + 1, 1);
-	defblock = (i16 *)calloc((unsigned)nvalues + 1, sizeof(i16));
-	if (places == 0 || last == 0 || types == 0 || fixed == 0 || defblock == 0)
-		fatal("no memory");
+	places = (i16 *)table(nvalues + 1, 2);
+	last = (i16 *)table(nvalues + 1, 2);
+	types = table(nvalues + 1, 1);
+	fixed = table(nvalues + 1, 1);
+	defblock = (i16 *)table(nvalues + 1, 2);
 	goback(start);
 	block = 1;
 	for (n = 1; (i = nextins()) != 0; n++) {

@@ -386,6 +386,41 @@ static i32 character(void)	/* behind the ' */
 	return n < 256 && n > 127 ? n - 256 : n;
 }
 
+/* Behind `__has_include`. A function of its own, because primary() calls itself and these names need much of the stack. */
+static int hasinclude(void)
+{
+	char name[250], path[256];
+	int c, fd, k;
+
+	e_++;
+	c = peek_();
+	if (c == '<' || c == '"') {
+		name[0] = *e_++;
+		c = c == '<' ? '>' : c;
+		for (k = 1; *e_ && *e_ != c && k < 249; e_++)
+			if (*e_ != EDGE && *e_ != PAINT)
+				name[k++] = *e_;
+		name[k] = 0;
+	} else
+		c = 0;
+	if (*e_ != c || peek_() == 0) {
+		complain("#if: __has_include needs the name of a file", (char *)0);
+		*e_ = 0;
+		return 0;
+	}
+	e_++;
+	if (peek_() != ')') {
+		complain("#if: a ) is missing", (char *)0);
+		*e_ = 0;
+		return 0;
+	}
+	e_++;
+	fd = search(name, path, &k);
+	if (fd >= 0)
+		close(fd);
+	return fd >= 0;
+}
+
 static void primary(struct number *r)
 {
 	int c = peek_(), base, k;
@@ -455,36 +490,7 @@ static void primary(struct number *r)
 			if (c && peek_() == ')')
 				e_++;
 		} else if (e_ - s == 13 && strncmp((char *)s, "__has_include", 13) == 0 && peek_() == '(') {
-			char name[250], path[256];
-			int fd;
-
-			e_++;
-			c = peek_();
-			if (c == '<' || c == '"') {
-				name[0] = *e_++;
-				c = c == '<' ? '>' : c;
-				for (k = 1; *e_ && *e_ != c && k < 249; e_++)
-					if (*e_ != EDGE && *e_ != PAINT)
-						name[k++] = *e_;
-				name[k] = 0;
-			} else
-				c = 0;
-			if (*e_ != c || peek_() == 0) {
-				complain("#if: __has_include needs the name of a file", (char *)0);
-				*e_ = 0;
-				return;
-			}
-			e_++;
-			if (peek_() != ')') {
-				complain("#if: a ) is missing", (char *)0);
-				*e_ = 0;
-				return;
-			}
-			e_++;
-			fd = search(name, path, &k);
-			if (fd >= 0)
-				close(fd);
-			r->n = fd >= 0;
+			r->n = hasinclude();
 		}
 	} else
 		complain("#if: wrong expression", (char *)0);
@@ -973,16 +979,16 @@ static void usage(void)
 #define MAXEARLY 10
 static char *early[MAXEARLY];	/* the files of -i */
 static int nearly;
+#define MAXPATH 256
 
-int main(int argc, char **argv)
+static char *names[2] = { "-", "-" };
+
+static void arguments(int argc, char **argv)
 {
-	int i, k, n = 0, fd, system;
-	char *s, *names[2], *t, path[256];
+	int i, k, n = 0;
+	char *s, *t;
 	static char *first[] = { "pdp11", "unix", "BSD2_11", "__pdp11__", "__BSD2_11__" };
 
-	names[0] = names[1] = "-";
-	characters();
-	room(1);
 	/* first the directories, because -i needs them, and the old rules, because -D needs them */
 	for (k = 0; k < 3; k++) {
 		if (k == 2) {
@@ -1021,7 +1027,7 @@ int main(int argc, char **argv)
 					else if (*s == 'U' && k == 2)
 						undefine((u8 *)t, (int)strlen(t));
 					else if (*s == 'i' && k == 2) {
-						if (nearly == MAXEARLY || strlen(t) > sizeof path - 2)
+						if (nearly == MAXEARLY || strlen(t) > MAXPATH - 2)
 							usage();
 						early[nearly++] = t;
 					}
@@ -1053,6 +1059,16 @@ int main(int argc, char **argv)
 #ifdef pdp11
 	adddir("/usr/include");
 #endif
+}
+
+int main(int argc, char **argv)
+{
+	int fd, system;
+	char *s, *t, path[MAXPATH];
+
+	characters();
+	room(1);
+	arguments(argc, argv);
 	if (strcmp(names[0], "-") == 0) {
 		fd = 0;
 		names[0] = "";
