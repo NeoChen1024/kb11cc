@@ -25,8 +25,8 @@ different optimizations, and each one needs a measurement on real programs.
 2. **Passes with files between them:** the front end (`k1`), the optimizer (`k2`), the code generator (`k4`), and a simple
    code generator (`k3`). Each one works on one function at a time. The files are binary, and a tool
    prints them as text ([`ir.md`](ir.md)).
-3. **`cpp` and `as` are those of the system.** The linker is an own one, `kld` ([`linker.md`](linker.md)). With the same
-   objects, it writes the same program as `ld`.
+3. **`as` is that of the system.** The preprocessor `kcpp` ([`preprocessor.md`](preprocessor.md)) and the linker `kld`
+   ([`linker.md`](linker.md)) are own ones. With the same objects, `kld` writes the same program as `ld`.
 4. **The ABI is that of `cc`** ("The ABI"), so that objects, libraries, overlays and debuggers work together.
 5. **The option `-priv` gives a part of the ABI up** ("Functions without a frame").
 6. **The language is C89,** with definitions in the old style, and from C99: comments with `//`, declarations between
@@ -124,6 +124,7 @@ A loop gets a second copy of its test before the loop only if the test is small.
 | File | Contents |
 |---|---|
 | `src/kb11cc.c` | The command. On another computer it runs `as` with `KB11_EXEC` |
+| `src/kcpp.h`, `kcpp.c`, `kmac.c` | The preprocessor: the files with the lines that start with `#`, and the text with the macros |
 | `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
 | `src/dfloat.c` | Numbers in the D format for the front end |
 | `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | The files between the passes: the writer, the reader, and the tool that prints them |
@@ -133,7 +134,7 @@ A loop gets a second copy of its test before the loop only if the test is small.
 | `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
 | `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | The linker: the options with the first pass and the addresses, the files that it reads, and the second pass with the output |
 | `klto.c`, `ldlto.c` | The optimization of a program: `klto` selects the functions and writes the units, and `ldlto.c` of `kld` compiles them |
-| `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones |
+| `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones, and `random_cpp.py` random macros |
 
 The tests compare the output of random programs with that of the host compiler for each level. The compiler also compiles
 itself: the passes from `cc` on 2.11BSD, those from `kb11cc`, and those of the other computer must give the same output.
@@ -180,7 +181,7 @@ times the data.
 
 **Not planned:** an order of the instructions for two units, because the core finds it itself.
 
-The work after this is the optimization of complete programs and an own preprocessor ([`linker.md`](linker.md)).
+The work after this is the optimization of complete programs ([`linker.md`](linker.md)).
 
 ## Optimizations
 

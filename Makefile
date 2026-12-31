@@ -7,6 +7,7 @@ PYTHON  ?= python3
 -include local.mk
 export KB11_EXEC KB11_ROOT
 
+CPP_ = src/kcpp.c src/kmac.c
 K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/stmt.c src/irout.c
 K2 = src/ir.c src/read.c src/change.c src/calls.c src/mem.c src/irin.c src/irout.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
 K4 = src/ir.c src/read.c src/mem.c src/asm.c src/irin.c src/irout.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
@@ -14,7 +15,10 @@ K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c
 LD = src/kld.c src/ldfile.c src/ldout.c src/ldlto.c
 LTO = src/klto.c src/ldfile.c src/irin.c src/irout.c
 
-all: build/k1 build/k2 build/k3 build/k4 build/kld build/klto build/kb11cc build/irtext
+all: build/kcpp build/k1 build/k2 build/k3 build/k4 build/kld build/klto build/kb11cc build/irtext
+build/kcpp: $(CPP_) src/kcpp.h src/port.h
+	@mkdir -p $(@D)
+	$(CC) $(STRICT) $(CFLAGS) -o $@ $(CPP_)
 build/k1: $(K1) src/k1.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K1)

@@ -1,6 +1,6 @@
 /*
- * The command. On 2.11BSD, cpp and as are those of the system. On another computer, KB11_EXEC and KB11_ROOT (README.md) run as
- * of 2.11BSD, the cpp of that computer reads the headers of 2.11BSD, and kld reads its libraries.
+ * The command. On 2.11BSD, `as` is that of the system. On another computer, KB11_EXEC and KB11_ROOT (README.md) run it, and
+ * kcpp and kld read the headers and the libraries of 2.11BSD there.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,20 +8,20 @@
 #include <signal.h>
 #ifdef pdp11
 #define PASSES "/usr/local/lib/kb11cc/"
-#define CPP "/lib/cpp"
 #define AS "/bin/as"
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
+#define GCRT0 "/usr/lib/gcrt0.o"
 #define LIBC "-lc"
 #define LIBCP "-lc_p"
 #else
 #include <unistd.h>
 #include <sys/wait.h>
 #define PASSES ""
-#define CPP "cpp"
 #define AS "as"
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
+#define GCRT0 "/usr/lib/gcrt0.o"
 #define LIBC "-lc"
 #define LIBCP "-lc_p"
 #endif
@@ -142,17 +142,12 @@ static void preprocess(void)
 	int i;
 
 	nargs = 0;
-	add(CPP);
+	add(join(passes, "kcpp"));
 #ifndef pdp11
 	if (getenv("KB11_ROOT")) {
-		add("-nostdinc");
-		add("-isystem");
+		add("-S");
 		add(join(getenv("KB11_ROOT"), "/usr/include"));
 	}
-	add("-undef");
-	add("-Dpdp11=1");
-	add("-Dunix=1");
-	add("-DBSD2_11=1");
 #endif
 	add("-D__KB11CC__=1");
 	for (i = 0; defs[i]; i++)
@@ -236,10 +231,10 @@ static int compile(char *file, int last, char *output)
 	if (kind(file) == 'c') {
 		preprocess();
 		add(file);
-		o = last == 'E' ? output : temp[0];
+		o = last == 'E' ? output : last == 'P' ? suffix(file, ".i") : temp[0];
 		if (run((char *)0, o))
 			return 1;
-		if (last == 'E')
+		if (last == 'E' || last == 'P')
 			return 0;
 		s = last != 'S' ? temp[3] : output ? output : suffix(file, ".s");
 		if (pass("k1", temp[0], temp[1]))
@@ -256,7 +251,7 @@ static int compile(char *file, int last, char *output)
 		if (pass("k3", optimize == 0 ? o : optimize == 1 ? temp[0] : temp[2], s))
 			return 1;
 	}
-	if (last == 'S' || last == 'E')
+	if (last == 'S' || last == 'E' || last == 'P')
 		return 0;
 	guest(AS);
 	add("-u");
@@ -273,11 +268,45 @@ static int compile(char *file, int last, char *output)
 	return 0;
 }
 
+/*
+ * The options in the environment come before those of the command. So `KB11CC=-lto make` gives them to a program with many
+ * Makefiles.
+ */
+static char **options(int *argc, char **argv)
+{
+	char *s = getenv("KB11CC"), **new;
+	int i, n = 1;
+
+	if (s == 0)
+		return argv;
+	s = join(s, "");
+	new = (char **)calloc((unsigned)*argc + strlen(s) + 1, sizeof(char *));
+	if (new == 0)
+		fatal("no memory", "");
+	new[0] = argv[0];
+	while (*s) {
+		while (*s == ' ')
+			*s++ = 0;
+		if (*s)
+			new[n++] = s;
+		while (*s && *s != ' ')
+			s++;
+	}
+	for (i = 1; i < *argc; i++)
+		new[n++] = argv[i];
+	*argc = n;
+	return new;
+}
+
 int main(int argc, char **argv)
 {
 	int i, k, n = 0, nd = 0, no = 0, last = 0, sources = 0, linked = 0;
 	char *output = 0, *s, *base;
 
+	/* in the place of the compiler of 2.11BSD */
+	s = strrchr(argv[0], '/');
+	old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
+	argv = options(&argc, argv);
 	for (i = 1; i < argc; i++) {
 		s = argv[i];
 		if (*s != '-') {
@@ -307,6 +336,9 @@ int main(int argc, char **argv)
 			else
 				files[n++] = s;
 			break;
+		case 'M': case 'P':		/* as cc: -P writes x.i without the lines with # */
+			last = s[1] == 'M' ? 'E' : 'P';
+			/* and for kcpp */
 		case 'C': case 'D': case 'I': case 'U':
 			defs[nd++] = s;
 			break;
@@ -323,7 +355,7 @@ int main(int argc, char **argv)
 			if (strcmp(s, "-priv") == 0)
 				ownabi = 1;
 			else
-				profile = 1;
+				profile = strcmp(s, "-pg") == 0 ? 2 : 1;
 			break;
 		case 'b':
 #ifdef pdp11
@@ -354,7 +386,7 @@ int main(int argc, char **argv)
 	}
 	if (n == 0)
 		fatal("no file", "");
-	if (last && last != 'E' && output && sources > 1)
+	if (last && last != 'E' && last != 'P' && output && sources > 1)
 		fatal("-o with more than one file", "");
 	base = "/tmp/";
 #ifndef pdp11
@@ -367,8 +399,10 @@ int main(int argc, char **argv)
 	for (i = 0; i < n; i++) {
 		s = files[i];
 		if (*s != '-' && (kind(s) == 'c' || kind(s) == 's')) {
-			if (sources > 1)
+			if (sources > 1 && last != 'E') {
 				printf("%s:\n", s);
+				fflush(stdout);
+			}
 			if (compile(s, last, output))
 				failed = 1;
 			s = suffix(s, ".o");
@@ -389,7 +423,7 @@ int main(int argc, char **argv)
 			setenv("KLDSIZE", "1", 1);	/* see ldlto.c. -s is an option of ld */
 		add(join(passes, "kld"));
 		add("-X");
-		s = profile ? MCRT0 : CRT0;
+		s = profile == 2 ? GCRT0 : profile ? MCRT0 : CRT0;
 #ifndef pdp11
 		if (getenv("KB11_ROOT") == 0)
 			fatal("KB11_ROOT is not set: there are no libraries", "");

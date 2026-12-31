@@ -3,6 +3,7 @@ CC=	cc
 CFLAGS=	-O
 DEST=	/usr/local
 
+KCPP=	kcpp.o kmac.o
 K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o irout.o
 K2=	ir.o read.o change.o calls.o mem.o irin.o irout.o flow.o ssa.o simple.o opt.o loop.o inline.o \
 	piece.o write.o
@@ -10,10 +11,12 @@ K3=	k3.o tails.o mem.o asm.o irin.o
 K4=	ir.o read.o mem.o asm.o irin.o irout.o flow.o fold.o sel.o ra.o emit.o
 KLD=	kld.o ldfile.o ldout.o ldlto.o
 KLTO=	klto.o ldfile.o irin.o irout.o
-ALL=	k1 k2 k3 k4 kld klto kb11cc
+ALL=	kcpp k1 k2 k3 k4 kld klto kb11cc
 
 all:	${ALL}
 
+kcpp:	${KCPP}
+	${CC} ${CFLAGS} -i -o kcpp ${KCPP}
 k1:	${K1}
 	${CC} ${CFLAGS} -i -o k1 ${K1}
 k2:	${K2}
@@ -32,6 +35,7 @@ kb11cc:	kb11cc.o
 .c.o:
 	${CC} ${CFLAGS} -c $*.c
 
+${KCPP}:	kcpp.h port.h
 ${K1}:	k1.h irfile.h port.h
 ${K2}:	k2.h ir.h read.h irin.h irfile.h port.h
 ${K3}:	ir.h irin.h irfile.h port.h
@@ -42,6 +46,7 @@ kb11cc.o:	port.h
 
 install: all
 	-mkdir ${DEST} ${DEST}/bin ${DEST}/lib ${DEST}/lib/kb11cc
+	install -c -s -m 755 kcpp ${DEST}/lib/kb11cc
 	install -c -s -m 755 k1 ${DEST}/lib/kb11cc
 	install -c -s -m 755 k2 ${DEST}/lib/kb11cc
 	install -c -s -m 755 k3 ${DEST}/lib/kb11cc

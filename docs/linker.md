@@ -123,6 +123,13 @@ The speed is against `cc -O`:
 A Makefile now says which file is in which overlay. `kld` can divide the functions itself, because it knows the calls and
 their number: few calls between overlays, and 8 KiB for each one.
 
+**[measured]** 2026-12-31: this can give little speed.
+
+- `csh`, the program with overlays that the workloads of NeoPDP use most, changes its overlay 43307 times in 57.2 million
+  instructions of its workload. `ex` does this 2153 times in 61.4 million.
+- In the kernel, `ovhndlr`, `cret`, `csv` and the thunks together have 4.7 % of all clocks, as the mean of the 19 workloads. This
+  part is the upper limit, because `csv` and `cret` also do the work of functions that change no overlay.
+
 ## The order
 
 | Step | Contents | End |
@@ -143,23 +150,8 @@ These are not worth the work:
   higher limits for `k2`, two of them have up to 42 % more instructions: a large function has too few registers and is divided
   into pieces.
 - **A function with only one call in the place of this call.** 15 % to 38 % of the functions of 11 programs have only one
-  call. But these calls
-  need at most 0.2 % of the clocks of the passes, without those of functions that are too large for it **[measured]**.
-
-## The preprocessor
-
-**[measured]** 2026-12-31: `/lib/cpp` of 2.11BSD, patch level 500, is the one of the Portable C Compiler, with the C of 1999. It
-gives the correct result for the example of the standard (6.10.3.5), and it has `#`, `##`, `__VA_ARGS__`, `_Pragma`, `//` and
-`-t` for the old rules. It has three gaps:
-
-- `, ##__VA_ARGS__` ends the program with a signal.
-- An `#ifdef` between the arguments of a macro removes the lines behind it.
-- It has no `__has_include`.
-
-It needs 14 to 22 % of the clocks of `kb11cc`. Compiled with `kb11cc -O -priv`, it is 1.36 times as fast, with the same output.
-
-`kb11cc` gets an own preprocessor, `kcpp`, without these gaps, with the old rules for `-trad`, and with less work for each
-line.
+  call. But these calls need at most 0.2 % of the clocks of the passes, without those of functions that are too large for it
+  **[measured]**.
 
 ## Open question
 

@@ -14,6 +14,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import random_c
+import random_cpp
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent / "build"
@@ -36,6 +37,7 @@ PASSES = [
 ]
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -lto", "-O -lto -size"]
 SOURCES = {
+    "kcpp": ["kcpp", "kmac"],
     "k1": "lex type dfloat expr gen decl stmt irout".split(),
     "k2": "ir read change calls mem irin irout flow ssa simple opt loop inline piece write".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
@@ -84,6 +86,84 @@ def place(name):
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
     return where
+
+
+# ---- The preprocessor ----
+
+TOKEN = re.compile(
+    rb"""\s+|[A-Za-z_]\w*|\.?\d(?:[eEpP][+-]|[\w.])*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+    rb"""|<<=|>>=|\.\.\.|->|\+\+|--|<<|>>|[<>=!+\-*/%&|^]=|&&|\|\||\#\#|.""",
+    re.S,
+)
+# The rules of -t: arguments also in strings, and a comment between two names makes one name. The output is that of /lib/cpp -t.
+OLD_RULES = """#define C(x,y) x/**/y
+#define S(x) "x" 'x'
+#define E(x) x/*c*/_z:
+C(ab,cd) S(foo bar) E(q)
+C(C(1,2),3)
+"""
+OLD_OUTPUT = b"""abcd "foo bar" 'foo bar' q_z:\n123\n"""
+WRONG_LINES = {
+    "#error a b": b"x.c:1: #error: a b",
+    "\n#if 1\nx": b"x.c:4: #if has no #endif",
+    "#endif": b"x.c:1: there is no #if for this line",
+    "#if 1/0\n#endif": b"x.c:1: #if: a division by 0",
+    "#if (1\n#endif": b"x.c:1: #if: a ) is missing",
+    "#if\n#endif": b"x.c:1: #if: wrong expression",
+    '#include "nothere.h"': b"x.c:1: no such file: nothere.h",
+    "#include": b"x.c:1: #include needs the name of a file",
+    "#define f(a) a\nf(1": b"x.c:2: the arguments of a macro have no end: f",
+    "#define f(a) a\nf(1,2)": b"x.c:2: wrong number of arguments for the macro: f",
+    "#define f(a,a) a": b"x.c:1: wrong parameters of a macro",
+    "#define a ## b": b"x.c:1: ## at the start or the end of a macro",
+    "#define f(a) #b": b"x.c:1: # must be before a parameter",
+    "#define defined 1": b"x.c:1: no #undef or #define for this name",
+    "x /* y\nz": b"a comment has no end",
+    "#nothing": b"x.c:1: wrong line with #",
+}
+
+
+def tokens(text):
+    """The tokens of the output of a preprocessor, each one with its line."""
+    line, out = 1, []
+    for row in text.split(b"\n"):
+        if m := re.match(rb'# (\d+) "', row):
+            line = int(m[1])
+            continue
+        out += [(line, t) for t in TOKEN.findall(row) if not t.isspace()]
+        line += 1
+    return out
+
+
+@Part("the preprocessor", needs_guest=False)
+def preprocessor(options):
+    """The examples of the C standard and random macros: the same tokens in the same lines as from the compiler of this computer."""
+    where = place("cpp")
+    machine = ["-Dpdp11=1", "-Dunix=1", "-DBSD2_11=1"]
+    host = [HOST[0], "-E", "-w", "-nostdinc", "-undef", "-std=gnu99", *machine]
+
+    def one(job):
+        if job == "old rules":
+            (where / "old.s").write_text(OLD_RULES)
+            r = run([BUILD / "kcpp", "-t", "-P", "old.s"], where)
+            return None if r.stdout.lstrip() == OLD_OUTPUT and r.returncode == 0 else f"{r.stdout} {r.stderr}"
+        if isinstance(job, str) and job != "standard.c":
+            here = place(f"cpp-{sorted(WRONG_LINES).index(job)}")
+            (here / "x.c").write_text(job + "\n")
+            r = run([BUILD / "kcpp", "x.c"], here)
+            return None if r.returncode == 1 and WRONG_LINES[job] in r.stderr else f"{job!r}: {r.returncode}, {r.stderr}"
+        count = 1 if isinstance(job, str) else 25
+        for k in range(count):
+            name = job if isinstance(job, str) else f"r{job}-{k}.c"
+            source = (HERE / "cpp" / job).read_text() if isinstance(job, str) else random_cpp.Program(job * 1000 + k).source
+            (where / name).write_text(source)
+            there, here = run([*host, name], where), run([BUILD / "kcpp", name], where)
+            if here.returncode not in (0, 1):
+                return f"{name}: exit {here.returncode}, {here.stderr[-300:]}"
+            if there.returncode == 0 and (here.returncode or tokens(here.stdout) != tokens(there.stdout)):
+                return f"{name}: not as from {HOST[0]}, {here.stderr[-300:]}"
+
+    return one, ["standard.c", "old rules", *WRONG_LINES, *range(options.first, options.first + options.count)]
 
 
 # ---- Constants ----
@@ -575,6 +655,11 @@ def generation(options, name, compiler):
         shutil.copy(f, where / f"{name}.c")
 
     def one(name):
+        here = run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", f"{name}.c"], where)
+        there = guest(["bin/kcpp", f"{name}.c"], where)
+        text = here.stdout.replace(f"{ROOT}/usr".encode(), b"/usr")
+        if here.returncode or there.returncode or text != there.stdout:
+            return f"kcpp for {name}.c: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
         kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
         for p, before, after, option in PASSES:
             text, out = where / f"{name}.{before}", f"{name}.{after}"
@@ -602,7 +687,7 @@ def itself(options):
 
 @Part("the command on 2.11BSD")
 def command(options):
-    """kb11cc on 2.11BSD, with the cpp of the system: from a file of C to a program that runs."""
+    """kb11cc on 2.11BSD: from a file of C to a program that runs."""
     where = OUT / "native"
 
     def one(_):

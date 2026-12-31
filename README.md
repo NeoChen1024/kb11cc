@@ -8,7 +8,8 @@ programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
 
 **State:** the compiler works on both computers and optimizes. On 2.11BSD it compiles itself, the kernel and all programs of
 the system. [`docs/design.md`](docs/design.md) has the plan, what is built, the measurements and the known limits.
-[`docs/linker.md`](docs/linker.md) has the design of the linker `kld`, and the plan for the optimization of complete programs.
+[`docs/linker.md`](docs/linker.md) describes the linker `kld` and the optimization of complete programs, and
+[`docs/preprocessor.md`](docs/preprocessor.md) the preprocessor `kcpp`.
 
 ## Build and test
 
