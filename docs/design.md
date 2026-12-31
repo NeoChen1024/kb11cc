@@ -220,5 +220,3 @@ sufficient. A new linker and the removal of unused code are the better solution,
 - The second pass of `cc` has its instructions and its data in the same 64 KiB. With `kb11cc`, its text is some bytes longer
   than five pages of 8 KiB. It then has less room for the expressions of a function, and one program of 2.11BSD is too large
   for it.
-- `cpp` has less than 1 KiB of free memory for four files of `tcsh`. The order in which a function gets its buffers decides
-  if it is sufficient. The order of the parts of an expression is not that of `cc`.
