@@ -91,6 +91,8 @@ void addlast(int b, int i);
 int room(int n);		/* if n more instructions have a place */
 void recycle(void);
 extern int maxpool;
+extern int ownabi;		/* the calls of functions in this program need no frame of csv */
+extern int isglobal;		/* other files see the function */
 extern unsigned worksize;
 char *work_(int n, int size);	/* memory for a part of the pass; all bytes are 0 */
 unsigned workmark(void);

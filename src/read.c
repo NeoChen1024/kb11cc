@@ -4,6 +4,7 @@
 
 extern jmp_buf start;		/* ir.c */
 
+#define NAME 80
 #define MAXLABEL (300 * big)
 #define MAXVALUE (900 * big)	/* the numbers of the front end; not all of them have an instruction */
 int inlining;			/* the optimizer: values get the numbers of their instructions, and small functions replace calls */
@@ -580,15 +581,19 @@ void filter(void)
 	static char *name;	/* static: longjmp() must not change these */
 	static int tried, again;
 	static struct body *off;
+	static char seen[NAME];		/* the last symbol that other files see: its line comes before the function */
 
 	for (at = ftell(stdin); getline_(); at = ftell(stdin)) {
 		if (p[0] != 'F') {
 			puts(p);
+			if (p[0] == 'x')
+				strncpy(seen, p + 2, NAME - 1);
 			continue;
 		}
 		word();
 		name = word();
 		name = strcpy(alloc((int)strlen(name) + 1), name);
+		isglobal = strcmp(name, seen) == 0;
 		again = setjmp(start);
 		if (again) {
 			/* too large: once more without the functions in it, and then only a copy */

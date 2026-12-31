@@ -22,7 +22,7 @@ EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
 # not -O1: GCC 16.2.1 then forgets the second condition of `b == a && (unsigned char)a == b`
 HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O0", "-fwrapv", "-fsigned-char"]
 PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("k3", "k4")]  # and the pass whose output it reads
-LEVELS = ["-O0", "-O1", "-O", "-O -big"]
+LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -private"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
     "k2": "ir read text flow ssa opt loop inline write".split(),
@@ -255,8 +255,9 @@ def native(options):
         if r.returncode:
             return lambda _: f"{program}: {(r.stdout + r.stderr).decode()[:500]}", [0]
     (where / "r.c").write_text(random_c.program(options.first, 8))
-    for f in (HERE / "c").glob("*.c"):
-        shutil.copy(f, where)
+    tests = {f"c_{f.stem}": f for f in (HERE / "c").glob("*.c")}  # src/ has a stmt.c too
+    for name, f in tests.items():
+        shutil.copy(f, where / f"{name}.c")
 
     def one(name):
         kb11cc(where, "-E", "-o", f"{name}.", f"{name}.c")
@@ -268,7 +269,7 @@ def native(options):
                 return f"{p} for {name}.c: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
             (where / out).write_bytes(here.stdout)
 
-    return one, [*names, "r", *(f.stem for f in (HERE / "c").glob("*.c"))]
+    return one, [*names, "r", *tests]
 
 
 @Part("the command on 2.11BSD")

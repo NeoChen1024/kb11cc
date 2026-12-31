@@ -632,7 +632,8 @@ static void move(int n)
 				place = k;
 			continue;
 		}
-		v = u->mk == 'v' && (int)u->mb == n || (int)u->a == n || (int)u->b == n;
+		if (u->mk == 'v' && (int)u->mb == n || (int)u->a == n || (int)u->b == n)
+			behind = 2;
 		if (k == x || (int)u->a == x || (int)u->b == x || u->mk == 'v' && (int)u->mb == x && (u->mo < c || u->op != LOAD && u->op != STORE)) {
 			place = k;
 			first = 0;
@@ -640,8 +641,6 @@ static void move(int n)
 				return;		/* a use of v is before this place */
 		} else if (u->mk == 'v' && (int)u->mb == x && first == 0)
 			first = k;
-		if (v)
-			behind = 2;
 	}
 	if (place && in[place].next == 0 || !room(4) || needed(x, n))
 		return;

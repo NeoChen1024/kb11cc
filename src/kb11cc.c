@@ -37,6 +37,7 @@ static char temp[TEMPS][30];		/* the files between the passes */
 static char *passes = PASSES;
 static int failed, verbose;
 static int optimize;		/* 1: only k2; 2: all */
+static int ownabi;		/* no frames of csv */
 static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
 
 static void clean(void)
@@ -176,6 +177,8 @@ static int pass(char *name, char *in, char *out)
 	add(join(passes, name));
 	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-big");
+	if (ownabi && strcmp(name, "k4") == 0)
+		add("-private");
 	return run(in, out);
 }
 
@@ -245,7 +248,10 @@ int main(int argc, char **argv)
 			verbose = 1;
 			break;
 		case 'p':
-			profile = 1;
+			if (strcmp(s, "-private") == 0)
+				ownabi = 1;
+			else
+				profile = 1;
 			break;
 		case 'b':
 #ifdef pdp11

@@ -20,6 +20,7 @@ int maxin = 900, maxbl = 260;
 int maxread = 700;		/* instructions in the input; the rest of the table is for the passes */
 #define MAXSL (150 * big)
 #define MAXPOOL (maxpool * big)
+int ownabi, isglobal;
 int maxpool = 1800;		/* k4 has no PHI and needs less */
 #define MAXSYM (200 * big)
 #define MAXPRED (500 * big)
@@ -79,8 +80,11 @@ void workfree(unsigned mark)	/* all that is newer than the mark */
 
 void options(int argc, char **argv)
 {
-	if (argc > 1 && strcmp(argv[1], "-big") == 0)
-		big = BIG;
+	for (; argc > 1; argc--)
+		if (strcmp(argv[argc - 1], "-big") == 0)
+			big = BIG;
+		else
+			ownabi = 1;	/* -private */
 	maxin *= big;
 	maxread *= big;
 	maxbl *= big;

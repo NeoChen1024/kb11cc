@@ -9,6 +9,16 @@ static int norder;
 static u8 reach[2];			/* what else the function needs: constants, floating point */
 static u8 *consts;			/* the constants that are in use */
 
+/*
+ * The frame of csv is only necessary if longjmp() or a call from another overlay can need it. A function without it has its
+ * places at a distance from sp, and keeps r2 to r4 itself. r5 always points to the last frame of csv.
+ */
+static int bare;			/* this function has no such frame */
+static int saved;			/* the registers that it keeps, as bits */
+static int fixed;			/* bytes between the return address and the variables and arguments */
+static int depth;			/* bytes on the stack above that */
+static int wide;			/* the FP11 works with `long` */
+
 #define MI 10				/* conditions for N alone */
 #define PL 11
 
@@ -245,6 +255,43 @@ static void pairs(int b)
 
 /* ---- The text ---- */
 
+static int registers(void)	/* the bytes of the registers that a function without a frame keeps */
+{
+	return (saved & 4) / 2 + (saved & 8) / 4 + (saved & 16) / 8;
+}
+
+/* The same place from sp on. The variables are from -frame(r5) on. */
+static int distance(int k)
+{
+	return depth + (k > 0 ? k - 2 + registers() + fixed : k + fixed + 8);
+}
+
+/* The bytes that the instruction i puts on the stack or takes from it with one operand. */
+static int stacked(struct mi *i)
+{
+	switch (i->op) {
+	case I_MOVF:
+		return 8;
+	case I_MOVOF: case I_MOVFO:
+		return 4;
+	case I_MOVIF: case I_MOVFI:
+		return wide ? 4 : 2;
+	}
+	return 2;
+}
+
+static int size_;		/* that of the instruction that put() prints */
+
+static void atframe(int k)	/* a distance from r5 with the frame of csv */
+{
+	if (!bare)
+		printf("%d.(r5)", k);
+	else if ((k = distance(k)) == 0)
+		printf("(sp)");
+	else
+		printf("%d.(sp)", k);
+}
+
 static void operand(struct opnd *o)
 {
 	int k = o->o, m = o->m & ~DEFER;
@@ -278,7 +325,7 @@ static void operand(struct opnd *o)
 		else if (o->r == B_RET)
 			printf("LS%d+%d.", number, k);
 		else
-			printf("%d.(r5)", o->r == B_ARG ? k + 4 : o->r == B_SLOT ? k - (int)sl[o->s].size : k);
+			atframe(o->r == B_ARG ? k + 4 : o->r == B_SLOT ? k - (int)sl[o->s].size : k);
 		return;
 	case M_IDX:
 		if (o->s)
@@ -295,9 +342,11 @@ static void operand(struct opnd *o)
 		return;
 	case M_PUSH:
 		printf("-(sp)");
+		depth += size_;
 		return;
 	case M_POP:
 		printf("(sp)+");
+		depth -= size_;
 		return;
 	case M_TOP:
 		printf("(sp)");
@@ -337,11 +386,36 @@ static void stackpointer(int n)
 		printf("add\t$%d.,sp\n", n);
 }
 
+static void leave(void)
+{
+	int k;
+	static int end;			/* the function that has this label already */
+
+	if (!bare) {
+		printf("jmp\tcret\n");
+		return;
+	}
+	if (end == number) {
+		printf("jbr\tLR%d\n", number);
+		return;
+	}
+	if (registers() + (fixed ? 2 : 0) > 2) {
+		end = number;
+		printf("LR%d:", number);
+	}
+	stackpointer(fixed);
+	for (k = 4; k >= 2; k--)
+		if (saved >> k & 1)
+			printf("mov\t(sp)+,r%d\n", k);
+	printf("rts\tpc\n");
+}
+
 static void put(int n)
 {
 	struct mi *i = &mi[n], *p_ = &mi[i->prev];
 	int op = i->op, k;
 
+	size_ = stacked(i);
 	switch (op) {
 	case I_NOP:
 		return;
@@ -402,8 +476,10 @@ static void put(int n)
 			putchar('\n');
 			return;
 		}
-		printf("mov\tr5,");
+		printf(bare ? "mov\tsp," : "mov\tr5,");
 		operand(&i->d);
+		if (bare)
+			k = distance(k);
 		printf(k < 0 ? "\nsub\t$%d.," : "\nadd\t$%d.,", k < 0 ? -k : k);
 		operand(&i->d);
 		putchar('\n');
@@ -428,6 +504,7 @@ static void put(int n)
 		return;
 	case I_ADDSP:
 		stackpointer(i->s.o);
+		depth -= i->s.o;
 		return;
 	case I_J:
 		printf("%s\tLM%d\n", jumps[i->x], base + i->d.o);
@@ -456,7 +533,13 @@ static void put(int n)
 		operand(&i->d);
 		putchar('\n');
 		return;
-	case I_RET: case I_CLC: case I_CFCC: case I_SETL: case I_SETI:
+	case I_RET:
+		leave();
+		return;
+	case I_SETL: case I_SETI:
+		wide = op == I_SETL;
+		/* fall through */
+	case I_CLC: case I_CFCC:
 		printf("%s\n", names[op]);
 		return;
 	}
@@ -471,6 +554,8 @@ static int words(int n)		/* the most words that an instruction can need */
 
 	if (i->op == I_J)
 		return 3;
+	if (i->op == I_RET)
+		return 8;
 	if (i->op == I_JMP)
 		return 2;
 	if (i->op == I_COPY || i->op == I_LEA || i->op == I_SWITCH)
@@ -528,6 +613,68 @@ static void prepare(void)	/* the places of the variables, and which constants th
 		}
 }
 
+/* If the function can be without the frame of csv: `bare`, `saved` and `fixed`. */
+static void frameless(void)
+{
+	int k, n, j;
+	struct opnd *o;
+	struct mi *i;
+	char *s;
+
+	bare = saved = fixed = depth = wide = 0;
+	if (isglobal && !ownabi)
+		return;
+	for (k = 0; k < norder; k++) {
+		for (n = mfirst[order_[k]]; n; n = i->next) {
+			i = &mi[n];
+			if (depth && (i->op == I_J || i->op == I_JMP || i->op == I_SOB || i->op == I_SWITCH || i->op == I_RET))
+				return;
+			if (i->op == I_SETL || i->op == I_SETI)
+				wide = i->op == I_SETL;
+			if (i->op == I_ADDSP)
+				depth -= i->s.o;
+			if (i->op == I_JSR && i->s.m == M_IMM && i->s.s) {
+				s = syms[i->s.s];
+				if (strcmp(s, "setjmp") == 0 || strcmp(s, "_setjmp") == 0 || strcmp(s, "sigsetjmp") == 0 || strcmp(s, "alloca") == 0)
+					return;
+			}
+			for (j = 0; j < 2; j++) {
+				o = j ? &i->d : &i->s;
+				if (o->m == M_PUSH && !(i->op == I_MOV && j == 0))
+					depth += stacked(i);
+				else if (o->m == M_POP)
+					depth -= stacked(i);
+				else if (o->m == M_TOP)
+					fixed = 2;
+				else if ((o->m & ~DEFER) >= M_IDX || (o->m & ~DEFER) == M_REG || i->op == I_SOB || i->op == I_SWITCH || i->op == I_COPY || i->op == I_CLEAR)
+					if (o->r >= 2 && o->r <= 4)
+						saved |= 1 << o->r;
+			}
+		}
+		if (depth)
+			return;
+	}
+	fixed += frame - 8;
+	wide = 0;
+	bare = ownabi || saved == 0;
+}
+
+static void enter(char *name)
+{
+	int k;
+
+	printf("T %d\n.text\n.even\n%s:", reach[1], symbol(name, (int)strlen(name)));
+	if (!bare) {
+		printf("jsr\tr5,csv\n");
+		stackpointer(-(frame - 8));
+		return;
+	}
+	for (k = 2; k <= 4; k++)
+		if (saved >> k & 1)
+			printf("mov\tr%d,-(sp)\n", k);
+	stackpointer(-fixed);
+}
+
 void emit(char *name)
 {
 	int k, n, b, next, at_, m;
@@ -579,10 +726,10 @@ void emit(char *name)
 			else if (mi[n].op == I_SWITCH)
 				for (m = 1; m <= pool[mi[n].d.o]; m++)
 					start[pool[mi[n].d.o + m]] = 0;
-	printf("T %d\n.text\n.even\n%s:jsr\tr5,csv\n", reach[1], symbol(name, (int)strlen(name)));
 	number++;
 	base = highest;
-	stackpointer(-(frame - 8));
+	frameless();
+	enter(name);
 	for (k = 0; k < norder; k++) {
 		b = order_[k];
 		if (start[b] == 0)
