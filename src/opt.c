@@ -167,6 +167,7 @@ static int round_(void)
 			next = in[n].next;
 			if (v) {
 				rep[n] = v;
+				uses[v] = uses[v] + uses[n] > 255 ? 255 : uses[v] + uses[n];
 				drop(n);
 				changed = 1;
 			}

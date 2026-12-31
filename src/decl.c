@@ -577,10 +577,10 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			brace = accept('{');
 			if (t->u.n == 0)
 				t->u.n = toklen;
-			if (toklen - 1 > (int)t->u.n)
+			if ((u16)(toklen - 1) > t->u.n)
 				error("a string is too long for its array", (char *)0);
 			mark(&m);
-			for (i = 0; i < toklen && i < (int)t->u.n; i++)
+			for (i = 0; i < toklen && (u16)i < t->u.n; i++)
 				if (autovar == 0 || tokstr[i]) {
 					put(t->to, (struct sym *)0, off + i, con((i32)tokstr[i], &tint));
 					release(&m);

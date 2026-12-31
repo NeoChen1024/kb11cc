@@ -1389,7 +1389,7 @@ int irblocks, entries;
 
 void select_(void)
 {
-	int b, n, next;
+	int k, n;
 
 	half1 = (u16 *)zeros(nval + 1, 2);
 	half2 = (u16 *)zeros(nval + 1, 2);
@@ -1407,20 +1407,17 @@ void select_(void)
 	counts();
 	pushed = top = 0;
 	sl[0].size = 0;
-	for (b = 1; b; b = bl[b].next)
-		if (bl[b].order)
-			lookahead(b);
+	for (k = 1; k <= nrpo; k++)
+		lookahead((int)rpo[k]);
 	for (n = 0; n < argregs && !piece; n++) {
 		cb = 1;
 		argvalue[n] = newv(0);
 		put(I_MOV, R(n), R(argvalue[n]));
 	}
-	for (b = 1; b; b = next) {
-		next = bl[b].next;
-		if (!bl[b].order)
-			continue;
-		cb = b;
-		for (n = bl[b].first; n; n = in[n].next)
+	/* in this order, the definition of a value is before its uses */
+	for (k = 1; k <= nrpo; k++) {
+		cb = rpo[k];
+		for (n = bl[cb].first; n; n = in[n].next)
 			item(n);
 	}
 	workfree((unsigned)0);

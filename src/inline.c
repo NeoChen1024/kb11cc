@@ -101,6 +101,8 @@ void threads(void)
 		for (q = 1; q < old; q++) {
 			if (q == b || bl[q].last == 0 || in[bl[q].last].op != JP || in[bl[q].last].x != b || !leaves(q, s, &c))
 				continue;
+			if (in[in[bl[b].last].a].op == CV)
+				c = in[in[bl[b].last].a].k == BW ? (c & 0377 ^ 0200) - 0200 : c & 0377;
 			k = decided((int)in[bl[b].last].k, c, in[in[bl[b].last].b].mo);
 			if (k < 0 || !room(size + 100) || nbl + 40 >= maxbl || made++ > 20)
 				continue;

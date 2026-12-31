@@ -160,7 +160,8 @@ static void rmw(int n)
 
 	if (s->t == 'f' || s->t == 'd' || !def[v])
 		return;
-	if (cnt[v] != 1 && (cnt[v] != 2 || (e = testof(v, n)) == 0 || s->fl & VOLATILE && !((int)s->next == e && in[e].k <= NE)))
+	/* of a volatile object there is no test behind the change: it could become a second access */
+	if (cnt[v] != 1 && (cnt[v] != 2 || s->fl & VOLATILE || (e = testof(v, n)) == 0))
 		return;
 	x = defof(v);
 	if (x->blk != s->blk || !(x->op == ADD || x->op == SUB || x->op == AND || x->op == OR || x->op == XOR || x->op == NEG || x->op == COM ||

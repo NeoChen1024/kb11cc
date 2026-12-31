@@ -539,6 +539,8 @@ static void arguments(char **p, int pass)
 			continue;
 		}
 		while (*++s) {
+			if (pass == 3 && (*s == 'l' || *s == 'Y' || *s == 'Z'))
+				goto next;
 			switch (*s) {
 			case 'L':
 				goto next;

@@ -151,6 +151,8 @@ class Function:
             return self.walk()
         if k < 0.79:
             return self.last()
+        if k < 0.84:
+            return self.edge()
         return f"{r.choice(places)} {r.choice(['=', '+=', '^=', '-=', '&=', '|=', '*='])} {self.expression(3)};"
 
     def walk(self):
@@ -187,6 +189,38 @@ class Function:
             f"{{ {t} l; S16 n = (U16)({self.expression(1)}) & 15; while (n >= 0 && {test}) {{ l = n; n -= {r.randrange(1, 9)}; "
             f"{r.choice(['', 's += n;', 'if (n == 3) continue;', 'x ^= l;'])} }} {r.choice('xyzs')} += l; }}"
         )
+
+    def edge(self):
+        """Values at the limits of a byte: the same expression two times, constants on some ways to a test, and counters."""
+        r = self.r
+        t, u, v, w = r.choice(["U16", "S16"]), r.choice(["U8", "S8"]), r.choice("xyzs"), r.choice("xyzs")
+        n, m = r.choice([0, 1, 100, 126, 127, 128, 129, 200, 254, 255, 256, 257, 300]), r.choice([1, 0x7F, 0x80, 0xFF, 0x100, 0xFF00, 0xFFF])
+        e, k = f"({t})({self.expression(1)}) >> {r.randrange(1, 12)}", r.randrange(6)
+        if k == 0:
+            return f"{{ {t} d = {e}, e = {e}; {v} ^= d & {m}; {w} += e; }}"
+        if k == 1:
+            other = r.choice([f"else d = {r.choice([0, 3, 128, 255, 256])};", "", f"else if ({self.condition(0)}) d = {n + 1};"])
+            return (
+                f"{{ S16 d = {r.choice(['7', self.expression(1)])}; if ({self.condition(1)}) d = {n}; {other} "
+                f"if (({u})d {r.choice(COMPARE)} {r.choice([0, 1, 44, 100, 127, 200])}) {v} += {r.randrange(1, 9)}; else {w}--; }}"
+            )
+        test = r.choice([f"{n}", f"(S16)({e})"])
+        body = f"if (++n > 400) break; if (d & {m}) {v}++; {r.choice(['', f'{w} += d;', f'{w} ^= d << 3;'])}"
+        if k == 2:
+            return f"{{ {u} d = {r.choice([0, 1, 126, 127])}; U16 n = 0; do {{ {body} }} while (++d < {test}); {v} += d; }}"
+        if k == 3:
+            return f"{{ {u} d; U16 n = 0; for (d = {r.choice([0, 1, 126])}; d < {test}; d++) {{ {body} }} {w} ^= d; }}"
+        if k == 4:
+            return f"{{ {t} d, n = 0; for (d = 0; d < {test}; d++) {{ {body} }} {w} ^= d & {m}; {v} += d; }}"
+        return (
+            f"{{ S16 n = {r.randrange(1, 5)}; {r.choice(['S32', 'U32', 'S16'])} d; goto two; one: {v} += d; {w} ^= d >> 3; if (--n <= 0) goto three; "
+            f"two: d = {self.expression(1)}; goto one; three: ; }}"
+        ) if not self.labels() else f"{v} ^= {n};"
+
+    def labels(self):
+        """The labels of edge() can be there only one time in a function."""
+        old, self.used = getattr(self, "used", False), True
+        return old
 
     def statements(self, depth, most):
         return " ".join(self.statement(depth) for _ in range(self.r.randrange(1, most + 1)))

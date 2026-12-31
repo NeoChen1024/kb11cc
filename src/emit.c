@@ -573,12 +573,12 @@ static void leave(void)
 		return;
 	}
 	if (end == number) {
-		printf("jbr\tLR%d\n", number);
+		printf("jbr\tLE%d\n", number);
 		return;
 	}
 	if (registers() + (fixed ? 2 : 0) > 2) {
 		end = number;
-		printf("LR%d:", number);
+		printf("LE%d:", number);
 	}
 	stackpointer(fixed);
 	for (k = 4; k >= 2; k--)

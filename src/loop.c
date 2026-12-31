@@ -461,6 +461,7 @@ static void lasttest(int h)
 		for (k = 0; k < 2; k++)
 			if (!at[pool[in[p].x + 2 * k]])
 				pool[in[p].x + 2 * k + 1] = n;
+		in[p].ms = 0;		/* ranges() has seen the other direction */
 		in[next].b = constant(-1);
 		in[e].k = NE;
 		in[e].b = constant(0);
@@ -502,8 +503,11 @@ static int range(int h)		/* 1 if there is one */
 			continue;
 		if (!numberof((int)in[e].b, &b))
 			b = in[e].k == LT ? 0x7fff : 0;
-		if (in[k].op == CV && in[k].k <= CW_)
+		if (in[k].op == CV && in[k].k <= CW_) {
+			if (in[k].k == BW && (a >= 127 || b > 127))
+				continue;	/* 127 + 1 is -128, and the loop goes on */
 			k = in[k].a;
+		}
 		if (in[k].op != ADD || (int)in[k].a != p || in[in[k].b].op != CW || in[in[k].b].mo != 1 || b <= 0)
 			continue;
 		/* the largest value is one below the limit */
