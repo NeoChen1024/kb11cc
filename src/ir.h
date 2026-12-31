@@ -17,6 +17,7 @@ char *symbol(char *s, int n);	/* the name in the assembler */
 
 /* Copies all items of a file. For each function it calls function(), or it copies the function if that is too large. */
 void filter(void);
+void options(int argc, char **argv);	/* sets the limits */
 void function(char *name);
 
 /* ---- A function ---- */
@@ -76,7 +77,8 @@ extern u16 *preds;		/* the lists of predecessors, see blk.pred */
 extern i16 (*dcon)[4];		/* the words of CD */
 extern char **syms;
 extern int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
-extern int maxin, maxbl, maxread;
+extern int maxin, maxbl, maxread, big;
+#define BIG 8
 
 int isvalue(int i);		/* the class of the value that an instruction gives, or 0 */
 void giveup(void);

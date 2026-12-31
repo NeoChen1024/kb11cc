@@ -11,15 +11,19 @@ u16 *preds;
 i16 (*dcon)[4];
 char **syms;
 int nin, nbl, nsl, npool, nsyms, nrpo, ndcon, nval;
-/* What fits into the 64 KiB of a PDP-11. The compiler on another computer has the same limits, so that its output is the same. */
+/*
+ * What fits into the 64 KiB of a PDP-11. The compiler on another computer has the same limits, so that its output is the
+ * same. With the option -big they are BIG times larger.
+ */
+int big = 1;
 int maxin = 900, maxbl = 260;
 int maxread = 700;		/* instructions in the input; the rest of the table is for the passes */
-#define MAXSL 120
-#define MAXPOOL 1800
-#define MAXSYM 200
-#define MAXPRED 600
-#define MAXD 60
-#define MAXLABEL 500
+#define MAXSL (120 * big)
+#define MAXPOOL (1800 * big)
+#define MAXSYM (200 * big)
+#define MAXPRED (600 * big)
+#define MAXD (60 * big)
+#define MAXLABEL (500 * big)
 static i16 *labels;
 u16 *stack, *at;		/* two numbers for each block, for one function at a time */
 static jmp_buf start;
@@ -39,6 +43,15 @@ char *table(int n, int size)
 		fatal("no memory");
 	memset(q, 0, n * size);
 	return q;
+}
+
+void options(int argc, char **argv)
+{
+	if (argc > 1 && strcmp(argv[1], "-big") == 0)
+		big = BIG;
+	maxin *= big;
+	maxread *= big;
+	maxbl *= big;
 }
 
 static void tables(void)

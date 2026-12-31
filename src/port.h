@@ -11,3 +11,9 @@ typedef int i32;
 typedef unsigned u32;
 #endif
 typedef unsigned char u8;
+/* A number that has 8 bits only because the memory of a PDP-11 is small */
+#ifdef pdp11
+typedef u8 small;
+#else
+typedef u16 small;
+#endif

@@ -37,6 +37,7 @@ static char temp[TEMPS][30];		/* the files between the passes */
 static char *passes = PASSES;
 static int failed, verbose;
 static int optimize;		/* 1: only k2; 2: all */
+static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
 
 static void clean(void)
 {
@@ -173,6 +174,8 @@ static int pass(char *name, char *in, char *out)
 {
 	nargs = 0;
 	add(join(passes, name));
+	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
+		add("-big");
 	return run(in, out);
 }
 
@@ -243,6 +246,12 @@ int main(int argc, char **argv)
 			break;
 		case 'p':
 			profile = 1;
+			break;
+		case 'b':
+#ifdef pdp11
+			fatal("-big is not for this computer", "");
+#endif
+			big = 1;
 			break;
 		case 'O':
 			optimize = s[2] ? s[2] - '0' : 2;

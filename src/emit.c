@@ -506,7 +506,7 @@ static void prepare(void)	/* the places of the variables, and which constants th
 
 	for (k = 1; k < nsl; k++)
 		sl[k].fl = 0;
-	for (k = 0; k < 60; k++)
+	for (k = 0; k < 60 * big; k++)
 		consts[k] = 0;
 	reach[0] = reach[1] = 0;
 	for (k = 0; k < norder; k++)
@@ -535,7 +535,7 @@ void emit(char *name)
 	if (order_ == 0) {
 		order_ = (u16 *)table(maxbl, 2);
 		start = (u16 *)table(maxbl, 2);
-		consts = (u8 *)table(60, 1);
+		consts = (u8 *)table(60 * big, 1);
 	}
 	for (b = 1; b; b = bl[b].next)
 		if (mfirst[b])
@@ -611,11 +611,13 @@ void function(char *name)
 	emit(name);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	maxin = 500;
 	maxread = 490;
 	maxbl = 200;
+	options(argc, argv);
+	homes = (struct opnd *)table(MAXHOME, (int)sizeof(struct opnd));
 	filter();
 	return 0;
 }

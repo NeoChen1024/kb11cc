@@ -22,7 +22,7 @@ EXEC, ROOT = os.environ.get("KB11_EXEC"), os.environ.get("KB11_ROOT")
 # not -O1: GCC 16.2.1 then forgets the second condition of `b == a && (unsigned char)a == b`
 HOST = [os.environ.get("HOSTCC", "cc"), "-w", "-O0", "-fwrapv", "-fsigned-char"]
 PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("k3", "k4")]  # and the pass whose output it reads
-LEVELS = ["-O0", "-O1", "-O"]
+LEVELS = ["-O0", "-O1", "-O", "-O -big"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
     "k2": "ir text flow ssa opt loop write".split(),
@@ -190,7 +190,7 @@ def programs(options):
         shutil.copy(file, where)
         got = b""
         for level in LEVELS:
-            r = kb11cc(where, level, "-o", "new", file.name)
+            r = kb11cc(where, *level.split(), "-o", "new", file.name)
             if r.returncode:
                 return f"kb11cc {level}: {r.stderr.decode()[:500]}"
             r = result(guest(["./new"], where))
@@ -225,7 +225,7 @@ def random_programs(options):
             return f"host cc: {r.stderr.decode()[:500]}"
         want = result(run(["./host"], where))
         for level in LEVELS:
-            r = kb11cc(where, level, "-i", "-o", "new", "r.c")
+            r = kb11cc(where, *level.split(), "-i", "-o", "new", "r.c")
             if r.returncode:
                 return f"kb11cc {level}: {r.stderr.decode()[:500]}"
             if want != result(guest(["./new"], where)):

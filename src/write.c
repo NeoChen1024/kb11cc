@@ -188,8 +188,9 @@ void function(char *name)
 	writefunction(name);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	options(argc, argv);
 	filter();
 	return 0;
 }

@@ -32,9 +32,9 @@ u8 prop[] = {
 };
 
 int nhomes;
-struct opnd homes[MAXHOME];
+struct opnd *homes;
 
-static u16 *row;		/* where the row of a node starts in the matrix */
+static unsigned *row;		/* where the row of a node starts in the matrix */
 static u8 *matrix;		/* one bit for each pair of nodes */
 static u16 *degree;	/* without the registers */
 static u16 *cost;
@@ -49,7 +49,7 @@ static u16 *global;	/* 1 + its bit in livein[], for a value that is in more than
 static int nglobal;
 static u8 *livein;		/* a set of these values for each block */
 static int setsize;
-static u8 live[MAXV / 8 + 1];
+static u8 *live;
 static u16 *order;
 static u16 *moves;	/* the instructions that copy one register to another one */
 static int nmoves;
@@ -188,7 +188,7 @@ static void walk(int b, int graph)
 	int n, k, v, x, w = weight(b);
 	struct mi *i;
 
-	memset((char *)live, 0, sizeof(live));
+	memset((char *)live, 0, MAXV / 8 + 1);
 	for (n = mlast[b]; n; n = mi[n].prev) {
 		i = &mi[n];
 		targets(i);
@@ -259,7 +259,8 @@ static void findglobals(void)
 
 static void graph(void)
 {
-	int b, v, more = 1, size = 0, i;
+	int b, v, more = 1, i;
+	unsigned size = 0;
 	u8 *set;
 
 	findglobals();
@@ -269,7 +270,7 @@ static void graph(void)
 		row[v] = size;
 		size += (v >> 3) + 1;
 	}
-	matrix = (u8 *)calloc((unsigned)size, 1);
+	matrix = (u8 *)calloc(size, 1);
 	if (matrix == 0 || livein == 0)
 		fatal("no memory");
 	while (more && nglobal) {
@@ -449,7 +450,7 @@ static int colors(void)		/* the number of values that got none */
 
 /* ---- Values in the memory ---- */
 
-static u8 *homeof;
+static small *homeof;
 
 static void givehome(int v)
 {
@@ -650,6 +651,7 @@ void freera(void)
 	free((char *)alias_);
 	free((char *)cost);
 	free((char *)degree);
+	free((char *)live);
 	free((char *)row);
 	row = 0;
 }
@@ -660,7 +662,8 @@ void allocate(void)
 
 	freera();
 	nhomes = 0;
-	row = (u16 *)table(MAXV, 2);
+	row = (unsigned *)table(MAXV, (int)sizeof(unsigned));
+	live = (u8 *)table(MAXV / 8 + 1, 1);
 	degree = (u16 *)table(MAXV, 2);
 	cost = (u16 *)table(MAXV, 2);
 	alias_ = (u16 *)table(MAXV, 2);
@@ -669,7 +672,7 @@ void allocate(void)
 	moves = (u16 *)table(MAXMI, 2);
 	color = (u8 *)table(MAXV, 1);
 	state = (u8 *)table(MAXV, 1);
-	homeof = (u8 *)table(MAXV, 1);
+	homeof = (small *)table(MAXV, (int)sizeof(small));
 	for (k = 0; ; k++) {
 		if (k > 20)
 			giveup();

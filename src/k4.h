@@ -14,7 +14,7 @@ enum {
 #define DEFER 16
 enum { B_SYM, B_SLOT, B_ARG, B_HOME, B_CON, B_RET };	/* s: a symbol, a slot, -, a value that has no register, a constant, - */
 struct opnd {
-	u8 m, s;
+	small m, s;
 	u16 r;
 	i16 o;
 };
@@ -56,14 +56,14 @@ extern int nmi;
 extern u16 *mfirst, *mlast;	/* of each block */
 
 #define VREG 16
-#define MAXV 400
-#define MAXMI 800
+#define MAXV (400 * big)
+#define MAXMI (800 * big)
 extern u8 *vmask;		/* the registers that a value can have, one bit for each. FP: also VFP */
 #define VFP 128
 extern int nv;
 extern int frame, nhomes;
-extern struct opnd homes[];	/* the places of values without a register: M_MEM with B_HOME (o: below r5) or B_ARG */
-#define MAXHOME 200
+extern struct opnd *homes;	/* the places of values without a register: M_MEM with B_HOME (o: below r5) or B_ARG */
+#define MAXHOME (200 * big)
 
 int isfp(int r);
 int newv(int fp);

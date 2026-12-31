@@ -256,7 +256,7 @@ void promoteall(void)
  * The PHIs of the block s get copies at the end of each block before it. All copies of one place happen at once: one whose
  * goal another copy still reads comes later, and a circle needs a value of its own.
  */
-#define MAXCOPY 100
+#define MAXCOPY 200
 static void copies(int b, int at, int s)	/* for the way from b to s, at the end of the block `at` */
 {
 	static int from[MAXCOPY], to[MAXCOPY];
