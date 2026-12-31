@@ -19,6 +19,11 @@ void sink(void);
 /* inline.c */
 void threads(void);
 
+/* simple.c */
+extern int jumps;		/* the flow graph is not that of preds[] and of the dominators any more */
+void tojump(int n, int to);
+int simplify(int n);		/* the value that is the same as n, or 0. The instruction can change */
+
 /* opt.c */
 extern u8 *uses;		/* of each value, up to 255 */
 void countuses(void);

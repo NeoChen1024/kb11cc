@@ -30,6 +30,7 @@ struct body {
 	char *name, *text;
 	int nvalues, nslots, nlabels, t;
 	char kinds[ARGS];	/* the class of the argument at each word, or 0 */
+	int weight;
 };
 static struct body *bodies;
 static int kept;		/* bytes of all bodies */
@@ -212,11 +213,18 @@ static int readins(char *op)
 
 /* ---- Functions in the place of their calls ---- */
 
-#define MAXLINES 26		/* without labels, constants and jumps, for which there is often no instruction */
+/*
+ * The size of a function in instructions, about. A small one is never larger than its call. For the others, a caller has a
+ * budget, so that it does not grow without a limit.
+ */
+#define CHEAP 4
+#define DEAR 16
+#define BUDGET 32
 #define MAXTEXT 900
 #define MAXKEPT 2500
 static char *text;		/* the lines of the function that the reader reads */
-static int ntext, nlines, small_;
+static int ntext, weight, small_;
+static int spent;		/* of the budget of this function */
 static char kinds[ARGS];
 static int rtype;
 
@@ -224,10 +232,35 @@ static void openbody(void)
 {
 	if (text == 0 && inlining)
 		text = table(MAXTEXT, 1);
-	ntext = nlines = 0;
+	ntext = weight = spent = 0;
 	small_ = inlining && kept < MAXKEPT * big;
 	memset(kinds, 0, ARGS);
 	rtype = 'v';
+}
+
+static int weightof(char *s)
+{
+	char *a;
+
+	switch (*s) {
+	case ':': case 'j':
+		return 0;
+	case 'l':
+		return s[1] != ' ';
+	case 'c':
+		return s[1] == 'g' || s[1] == 'i' ? 3 : 0;
+	case 'L': case 'S':
+		a = s + 3;
+		if (*s == 'L')
+			while (*a++ != ' ')
+				;
+		return *a != 's' && *a != 'p';
+	case 'r':
+		return s[1] != 't';
+	}
+	for (a = s; *a != ' '; a++)
+		;
+	return a[1] == 'l' || a[1] == 'd' ? 2 : 1;
 }
 
 /* One more line. small_ becomes 0 if the function cannot be in the place of a call. */
@@ -236,9 +269,8 @@ static void keepline(char *name)
 	char *s;
 	int n = strlen(p), o, c;
 
-	if (*p != 'l' && *p != ':' && *p != 'j' && strncmp(p, "cw", 2))
-		nlines++;
-	if (nlines > MAXLINES || ntext + n + 2 > MAXTEXT || strncmp(p, "sw", 2) == 0 || strncmp(p, "rm", 2) == 0) {
+	weight += weightof(p);
+	if (weight > DEAR || ntext + n + 2 > MAXTEXT || strncmp(p, "sw", 2) == 0 || strncmp(p, "rm", 2) == 0) {
 		small_ = 0;
 		return;
 	}
@@ -285,6 +317,7 @@ static void closebody(char *name)
 	memcpy(b->text, text, ntext);
 	b->nvalues = cur->nvalues;
 	b->nslots = cur->nslots;
+	b->weight = weight;
 	b->nlabels = cur->nlabels;
 	b->t = rtype;
 	memcpy(b->kinds, kinds, ARGS);
@@ -351,6 +384,11 @@ static int enter(int n, int b)
 	for (k = 0; k < ARGS; k++)
 		if (f->kinds[k] && push[k] == 0)
 			return 0;
+	if (f->weight > CHEAP + o / 2) {
+		if (spent + f->weight > BUDGET)
+			return 0;
+		spent += f->weight;
+	}
 	c = newcontext(f->nvalues, f->nslots, f->nlabels);
 	for (k = 0; k < ARGS; k++)
 		if (push[k]) {

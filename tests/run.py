@@ -25,7 +25,7 @@ PASSES = [("k1", ""), ("k2", "k1"), ("k4", "k2"), ("k3", "k1"), ("k3", "k2"), ("
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -private"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
-    "k2": "ir read text flow ssa opt loop inline write".split(),
+    "k2": "ir read text flow ssa simple opt loop inline write".split(),
     "k3": ["k3", "text"],
     "k4": "ir read text flow fold sel ra emit".split(),
     "kb11cc": ["kb11cc"],
@@ -238,20 +238,19 @@ def random_programs(options):
 # ---- The compiler on 2.11BSD ----
 
 
-@Part("on 2.11BSD")
-def native(options):
-    """The `cc` of 2.11BSD compiles the compiler, and each pass gives the same output as on this computer."""
-    where = place("native")
+def generation(options, name, compiler):
+    """compiler(where, ARGUMENTS) compiles the compiler for 2.11BSD, and each pass gives the same output as on this computer."""
+    where = place(name)
     for f in (HERE.parent / "src").iterdir():
         shutil.copy(f, where)
     (where / "bin").mkdir()
     names = sorted({n for names in SOURCES.values() for n in names})
     with ThreadPoolExecutor() as pool:
-        for n, r in zip(names, pool.map(lambda n: guest(["cc", "-O", "-c", f"{n}.c"], where), names)):
+        for n, r in zip(names, pool.map(lambda n: compiler(where, "-O", "-c", f"{n}.c"), names)):
             if r.returncode or b"error" in r.stdout + r.stderr:
                 return lambda _: f"{n}.c: {(r.stdout + r.stderr).decode()[:500]}", [0]
     for program, parts in SOURCES.items():
-        r = guest(["cc", "-i", "-o", f"bin/{program}", *(f"{n}.o" for n in parts)], where)
+        r = compiler(where, "-i", "-o", f"bin/{program}", *(f"{n}.o" for n in parts))
         if r.returncode:
             return lambda _: f"{program}: {(r.stdout + r.stderr).decode()[:500]}", [0]
     (where / "r.c").write_text(random_c.program(options.first, 8))
@@ -270,6 +269,18 @@ def native(options):
             (where / out).write_bytes(here.stdout)
 
     return one, [*names, "r", *tests]
+
+
+@Part("on 2.11BSD")
+def native(options):
+    """The `cc` of 2.11BSD compiles the compiler."""
+    return generation(options, "native", lambda where, *arguments: guest(["cc", *arguments], where))
+
+
+@Part("compiled by itself")
+def itself(options):
+    """The compiler compiles itself."""
+    return generation(options, "itself", lambda where, *arguments: kb11cc(where, "-private", *arguments))
 
 
 @Part("the command on 2.11BSD")
