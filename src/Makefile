@@ -1,0 +1,43 @@
+# The compiler on 2.11BSD. `make` builds it with cc, `sh three.sh` lets it compile itself, and `make install` installs it.
+CC=	cc
+CFLAGS=	-O
+DEST=	/usr/local
+
+K1=	lex.o type.o dfloat.o expr.o gen.o decl.o stmt.o
+K2=	ir.o read.o calls.o text.o flow.o ssa.o simple.o opt.o loop.o inline.o \
+	piece.o write.o
+K3=	k3.o tails.o text.o
+K4=	ir.o read.o text.o flow.o fold.o sel.o ra.o emit.o
+ALL=	k1 k2 k3 k4 kb11cc
+
+all:	${ALL}
+
+k1:	${K1}
+	${CC} ${CFLAGS} -i -o k1 ${K1}
+k2:	${K2}
+	${CC} ${CFLAGS} -i -o k2 ${K2}
+k3:	${K3}
+	${CC} ${CFLAGS} -i -o k3 ${K3}
+k4:	${K4}
+	${CC} ${CFLAGS} -i -o k4 ${K4}
+kb11cc:	kb11cc.o
+	${CC} ${CFLAGS} -i -o kb11cc kb11cc.o
+
+.c.o:
+	${CC} ${CFLAGS} -c $*.c
+
+${K1}:	k1.h port.h
+${K2}:	k2.h ir.h read.h port.h
+${K4}:	k4.h ir.h read.h port.h
+${K3} kb11cc.o:	port.h
+
+install: all
+	-mkdir ${DEST} ${DEST}/bin ${DEST}/lib ${DEST}/lib/kb11cc
+	install -c -s -m 755 k1 ${DEST}/lib/kb11cc
+	install -c -s -m 755 k2 ${DEST}/lib/kb11cc
+	install -c -s -m 755 k3 ${DEST}/lib/kb11cc
+	install -c -s -m 755 k4 ${DEST}/lib/kb11cc
+	install -c -s -m 755 kb11cc ${DEST}/bin
+
+clean:
+	rm -rf *.o ${ALL} two three

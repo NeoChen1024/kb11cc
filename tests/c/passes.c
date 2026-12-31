@@ -20,11 +20,16 @@ int lastone(int i, int c) {
 /* the load used the new pointer, but this one was only in the memory */
 int *place2; int sum;
 long along; int take(int op) { int v = 1; switch (op) { case 3: along = *place2; place2++; v = 5; break; case 5: along = -*place2; place2 += 2; break; } sum += v; return along; }
+/* a character in the word of the fields before it */
+struct head { unsigned length:4, version:4; unsigned char kind; int size; unsigned more:3; char name[3]; } head = {5, 4, 200, 1234, 7, {'a', 'b', 'c'}}, heads[2] = {{1, 2, 3, 4, 5, {6, 7, 8}}, {9}};
+int fields(struct head *p) { p->kind = 77; p->length = 9; p->kind++; p->version += 5; p->name[0] = p->length; p->more = p->kind; return p->length + p->version * 100 + p->kind + p->name[0] + p->more; }
 int main() {
     static char *words[] = {"-ab", "--", "c", "-d"}; int k;
     int i; for (i = 0; i < 260; i += 37) printf("%lu ", both(i, 0x123456L * i)); printf("\n");
     for (k = 0; k < 6; k++) printf("%d ", option(words, k < 2 ? 0 : k - 2)); printf("\n");
     printf("%d %d\n", lastone(17, 1), lastone(2, 5));
+    printf("%d %d %d %d %d %s\n", head.length, head.version, head.kind, head.size, head.more, head.name[2] == 'c' ? "c" : "?");
+    printf("%d %d %d %d %d %d\n", heads[0].version, heads[0].kind, heads[0].more, heads[0].name[2], heads[1].length, fields(&heads[0]));
     { static int list[] = {4, 9, 16, 25}; place2 = list; k = take(3); k = k * 100 + take(5); k += take(1); printf("%d %d %d\n", k, sum, (int)(place2 - list)); }
     return 0;
 }

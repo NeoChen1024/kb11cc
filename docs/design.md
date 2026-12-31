@@ -51,7 +51,7 @@ Read from the output of the `cc` of 2.11BSD, patch level 500, and from its `csv.
 | Modes of the FP11 | `double` and `int`. Code that needs `long` sets it and sets `int` again |
 | `long` | The high word has the lower address |
 | Structures | Alignment 2, except for characters. The size is even |
-| Bit fields | From the least significant bit on, in words, always unsigned. A field does not cross a word |
+| Bit fields | From the least significant bit on, in words, always unsigned. A field does not cross a word. A `char` behind the fields can have the second byte of their word |
 
 Two parts of the system need this frame:
 
@@ -77,6 +77,24 @@ can see a difference.
 This is a proposal: calls between the functions of one program with arguments in registers. Each function that another file can
 see would then have two names. The normal name keeps the ABI, so that a library can call it, for example `qsort`. A private
 call to a function without the second name would be an error of `ld`, and not a wrong program.
+
+## The kernel
+
+The kernel of 2.11BSD has no `volatile`, but `cc` does each access to the memory as it is written. With `-vol`, `kb11cc` does
+this too, apart from the variables in the frame. Three things need it:
+
+- A loop can wait for a device register, or for a variable that an interrupt changes.
+- A write to a page register changes the memory behind an address, so a load before it and a load after it are different.
+- A device register can have an effect when the program reads it.
+
+An instruction can still do the load, the operation and the store of a volatile object at once (`bis $100,(r4)`). Volatile
+accesses keep their order.
+
+The Makefiles of the kernel change the text of the compiler with `sed` and `ed`. So a call is `jsr pc,_name`, and the size in
+`.comm` is an octal number without a point.
+
+Each function has a second label, `~~name`, as with `cc`. A function in an overlay has its address only in this label, and
+debuggers use it.
 
 ## Large functions
 
@@ -122,7 +140,7 @@ the system again with `cc`, and each file must be the same as before.
 
 ## Stages
 
-The stages 1 to 3 are complete, apart from the "Known limits".
+The four stages are complete, apart from the "Known limits".
 
 | Stage | Contents | End |
 |---|---|---|

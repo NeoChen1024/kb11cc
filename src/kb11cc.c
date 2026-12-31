@@ -40,6 +40,7 @@ static int optimize;		/* 1: only k2; 2: all */
 static int ownabi;		/* no frames of csv */
 static int profile;
 static int old;			/* the C of before C89 */
+static int written;		/* each access to the memory stays, as if all of it was volatile */
 static int simpler;		/* the optimizer: 1: large functions without variables in registers, 2: none in pieces */
 static int cutting;		/* for tests: all functions in pieces */
 static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
@@ -187,6 +188,8 @@ static int pass(char *name, char *in, char *out)
 		add(simpler == 1 ? "-mem" : "-whole");
 	if (old && strcmp(name, "k1") == 0)
 		add("-trad");
+	if (written && strcmp(name, "k1") == 0)
+		add("-vol");
 	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
 		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)
@@ -274,7 +277,10 @@ int main(int argc, char **argv)
 			passes = s + 2;
 			break;
 		case 'v':
-			verbose = 1;
+			if (strcmp(s, "-vol") == 0)
+				written = 1;
+			else
+				verbose = 1;
 			break;
 		case 'p':
 			if (strcmp(s, "-priv") == 0)

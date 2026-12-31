@@ -34,7 +34,7 @@ PASSES = [
     ("k4", "cut", "k4", None),
     ("k3", "k4", "k3", None),
 ]
-LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut"]
+LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol"]
 SOURCES = {
     "k1": "lex type dfloat expr gen decl stmt".split(),
     "k2": "ir read calls text flow ssa simple opt loop inline piece write".split(),
@@ -194,19 +194,72 @@ def damaged(options):
     return one, range(options.first, options.first + 14)
 
 
+# Functions with an object x, and how often each one reads and writes a word of it (a byte for `char`).
+VOLATILE = [
+    ("int", "int a = x; x = a | 1; return a;", 1, 1),
+    ("int", "return x++;", 1, 1),
+    ("int", "int a = x; x = a - 1; if (a) return 3; return 4;", 1, 1),
+    ("int", "x |= 4; return 0;", 1, 1),
+    ("int", "return x |= 4;", 1, 1),
+    ("int", "if (--x == 0) return 5; return 6;", 1, 1),
+    ("int", "if ((x &= 6) != 0) return 5; return 6;", 1, 1),
+    ("int", "if ((x += 6) > 0) return 5; return 6;", 1, 1),
+    ("int", "x; x; return 0;", 2, 0),
+    ("int", "x = 1; x = 1; return 0;", 0, 2),
+    ("int", "return x + x;", 2, 0),
+    ("int", "return x == 5 || x == 7;", 2, 0),
+    ("int", "int a = x, b = y; return a - b;", 1, 0),
+    ("int", "x = x; return x & 0200 ? 1 : 2;", 2, 1),
+    ("char", "return x++;", 1, 1),
+    ("char", "x |= 4; return x == 3;", 2, 1),
+    ("unsigned char", "return x > 7 ? x : 0;", 2, 0),
+    ("long", "return x++;", 2, 2),
+    ("long", "x = 0; return x == 0;", 2, 2),
+    ("struct { int a:3, b:4; }", "x.a = 2; return x.b;", 2, 1),
+]
+
+
+@Part("volatile objects", needs_guest=False)
+def volatile(options):
+    """The number of the accesses in the text of the assembler."""
+
+    def one(level):
+        where = place("volatile" + level.replace(" ", ""))
+        for own in "volatile ", "":
+            if own == "" and "-vol" not in level:
+                continue
+            for n, (kind, body, *want) in enumerate(VOLATILE):
+                (where / "v.c").write_text(f"extern {own}{kind} x; extern {own}int y; int f(void) {{ {body} }}\n")
+                r = kb11cc(where, *level.split(), "-S", "v.c")
+                if r.returncode:
+                    return f"{body}: {(r.stdout + r.stderr).decode()[:300]}"
+                reads = writes = 0
+                for line in (where / "v.s").read_text().splitlines():
+                    op, _, operands = line.split(":")[-1].partition("\t")
+                    source, _, target = operands.rpartition(",")
+                    reads += source.startswith("_x")
+                    if target.startswith("_x"):
+                        reads += not re.match("mov|clr", op)
+                        writes += not re.match("cmp|tst|bit", op)
+                if [reads, writes] != want:
+                    return f"{level}: {own}{kind} x; {body} has {reads} reads and {writes} writes, not {want}"
+
+    return one, LEVELS
+
+
 # ---- Programs ----
 
 
 @Part("programs")
 def programs(options):
-    """tests/c: the same output as with the compilers in the first line of each file. old.c needs -trad."""
+    """tests/c: the same output as with the compilers in the first line of each file."""
 
     def one(file):
         where, oracles = place(file.stem), file.read_text().split("oracle: ")[1].split(".")[0].split(", ")
         shutil.copy(file, where)
-        got, old = b"", ["-trad"] * (file.stem == "old")
+        got, own = b"", {"old": ["-trad"], "vol": ["-vol"]}.get(file.stem, [])
         for level in LEVELS:
-            r = kb11cc(where, *old, *level.split(), "-o", "new", file.name)
+            r = kb11cc(where, *own, *level.split(), "-o", "new", file.name)
             if r.returncode:
                 return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
             r = result(guest(["./new"], where))
@@ -229,6 +282,59 @@ def programs(options):
                 return f"another output than with {oracle}: {where}/got and want"
 
     return one, sorted((HERE / "c").glob("*.c"))
+
+
+@Part("structures")
+def structures(options):
+    """The places of the members of random structures, and their sizes: the same as with `cc`."""
+    types = "char {};|char {};|char {}[3];|int {};|long {};|double {};|char *{};|float {};".split("|")
+
+    def members(r, name, depth):
+        text = []
+        for i in range(r.randint(1, 7)):
+            kind, m = r.random(), f"{name}{i}"
+            if kind < 0.45:
+                text.append(
+                    (f"{r.choice(['unsigned', 'int'])} {m}:{r.choice([1, 2, 3, 4, 4, 5, 7, 8, 8, 9, 12, 15, 16])};", m, True)
+                )
+            elif kind < 0.52 and i:
+                text.append((f"unsigned :{r.choice([0, 0, 1, 3, 8, 11])};", None, True))
+            elif kind < 0.6 and depth:
+                text.append((f"struct {{ {' '.join(t for t, _, _ in members(r, m + '_', 0))} }} {m};", m, False))
+            else:
+                text.append((r.choice(types).format(m), m, False))
+        return text
+
+    def one(seed):
+        r, where, decls, body = random.Random(seed), place(f"structures{seed}"), [], []
+        for i in range(60):
+            text = members(r, f"m{i}_", 1)
+            kind = "union" if r.random() < 0.15 else "struct"
+            decls.append(f"{kind} s{i} {{ {' '.join(t for t, _, _ in text)} }} v{i};")
+            line = [f'printf("{i} %d:", sizeof(v{i}));']
+            for _, m, field in text:
+                if m and field:
+                    line.append(f"clear(&v{i}); v{i}.{m} = -1; show(&v{i}, sizeof(v{i}));")
+                elif m:
+                    line.append(f'printf(" %d", (char *)&v{i}.{m} - (char *)&v{i});')
+            body.append(f"f{i}() {{ {' '.join(line)} printf(\"\\n\"); }}")
+        calls = " ".join(f"f{i}();" for i in range(60))
+        (where / "s.c").write_text(
+            "\n".join(decls)
+            + "\nclear(p) register char *p; { register i; for (i = 0; i < 80; i++) p[i] = 0; }\n"
+            + 'show(p, n) char *p; { register i; for (i = 0; i < n; i++) if (p[i]) printf(" %d.%o", i, p[i] & 0377); }\n'
+            + "\n".join(body)
+            + f"\nchar pad[80];\nmain() {{ {calls} exit(0); }}\n"
+        )
+        lines = []
+        for r in guest(["cc", "-i", "-o", "old", "s.c"], where), kb11cc(where, "-O", "-trad", "-i", "-o", "new", "s.c"):
+            if r.returncode:
+                return f"{(r.stdout + r.stderr).decode()[:500]}"
+            lines.append(guest([f"./{'new' if lines else 'old'}"], where).stdout.splitlines())
+        bad = [f"{d}: {a.decode()} and {b.decode()}" for d, a, b in zip(decls, *lines) if a != b]
+        return bad[0] if bad or len(lines[1]) != 60 else None
+
+    return one, range(options.first, options.first + 8)
 
 
 @Part("random programs")

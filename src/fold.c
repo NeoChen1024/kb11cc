@@ -79,7 +79,7 @@ int single(int v)
 	return cnt[v] == 1 && def[v];
 }
 
-/* If the operation n gives the same result directly before the instruction `at`. */
+/* If the operation n gives the same result directly before the instruction `at`. Volatile accesses keep their order. */
 static int still(int n, int at)
 {
 	struct ins *i = &in[n], *k;
@@ -92,6 +92,8 @@ static int still(int n, int at)
 		if (i->op != LOAD)
 			continue;
 		if (k->op == CALL || k->op == CALLI || (k->op == STORE || k->op == COPY || k->op == CLEAR) && mayalias(k, i))
+			return 0;
+		if (i->fl & VOLATILE && ((k->op == LOAD || k->op == STORE) && k->fl & VOLATILE || k->op == COPY || k->op == CLEAR))
 			return 0;
 	}
 	return m == at;
@@ -124,13 +126,13 @@ static int isload(int v, int n)	/* a load that only the instruction n (or its op
 {
 	int k = def[v];
 
-	return single(v) && in[k].op == LOAD && !(in[k].fl & VOLATILE) && in[k].blk == in[n].blk && still(k, n);
+	return single(v) && in[k].op == LOAD && in[k].blk == in[n].blk && still(k, n);
 }
 
 static int sameplace(struct ins *k, struct ins *s)
 {
 	return k->op == LOAD && k->mk == s->mk && k->mb == s->mb && k->ms == s->ms && k->mo == s->mo && bytes((int)k->t) == bytes((int)s->t) &&
-	    !(k->fl & VOLATILE) && k->blk == s->blk;
+	    k->blk == s->blk;
 }
 
 /* The branch at the end of the block, if it compares the value v with 0 and the place of the store n still has v there. */
@@ -156,9 +158,9 @@ static void rmw(int n)
 	struct ins *s = &in[n], *x, *k;
 	int v = s->a, c, byte = s->t == 'b' || s->t == 'u', other, e = 0;
 
-	if (s->t == 'f' || s->t == 'd' || !def[v] || s->fl & VOLATILE)
+	if (s->t == 'f' || s->t == 'd' || !def[v])
 		return;
-	if (cnt[v] != 1 && (cnt[v] != 2 || (e = testof(v, n)) == 0))
+	if (cnt[v] != 1 && (cnt[v] != 2 || (e = testof(v, n)) == 0 || s->fl & VOLATILE && !((int)s->next == e && in[e].k <= NE)))
 		return;
 	x = defof(v);
 	if (x->blk != s->blk || !(x->op == ADD || x->op == SUB || x->op == AND || x->op == OR || x->op == XOR || x->op == NEG || x->op == COM ||
@@ -180,6 +182,8 @@ static void rmw(int n)
 	k = defof(v);
 	if (!sameplace(k, s) || !still((int)def[v], n) || v == other)
 		return;
+	if (k->fl & VOLATILE && cnt[v] != 1)
+		return;			/* the load stays for the other uses, so this would be a second one */
 	x->a = v;
 	x->b = other;
 	x->fl |= LATE;
@@ -239,7 +243,7 @@ void lookahead(int b)
 			test(n);
 	for (n = bl[b].first; n; n = in[n].next) {
 		i = &in[n];
-		if (i->op != LOAD || i->fl & (FOLD | VOLATILE) || !single((int)i->d) || i->t == 'f')
+		if (i->op != LOAD || i->fl & FOLD || !single((int)i->d) || i->t == 'f')
 			continue;
 		m = user(n);
 		if (m == 0)

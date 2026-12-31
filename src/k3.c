@@ -821,7 +821,8 @@ static void function(char *name)
 	int n, k, dead = 0;
 
 	start = ftell(stdin);
-	printf(".text\n.even\n%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", symbol(name, (int)strlen(name)), ++number);
+	printf(".text\n.even\n%s:", symbol(name, (int)strlen(name)));
+	printf("~~%s:jsr\tr5,csv\nsub\t$LF%d,sp\n", name, ++number);
 	countcalls(name);
 	frame = nvalues = 0;
 	nspare[0] = nspare[1] = nspare[2] = 0;
@@ -925,7 +926,7 @@ int main(int argc, char **argv)
 		case 'C':
 			s = word();
 			printf(".comm\t%s,", symbol(s, (int)strlen(s)));
-			printf("%u.\n", (u16)num());
+			printf("%o\n", (u16)num());	/* as cc: the Makefile of the kernel changes these lines */
 			break;
 		case 'B':
 			s = word();

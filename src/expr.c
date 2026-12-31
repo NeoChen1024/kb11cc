@@ -769,6 +769,12 @@ struct node *assignment(void)
 		return l;
 	next();
 	r = value(assignment());
+	/* (type)x = v: the variable x gets v as a value of this type */
+	if (traditional && l->op == O_CAST && isobject(l->l) && size(l->t) == size(l->l->t)) {
+		r = convert(r, l->t, "an assignment");
+		l = l->l;
+		r = cast(r, l->t);
+	}
 	if (!isobject(l) || l->t->k == K_ARRAY || l->t->k == K_FUNC) {
 		error("the left side is not a variable", (char *)0);
 		return l;

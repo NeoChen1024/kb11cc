@@ -6,14 +6,22 @@ itself.
 It is made for [NeoKB11](https://github.com/NeoChen1024/NeoPDP), a PDP-11/70 with an out-of-order core in an FPGA. Its
 programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
 
-**State:** the compiler works on both computers, optimizes, and compiles itself and all programs of 2.11BSD. The kernel is
-next. [`docs/design.md`](docs/design.md) has the plan, what is built, the measurements and the known limits.
+**State:** the compiler works on both computers and optimizes. On 2.11BSD it compiles itself, the kernel and all programs of
+the system. [`docs/design.md`](docs/design.md) has the plan, what is built, the measurements and the known limits.
 
 ## Build and test
 
 ```sh
 make          # the compiler for this computer, in build/
 make check    # the tests
+```
+
+On 2.11BSD, in a directory with the files of `src/`:
+
+```sh
+make            # with cc
+sh three.sh     # the compiler compiles itself two times, and the results must be the same
+make install    # to /usr/local
 ```
 
 `build/kb11cc -Bbuild/ -o prog prog.c` compiles a program. It has the options of `cc`: `-c`, `-S`, `-E`, `-o`, `-D`, `-U`, `-I`, `-p`,
@@ -25,6 +33,7 @@ These are its own:
 | `-O0`, `-O1`, `-O` | No optimizer, the optimizer with the simple code generator, or everything. Without an option it is `-O0` |
 | `-trad` | The C of before C89, as the `cc` of 2.11BSD takes it (below) |
 | `-priv` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
+| `-vol` | All of the memory is `volatile`, apart from the variables in the frame. The kernel needs it: its drivers read device registers, and its page registers change what an address means |
 | `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
 
 With `-trad`:

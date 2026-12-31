@@ -107,16 +107,18 @@ static void putaddr(struct addr *a)
 		fprintf(out, a->off < 0 ? "%d" : "+%d", a->off);
 }
 
-static void memory(char *op, struct type *t)
+int written;
+
+static void memory(char *op, struct addr *a, struct type *t)
 {
-	fprintf(out, "%s%c%s", op, letter(t), t->q & Q_VOLATILE ? "!" : "");
+	fprintf(out, "%s%c%s", op, letter(t), t->q & Q_VOLATILE || written && a->k != 's' && a->k != 'p' ? "!" : "");
 }
 
 static int load(struct addr *a, struct type *t)
 {
 	int v = ++lastvalue;
 
-	memory("L", t);
+	memory("L", a, t);
 	fprintf(out, " %d", v);
 	putaddr(a);
 	putc('\n', out);
@@ -125,7 +127,7 @@ static int load(struct addr *a, struct type *t)
 
 static void store(struct addr *a, struct type *t, int v)
 {
-	memory("S", t);
+	memory("S", a, t);
 	putaddr(a);
 	fprintf(out, " %d\n", v);
 }
@@ -606,7 +608,7 @@ void genvoid(struct node *n)
 	case O_CON: case O_FCON: case O_ADDR: case O_STR:
 		return;
 	case O_NAME:
-		if ((n->t->q & Q_VOLATILE) && n->t->k != K_STRUCT)
+		if ((n->t->q & Q_VOLATILE || written) && n->t->k != K_STRUCT)
 			gen(n);
 		return;
 	case O_CAST:

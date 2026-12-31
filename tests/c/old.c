@@ -101,5 +101,8 @@ main()
 	printf("%d %d %d\n", kindof(0), kindof(1), kindof(2));
 	skip();
 	printf("%d %o\n", i_, *place);
+	/* a cast on the left side */
+	(char *)i_ = "abc" + 1;
+	printf("%c\n", *(char *)i_);
 	exit(0);
 }

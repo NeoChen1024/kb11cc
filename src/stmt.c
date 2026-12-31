@@ -390,8 +390,11 @@ int main(int argc, char **argv)
 	 */
 	char buffers[2][256], strings[STRMAX];
 
-	if (argc > 1 && strcmp(argv[1], "-trad") == 0)
-		traditional = 1;
+	for (c = 1; c < argc; c++)
+		if (strcmp(argv[c], "-trad") == 0)
+			traditional = 1;
+		else if (strcmp(argv[c], "-vol") == 0)
+			written = 1;
 	strbuf = strings;
 	out = stdout;
 	data = tmpfile();

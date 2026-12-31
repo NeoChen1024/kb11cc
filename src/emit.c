@@ -881,7 +881,9 @@ static void enter(char *name)
 {
 	int k;
 
+	/* as cc: the second label is for the debuggers. ld changes the first one for a function in an overlay */
 	printf(".even\n%s:", symbol(name, (int)strlen(name)));
+	printf("~~%s:", name);
 	if (!bare) {
 		printf("jsr\tr5,csv\n");
 		countcalls(name);

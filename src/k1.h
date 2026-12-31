@@ -100,6 +100,7 @@ extern char *tokstr;		/* the characters of a string */
 extern int toklen;		/* their number, with the 0 at the end */
 extern int errors;
 extern int traditional;		/* the C of before C89 (README.md) */
+extern int written;		/* -vol: all of the memory is volatile, apart from the frame */
 void lexinit(void);
 void next(void);
 int peek(void);

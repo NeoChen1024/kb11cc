@@ -73,17 +73,15 @@ static struct type *structure(int isunion)
 				m->bit_ = bit;
 				m->bits_ = (u8)bits;
 				bit += (int)bits;
-				sz = 2;
 				if (bit == 16) {
 					off += 2;
 					bit = 0;
-					sz = 0;
 				}
+				sz = bit ? 2 : 0;
 			} else {
-				if (bit) {
-					off += 2;
-					bit = 0;
-				}
+				/* as cc: a character can be in the second byte of the word of the fields */
+				off += (bit + 7) >> 3;
+				bit = 0;
 				if (align(t) == 2)
 					off = (off + 1) & ~1;
 				m->off = off;
@@ -434,8 +432,11 @@ static void fill(u16 off)
 	if (held) {
 		held = 0;
 		fill(heldoff);
-		fprintf(data, "w %d\n", (i16)heldword);
-		pos += 2;
+		if (off == heldoff + 1)		/* a character is in the second byte */
+			fprintf(data, "b %d\n", (int)heldword & 0377);
+		else
+			fprintf(data, "w %d\n", (i16)heldword);
+		pos += off == heldoff + 1 ? 1 : 2;
 	}
 	if (off > pos)
 		fprintf(data, "z %u\n", off - pos);
