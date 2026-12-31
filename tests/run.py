@@ -15,6 +15,7 @@ from pathlib import Path
 
 import random_c
 import random_cpp
+import random_s
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent / "build"
@@ -42,6 +43,7 @@ SOURCES = {
     "k2": "ir read change calls mem irin irout flow ssa simple opt loop inline piece write".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read mem asm irin irout flow fold sel ra emit".split(),
+    "kas": ["kas"],
     "kld": ["kld", "ldfile", "ldout", "ldlto"],
     "klto": ["klto", "ldfile", "irin", "irout"],
     "kb11cc": ["kb11cc"],
@@ -452,6 +454,46 @@ def random_programs(options):
     return one, range(options.first, options.first + options.count)
 
 
+# ---- The assembler ----
+
+
+def objects(where, name, *more):
+    """The results of `as` of 2.11BSD and of kas for the file NAME.s: the object, or the lines with an error."""
+    results = []
+    for program, run_ in (["as"], guest), ([BUILD / "kas"], run), *more:
+        out = where / f"{name}.o"
+        out.unlink(missing_ok=True)
+        r = run_([*program, "-u", "-o", out.name, f"{name}.s"], where)
+        if r.returncode:
+            text = (r.stdout + r.stderr).decode("latin1")
+            lines = re.findall(r"(?m)^\S (\d{4})$" if program == ["as"] else r"(?m)^\S+:(\d+): ", text)
+            results.append({int(n) for n in lines} or text)
+        else:
+            results.append(out.read_bytes())
+    return results
+
+
+@Part("assembler")
+def assembler(options):
+    """tests/random_s.py: the same objects as from `as`, byte for byte, and the first error in the same line."""
+
+    def one(seed):
+        where = place(f"assembler{seed}")
+        for k in range(12):
+            wrong = k % 4 == 3
+            text = random_s.program(100 * seed + k, 5 + (seed * 12 + k) % 300, 0.02 if wrong else 0.0)
+            (where / f"{k}.s").write_text(text)
+            old, new = objects(where, str(k))
+            # `as` does not count the lines behind an .if that is not true, and the line of a wrong statement
+            if isinstance(old, set) and isinstance(new, set) and (".if " in text or min(old) == min(new)):
+                continue
+            if old != new:
+                return f"{where}/{k}.s: another result than from as, {[r if isinstance(r, set) else type(r) for r in (old, new)]}"
+        shutil.rmtree(where)
+
+    return one, range(options.first, options.first + options.count)
+
+
 # ---- The linker ----
 
 # Three files that call each other, with all kinds of objects, and arguments of ld. The output must be the same, byte for byte.
@@ -695,6 +737,11 @@ def generation(options, name, compiler):
             if here.returncode or there.returncode or here.stdout != there.stdout:
                 return f"{p} for {name}.c: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
             (where / out).write_bytes(here.stdout)
+            if p == "k3":
+                shutil.copy(where / out, where / f"{name}.a.s")
+                there = objects(where, f"{name}.a", (["bin/kas"], guest))
+                if not there[0] == there[1] == there[2] or not isinstance(there[0], bytes):
+                    return f"kas for {name}.c: not the same objects from as, kas here, and kas there"
 
     return one, [*names, "r", *tests]
 

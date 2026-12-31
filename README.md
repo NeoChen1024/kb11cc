@@ -8,8 +8,9 @@ programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
 
 **State:** the compiler works on both computers and optimizes. On 2.11BSD it compiles itself, the kernel and all programs of
 the system. [`docs/design.md`](docs/design.md) has the plan, what is built, the measurements and the known limits.
-[`docs/linker.md`](docs/linker.md) describes the linker `kld` and the optimization of complete programs, and
-[`docs/preprocessor.md`](docs/preprocessor.md) the preprocessor `kcpp`.
+[`docs/linker.md`](docs/linker.md) describes the linker `kld` and the optimization of complete programs,
+[`docs/preprocessor.md`](docs/preprocessor.md) the preprocessor `kcpp`, and [`docs/assembler.md`](docs/assembler.md) the assembler
+`kas`.
 
 ## Build and test
 
@@ -54,13 +55,12 @@ With `-trad`:
 
 `asm("text")` is a statement: its text goes to the assembler.
 
-`make` needs only a C compiler. For more than `-S`, and for the tests that run
-programs of 2.11BSD, two things from NeoPDP are necessary. Without them, these tests print SKIPPED:
+`make` needs only a C compiler. These variables give the places of two things from NeoPDP:
 
 | Variable | Contents |
 |---|---|
-| `KB11_EXEC` | The program `neokb11-exec`, which runs programs of 2.11BSD |
-| `KB11_ROOT` | A directory with the files of 2.11BSD (`make exec-pdp11` in NeoPDP makes `build/211bsd-root`) |
+| `KB11_ROOT` | A directory with the files of 2.11BSD (`make exec-pdp11` in NeoPDP makes `build/211bsd-root`). The compiler needs it for the headers and the libraries |
+| `KB11_EXEC` | The program `neokb11-exec`, which runs programs of 2.11BSD. Only the tests need it. Without it, they print SKIPPED for these parts |
 
 ## Licence
 

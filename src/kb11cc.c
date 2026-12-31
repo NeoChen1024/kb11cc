@@ -1,6 +1,6 @@
 /*
- * The command. On 2.11BSD, `as` is that of the system. On another computer, KB11_EXEC and KB11_ROOT (README.md) run it, and
- * kcpp and kld read the headers and the libraries of 2.11BSD there.
+ * The command. On another computer, kcpp and kld read the headers and the libraries of 2.11BSD in the directory KB11_ROOT
+ * (README.md).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +8,6 @@
 #include <signal.h>
 #ifdef pdp11
 #define PASSES "/usr/local/lib/kb11cc/"
-#define AS "/bin/as"
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
 #define GCRT0 "/usr/lib/gcrt0.o"
@@ -18,7 +17,6 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #define PASSES ""
-#define AS "as"
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
 #define GCRT0 "/usr/lib/gcrt0.o"
@@ -87,25 +85,6 @@ static void add(char *s)
 }
 
 /* A program of 2.11BSD. */
-static void guest(char *s)
-{
-	nargs = 0;
-#ifndef pdp11
-	{
-		char *program = getenv("KB11_EXEC"), *root = getenv("KB11_ROOT");
-
-		if (program == 0 || root == 0)
-			fatal("KB11_EXEC and KB11_ROOT are not set: only -S and -E work", "");
-		add(program);
-		add("--root");
-		add(root);
-		add("--work");
-		add(".");
-	}
-#endif
-	add(s);
-}
-
 /* Runs the command with its standard input and output. The result is 0 if it is right. */
 static int run(char *in, char *output)
 {
@@ -253,7 +232,8 @@ static int compile(char *file, int last, char *output)
 	}
 	if (last == 'S' || last == 'E' || last == 'P')
 		return 0;
-	guest(AS);
+	nargs = 0;
+	add(join(passes, "kas"));
 	add("-u");
 	add("-o");
 	o = last == 'c' && output ? output : suffix(file, ".o");

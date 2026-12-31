@@ -12,11 +12,9 @@
 #ifdef pdp11
 #define PASSES "/usr/local/lib/kb11cc/"
 #define TEMP "/tmp/"
-#define AS "/bin/as"
 #else
 #define PASSES ""
 #define TEMP ""			/* as of 2.11BSD sees the current directory, but not /tmp */
-#define AS "as"
 #endif
 
 static char prefix[30];
@@ -147,16 +145,7 @@ static int compile(int n)
 		return 1;
 	unlink(temporary(n, "b"));
 	k = 0;
-#ifndef pdp11
-	args[k++] = getenv("KB11_EXEC");
-	args[k++] = "--root";
-	args[k++] = getenv("KB11_ROOT");
-	args[k++] = "--work";
-	args[k++] = ".";
-	if (args[0] == 0 || args[2] == 0)
-		error(FATAL, "KB11_EXEC and KB11_ROOT are not set: there is no assembler");
-#endif
-	args[k++] = AS;
+	args[k++] = join(passes, "kas");
 	args[k++] = "-u";
 	args[k++] = "-o";
 	args[k++] = temporary(n, ".o");

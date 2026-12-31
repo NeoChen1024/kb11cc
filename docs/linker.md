@@ -70,7 +70,7 @@ so a program without `-lto` has a usual link.
    from its start and from these objects. A library gives its files with the rules of `ld`.
 2. `klto` writes the reached functions and objects into units, a called function before its callers. A unit is as large as a file
    that the passes can compile. An overlay has its own units.
-3. `k2`, `k4`, `k3` and `as` compile each unit.
+3. `k2`, `k4`, `k3` and `kas` compile each unit.
 4. `kld` links the units in the place of the objects, together with the usual objects.
 
 A static name that two files have gets a number in the units. If the program is too large for the tables of `klto` (1450 names,

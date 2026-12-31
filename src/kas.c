@@ -477,6 +477,10 @@ static struct sym *external;	/* of the last expression: the symbol of another fi
 
 static void outbyte(u16 v, int type)
 {
+	if (pass < 0) {
+		dot->value++;
+		return;
+	}
 	if (dot->type == T_BSS) {
 		error("bss cannot have contents");
 		return;
@@ -498,6 +502,10 @@ static void outword(u16 v, int type, int relative)
 {
 	int r;
 
+	if (pass < 0) {
+		dot->value += 2;
+		return;
+	}
 	if (dot->type == T_BSS) {
 		error("bss cannot have contents");
 		return;
@@ -784,20 +792,25 @@ static void branch(u16 op)	/* to the last expression */
 	outword(op, T_UNDEF, 0);
 }
 
-static void jump(u16 op)	/* jbr and the others: a branch if it is not too long */
+/*
+ * jbr and the others: a branch if it is not too long. `as` compares the addresses as numbers with a sign, so some jumps over
+ * the address 32768 are long there. The same comparison here gives the same objects.
+ */
+static void jump(u16 op)
 {
-	int d, k = op == 0400 ? 4 : 6, long_;
+	int d, k = op == 0400 ? 4 : 6, long_, ahead;
 
 	newexpression();
 	d = (i16)(evalue - dot->value);
+	ahead = (i16)evalue > (i16)dot->value;
 	if (pass < 0) {
-		dot->value += etype == dot->type && d < 0 && d >= -254 ? 2 : k;
+		dot->value += etype == dot->type && (i16)evalue < (i16)dot->value && d >= -254 ? 2 : k;
 		return;
 	}
 	long_ = njumps >= JUMPS;
 	if (pass == 0) {
 		if (!long_) {
-			if (d > 0)
+			if (ahead)
 				d -= moved;
 			long_ = d < -254 || d > 256;
 			if (long_)
@@ -1168,7 +1181,7 @@ static void begin(void)		/* what each pass starts with */
 	base->value = 0;
 	contents = &text;
 	relocation = &textrel;
-	njumps = 0;
+	njumps = moved = 0;
 	saved = 0;
 	rewind_();
 	for (k = 0; k < 10; k++) {
@@ -1237,7 +1250,7 @@ static char *fixed[] = {
 	"35 400 0 jbr", "36 1000 400 jne jeq jge jlt jgt jle", "36 100000 400 jpl jmi jhi jlos jvc jvs jcc jcs", "36 103000 0 jhis jec",
 	"36 103400 0 jlo jes",
 	"15 5000 100 clr com inc dec neg adc sbc tst ror rol asr asl", "15 105000 100 clrb comb incb decb negb adcb sbcb tstb rorb rolb asrb aslb",
-	"15 100 200 jmp swab", "15 6500 100 mfpi mtpi sxt", "15 106400 100 mtps mfpd mtpd mfps", "15 170300 0 stst", "15 7000 200 csm tstset wrtlck",
+	"15 100 200 jmp swab", "15 6500 100 mfpi mtpi sxt", "15 106400 100 mtps mfpd mtpd mfps", "15 170300 0 stst", "15 7000 200 csm tstset", "15 7300 0 wrtlck",
 	"7 4000 0 jsr", "10 200 0 rts", "11 104400 0 sys", "11 230 0 spl", "11 6400 0 mark", "31 77000 0 sob",
 	"1 240 1 nop clc clv", "1 244 4 clz cln", "1 257 2 ccc sec", "1 262 2 sev sez", "1 270 7 sen scc",
 	"1 0 1 halt wait rti bpt iot reset rtt mfpt",
