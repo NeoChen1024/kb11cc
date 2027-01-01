@@ -110,7 +110,7 @@ static int run(char **args, char *input, char *output)
 
 static int pass(char *name, char *option, char *input, char *output)
 {
-	char *args[4], *path = join(passes, name);
+	char *args[5], *path = join(passes, name);
 	int k = 1;
 
 	args[0] = path;
@@ -118,6 +118,8 @@ static int pass(char *name, char *option, char *input, char *output)
 		args[k++] = option;
 	if (tight && strcmp(name, "k3"))
 		args[k++] = "-size";
+	if (getenv("KLDNINL") && strcmp(name, "k2") == 0)
+		args[k++] = "-ninl";
 	args[k] = 0;
 	k = run(args, input, output);
 	free(path);

@@ -47,6 +47,9 @@ int ranges(void);
 void lasttests(void);
 void sink(void);
 
+/* calls.c */
+int waits(char *name);
+
 /* write.c */
 void optimize(void);
 void writefunction(char *name);

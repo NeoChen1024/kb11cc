@@ -6,6 +6,7 @@
 extern jmp_buf start;		/* ir.c */
 
 int small_;
+#define MAXOBJECT 32		/* a function with a larger one stays: in a recursive caller, each call would need this room */
 int spent;
 #define MAXLABEL (300 * big)
 #define MAXVARS 256
@@ -268,6 +269,8 @@ void readfunction(char *name)
 			slotof(&i);
 			sl[i.mb].size = k;
 			sl[i.mb].t = XTYPES[c & 7];
+			if (k > MAXOBJECT)
+				small_ = 0;
 			if (small_ && cur->body == 0)
 				keepitem(from, 0, name);
 			continue;
@@ -367,12 +370,15 @@ void readfunction(char *name)
 /* The function name again, if it was too large: `first` without the functions in it, then in pieces, or it stays as it is. */
 void toolarge(char *name, int first)
 {
+	refuse(0);
 	if (first) {
 		inlining = 2;
 		skip(next());	/* its name */
 		readfunction(name);
 		function(name);
-	} else if (whole || !pieces(name))
+	} else if (whole || !pieces(name)) {
+		refuse(1);
 		copyfunction();
+	}
 	inlining = 1;
 }

@@ -34,6 +34,11 @@ static void slotof(struct ins *i)
 			newslot();
 }
 
+i32 refused(void)
+{
+	return 0;
+}
+
 void readfunction(char *name)
 {
 	int c, n, b, ended = 0;

@@ -160,6 +160,24 @@ NeoPDP's `kdb` calculates stack depth from machine code.
 
 With `-lto`, all 2.11BSD programs fit within memory and overlay limits.
 
+### Functions with one call
+
+`klto` marks each function that has exactly one call, if the caller is behind it in the same unit, all calls are known and
+nothing takes its address. `k2` keeps such a function out of its output and puts it in the place of the call. If this is not
+possible, `k2` goes back in the file and compiles the function as usual. The reasons:
+
+- The function has a `switch`, inline assembly, `setjmp`, or a variable of more than 32 bytes. In a recursive caller, each
+  call would need room for this variable.
+- The function has more than 500 bytes of IR, or the caller has no room for it.
+- The call has fewer arguments than the function uses.
+- The program has `-ninl`.
+
+With `-g`, the code of such a function has the line of the call.
+
+**[measured]** 2027-01-01, RTL model: Whetstone with `libfm` needs 519431 instructions and 1.10 million clocks for one loop, and
+810672 instructions and 1.83 million clocks without this step. Its array function gets the address of a global, so after the
+inlining the array can stay in registers. The 14 programs of [`design.md`](design.md) have 0.08 % more instructions.
+
 ## Not built and rejected ideas
 
 ### Deferred or unbuilt
@@ -184,8 +202,6 @@ With `-lto`, all 2.11BSD programs fit within memory and overlay limits.
   `kb11cc` passes by -3 % to +1 % while increasing text by 4 % **[measured]** (2026-12-31). Raising `k2`'s inlining
   limits increased instructions by up to 42 % on two passes because larger functions spilled registers and split into
   pieces.
-- **Inlining single-caller functions:** 15 % to 38 % of functions across 11 programs have one call site, but calls to
-  eligible functions represent at most 0.2 % of clocks in the compiler passes **[measured]**.
 
 ## The default
 

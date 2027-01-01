@@ -5,11 +5,13 @@
 #include "port.h"
 
 /*
- * A name of a function starts with the byte 1 or 2 if so many words of its arguments are in r0 and r1. Only klto makes such
- * names, for functions with calls that are all known. Their other arguments are on the stack as if the first ones did not exist.
+ * A name of a function can start with a byte below 8, which only klto makes, for functions with calls that are all known. Its low
+ * two bits are the words of the arguments that are in r0 and r1. The other arguments are on the stack as if these did not exist.
+ * ONCE: the function has only one call, behind it in the same file. k2 puts it in the place of this call if it can.
  */
-#define INREGS(name) (*(name) == 1 || *(name) == 2 ? *(name) : 0)
-#define PLAINNAME(name) ((name) + (*(name) == 1 || *(name) == 2))
+#define INREGS(name) (*(name) < 8 ? *(name) & 3 : 0)
+#define ONCE(name) (*(name) < 8 && *(name) & 4)
+#define PLAINNAME(name) ((name) + (*(name) < 8))
 
 /* An item starts with its code. The first ones have a type in the low 3 bits. */
 #define XTYPES "wldfbuvm"

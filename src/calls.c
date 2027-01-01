@@ -10,6 +10,8 @@ struct body {
 	int nvalues, nslots, nlabels, t;
 	char kinds[ARGS];	/* the class of the argument at each word, or 0 */
 	int weight;
+	i32 at;			/* ONCE: 1 + its place in the file, if it is not in the output yet */
+	int late;		/* its call stays: it is necessary in the output */
 };
 static struct body *bodies;	/* inlining == 2: not for this function */
 static int kept;		/* bytes of all bodies */
@@ -74,7 +76,7 @@ void keepitem(u8 *from, int n, char *name)
 
 	if (n) {
 		weight += weightof(i);
-		if (weight > DEAR || i->op == SW || i->op == RETM)
+		if (weight > DEAR && !ONCE(name) || i->op == SW || i->op == RETM)
 			small_ = 0;
 		if (i->op == CALL && (syms[i->ms][0] == '"' || strcmp(syms[i->ms], name) == 0 || strcmp(syms[i->ms], "setjmp") == 0 || strcmp(syms[i->ms], "_setjmp") == 0))
 			small_ = 0;
@@ -111,6 +113,7 @@ void closebody(char *name)
 	b->nlabels = cur->nlabels;
 	b->t = rtype;
 	memcpy(b->kinds, kinds, ARGS);
+	b->at = b->late = 0;
 	b->next = bodies;
 	bodies = b;
 	kept += ntext;
@@ -121,18 +124,49 @@ static int kindof(int t)
 	return t == 'l' ? 'l' : t == 'd' || t == 'f' ? 'd' : 'w';
 }
 
-/* The call n is at the end of its block. If its function is a small one, the next items are those of this function. */
-int entercall(int n)
+/* ---- Functions with one call ---- */
+
+/* If the function that the reader has read is not in the output now, but its call gets it. */
+int waits(char *name)
+{
+	hidden = ONCE(name) && small_ && back == 0;
+	if (hidden)
+		bodies->at = itemat + 1;
+	return hidden;
+}
+
+i32 refused(void)		/* 1 + the place of such a function whose call stays, or 0 */
 {
 	struct body *f;
+	i32 at_;
+
+	for (f = bodies; f; f = f->next)
+		if (f->late && f->at) {
+			at_ = f->at;
+			f->at = 0;
+			return at_;
+		}
+	return 0;
+}
+
+void refuse(int late)
+{
+	struct body *f;
+
+	for (f = bodies; f; f = f->next)
+		f->late = late;
+}
+
+/* ---- The calls ---- */
+
+static int enter(int n, struct body *f)
+{
 	struct context *c;
 	int k, o, deep = 0, s;
-	char *name = syms[in[n].ms];
 	u16 push[ARGS];
 
-	for (f = bodies; f && strcmp(f->name, name); f = f->next)
-		;
-	if (f == 0 || inlining == 2 || naming || in[n].t != 'v' && in[n].t != f->t || in[n].t == 'm' || nin > maxread / 2 || nbl > maxbl / 2)
+	o = ONCE(f->name) ? maxread / 4 - 4 * f->weight : 0;
+	if (inlining == 2 || naming || in[n].t != 'v' && in[n].t != f->t || in[n].t == 'm' || nin > maxread / 2 + o || nbl > maxbl / 2)
 		return 0;
 	for (c = cur; c; c = c->up)
 		if (++deep > 4 || c->body == f)
@@ -155,7 +189,7 @@ int entercall(int n)
 	for (k = 0; k < ARGS; k++)
 		if (f->kinds[k] && push[k] == 0)
 			return 0;
-	if (f->weight > CHEAP + o / 2) {
+	if (f->weight > CHEAP + o / 2 && !ONCE(f->name)) {
 		if (tight || spent + f->weight > BUDGET)
 			return 0;
 		spent += f->weight;
@@ -185,6 +219,21 @@ int entercall(int n)
 	source = 1;
 	cur = c;
 	return 1;
+}
+
+/* The call n is at the end of its block. If its function is a small one, the next items are those of this function. */
+int entercall(int n)
+{
+	struct body *f;
+
+	for (f = bodies; f; f = f->next)
+		if (strcmp(f->name, syms[in[n].ms]) == 0) {
+			if (enter(n, f))
+				return 1;
+			f->late = !naming;
+			break;
+		}
+	return 0;
 }
 
 /* An access to an argument of such a function: its slot has the type of the call. */

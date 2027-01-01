@@ -439,6 +439,8 @@ static void link_(void)
 	nargs = 0;
 	if (tight)
 		setenv("KLDSIZE", "1", 1);	/* see ldlto.c. -s is an option of ld */
+	if (noinline)
+		setenv("KLDNINL", "1", 1);
 	add(join(passes, "kld"));
 	add("-X");
 	s = profile == 2 ? GCRT0 : profile ? MCRT0 : CRT0;

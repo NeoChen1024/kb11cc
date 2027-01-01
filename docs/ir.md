@@ -9,7 +9,8 @@ document: one item per line, starting with the opcode name, with decimal numbers
 ## Names and addresses
 
 - A symbol is a C identifier, or `.` followed by a decimal number for a file-local object.
-- `klto` prefixes a function name with byte `1` or `2` when that many leading argument words pass in `r0` and `r1`.
+- `klto` prefixes a function name with a byte below `8` when it knows all calls. The low two bits give the number of leading
+  argument words that pass in `r0` and `r1`. Bit `4` marks a function that has only one call, behind it in the same file.
   `irtext` prints this suffix as `/1` or `/2`. Remaining arguments start at the base of the stack frame as if the
   register arguments were absent.
 - `L` denotes a function-local label number; `v` denotes an SSA/value number.

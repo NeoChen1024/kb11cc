@@ -32,6 +32,7 @@ void openbody(void);		/* a function starts */
 void keepitem(u8 *from, int n, char *name);	/* one more item of it, the instruction n or 0, while small_ is not 0 */
 void closebody(char *name);	/* its end, if small_ is not 0 */
 int entercall(int n);		/* 1: the next items are those of the function that the call n needs */
+void refuse(int late);		/* 1: no call in the function that is read now gets its function, 0: this is not known yet */
 int argument(int b, int n);	/* the access n to an argument of such a function */
 extern int small_;			/* the function can be in the place of a call */
 extern int spent;			/* of the budget of this function */

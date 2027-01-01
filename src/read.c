@@ -225,16 +225,37 @@ void copyfunction(void)
 	} while (c != X_END);
 }
 
+i32 itemat, back;
+int hidden;
+
 void filter(void)
 {
-	static i32 at;
 	static char name[NAME];	/* static: longjmp() must not change these */
 	static int tried, again;
 	static char seen[NAME];		/* the last symbol that other files see: this item comes before the function */
 	int c;
+	i32 late;
 	char *s;
 
-	for (at = place(); (c = next()) != X_EOF; at = place()) {
+	for (;;) {
+		itemat = place();
+		c = next();
+		if (c == X_FILE && hidden) {	/* of a function that is not in the output */
+			skip(c);
+			continue;
+		}
+		if (c != X_FILE && ((late = refused()) != 0 || back)) {
+			/* the functions whose calls stay are in the output behind the one with the calls and its files */
+			if (back == 0)
+				back = itemat;
+			goback(late ? late - 1 : back);
+			if (late == 0)
+				back = 0;
+			itemat = place();
+			c = next();
+		}
+		if (c == X_EOF)
+			break;
 		if (c != X_FUNC) {
 			s = (char *)ip;
 			copyitem(c);
@@ -244,14 +265,14 @@ void filter(void)
 		}
 		strncpy(name, name_(), NAME - 1);
 		isglobal = strcmp(name, seen) == 0;
-		piece = argalways = tried = 0;
+		piece = argalways = tried = hidden = 0;
 		nshared = 1;
 		again = setjmp(start);
 		if (again) {
 			if (piece)
 				exit(3);	/* kb11cc runs the optimizer again, with another option */
 			source = 0;
-			goback(at);
+			goback(itemat);
 			toolarge(name, again == 1 && !tried++);
 		} else {
 			readfunction(name);

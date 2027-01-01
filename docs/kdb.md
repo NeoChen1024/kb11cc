@@ -102,6 +102,8 @@ Expressions use C syntax and types. `kdb` only reads: assignments, `++`, `--`, `
 ## Optimized programs
 
 * `kb11cc` writes the places of local variables only with `-O0` and without `-lto`.
+* With `-O`, a function can be in the place of its call, and with `-lto` each function with only one call. Then `bt` does not
+  show it, and a breakpoint at its name does not stop there. `-ninl` prevents this.
 * Arguments are read from the stack. With the optimizer, a changed argument can be in a register, and the stack keeps the old value.
 * With `-lto`, arguments can arrive in `r0` and `r1`. They are known only at the first instruction of the function. After it,
   `bt` shows `?`.

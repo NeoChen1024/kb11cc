@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -822,6 +823,18 @@ def parts(table, k):
         k += 8 + size + (size & 1)
 
 
+def functions(program):
+    """The name and the address of each function of a program without overlays."""
+    data = program.read_bytes()
+    head = struct.unpack("<8H", data[:16])
+    start = 16 + head[1] + head[2]
+    for k in range(start, start + head[4], 8):
+        high, low, kind, value = struct.unpack("<4H", data[k : k + 8])
+        name = data[start + head[4] + (high << 16 | low) :].split(b"\0")[0].decode("latin1")
+        if kind & 0o37 == 2 and name[:1] in "_~":
+            yield name.lstrip("_~"), value
+
+
 def linetable(program):
     """The entries (overlay, address, file, line) of PROGRAM.kdbg (docs/debug.md)."""
     code, table = program.read_bytes(), Path(f"{program}.kdbg").read_bytes()
@@ -1110,7 +1123,7 @@ def lines(options):
             return f"{bad[:4]}, {seen}"
 
     ways = ["main two more w.s", "main -Z two more -Y w.s", "-r"]
-    levels = ["-O0", "-O1", "-O", "-O -size", "-O -cut", "-O -lto"]
+    levels = ["-O0", "-O1", "-O", "-O -size", "-O -cut", "-O -lto -ninl"]  # each file must have a function in the program
     jobs = [(w, k) for w in ways for k in levels] + [(ways[0], "-O -priv")]
     return one, jobs + [(f, k) for f in sorted((HERE / "c").glob("*.c")) for k in ("-O0", "-O", "-O -lto")]
 
@@ -1196,6 +1209,59 @@ def sizes(options):
         r = f(place(f"size-{f.__name__}-{argument}"), argument)
         return r and f"{f.__name__}: {r}"
 
+    def once(where, option):
+        """Functions with one call: -lto puts them in its place, but not all of them. The output is that of -O0."""
+        body = "".join(f"x = x * 3 + (y ^ {k}); y += x >> {k % 5 + 1}; if (x == {k}) y = 0; " for k in range(90))
+        text = f"""int seen;
+static int inner(a, b) {{ int k, s = b; for (k = 0; k < a; k++) s = s * 3 + (k ^ b) - (s >> 2) + seen; seen += s; return s; }}
+static int outer(a) {{ int s = a + 1; while (s < 50) s += inner(3, s) % 7 + 9; return s * 2 - a; }}
+static double real(x, y) double x, y; {{ double t = x * y + 1.5; while (t > 9.0) t = t / 2.0 - y * 0.25; return t + x; }}
+static int array(n) {{ char text[2000]; int k, s = 0; for (k = 0; k < 2000; k += 99) text[k] = n + k; for (k = 0; k < 2000; k += 99) s += text[k]; return s; }}
+int again(n) {{ return n == 0 ? 1 : again(n - 1) * 3 + array(n); }}
+static int cases(n) {{ switch (n) {{ case 1: return 5; case 2: return 7; case 9: return 1; }} return n; }}
+int fewer(a, b, c) {{ if (b) return a * 5 + b - seen % 3; return c; }}
+static int taken(n) {{ return n * n - seen % 5 + 3; }}
+int (*pointer)() = taken;
+static int late(n) {{ int k, s = n; for (k = 0; k < 9; k++) s = s * 5 + (k ^ n) - (s >> 3) + seen % 4 + (s & 31) * k - (n | s) % 9 + (k << 3 ^ s); return s; }}
+static int both(n) {{ int k, s = n; for (k = 0; k < 7; k++) s = s * 7 + (k ^ n) - (s >> 2) + seen % 6 + (s & 63) * k - (n | s) % 5 + (k << 2 ^ s); return s; }}
+int large(x, y) {{ {body} return late(x + y); }}
+static int never(n) {{ int k; for (k = 0; k < n; k++) seen += k * n; return seen; }}
+int even(n) {{ int odd(); return n ? odd(n - 1) : seen % 2; }}
+int odd(n) {{ return n ? even(n - 1) : seen % 3 + 5; }}
+int back(n) {{ return n; printf("%d", never(n)); }}
+int main() {{ int k, s = 0; double d = 0; for (k = 0; k < 9; k++) {{ s += outer(k); d += real(d, 0.5); s ^= cases(k); }} s += early(1) - second(s) + early(s) * second(4);
+ printf("%d %d %d %d\\n", s, (int)(d * 100.0), seen, both(s) ^ both(seen)); printf("%d %d %d %d %d %d\\n", even(9), again(40), taken(3), (*pointer)(4), large(3, 4), back(6)); return 0; }}
+"""
+        # in another file, calls that stay in functions that are not the last ones
+        other = """extern int seen;
+int early(n) { int k, s = n; for (k = 0; k < 5; k++) s = s * 3 + (k ^ n) - (s >> 2) + (s & 7) * k; return fewer(s, 2) + s; }
+static int hidden(n) { int k, s = n; for (k = 0; k < 9; k++) s = s * 9 + (k ^ n) - (s >> 1) + (s & 15) * k - (n | s) % 7; return s; }
+int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); return s + n; }
+"""
+        (where / "p.c").write_text(text)
+        (where / "q.c").write_text(other)
+        results = []
+        for level in ["-O0"], ["-O", "-lto", *([option] if option else [])]:
+            r = kb11cc(where, *level, "-trad", "-i", "-o", "p", "p.c", "q.c")
+            if r.returncode:
+                return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
+            results.append(result(guest(["./p"], where)))
+        if results[0] != results[1]:
+            return f"{option}: {results[1][:200]} and not {results[0][:200]}"
+        names = {n for n in re.findall(rb"[~_](\w+)\0", (where / "p").read_bytes())}
+        here = {n for n in "inner outer real array cases early fewer hidden second taken both late never".split() if n.encode() in names}
+        stay = {"array", "both", "cases", "early", "fewer", "second", "taken"}
+        # without the inlining all functions stay
+        want = stay | ({"inner", "outer", "real", "hidden", "late", "never"} if option == "-ninl" else set())
+        if here != want and here != want - {"never"}:
+            return f"{option}: the functions {sorted(here)} are in the program, and not {sorted(want)}"
+        if option == "-g":
+            # each function has the lines of its own file
+            file = {(o, a): f for o, a, f, _ in linetable(where / "p")}
+            for name, at in functions(where / "p"):
+                if re.search(rf"\b{name}\([a-z, ]*\) ", text + other) and file.get((0, at)) != ("p.c" if re.search(rf"\b{name}\([a-z, ]*\) {{", text) else "q.c"):
+                    return f"{name}() is at {at:o}, which is in {file.get((0, at))}"
+
     def many(where, _):
         """More names than the tables of klto have room for: a warning and a usual program."""
         files, each = [f"part{k}.c" for k in range(6)], 290
@@ -1233,6 +1299,12 @@ def sizes(options):
         (large, None),
         (many, None),
         (strings, None),
+        (once, None),
+        (once, "-size"),
+        (once, "-g"),
+        (once, "-ninl"),
+        (once, "-cut"),
+        (once, "-priv"),
         (broken, "klto"),
         (broken, "k4"),
     ]
@@ -1801,7 +1873,7 @@ def debugger(options):
 
     jobs = [(values, seed) for seed in range(1, 9)]
     jobs += (
-        [(calls, way) for way in ("-O0", "-O", "-O -priv", "-O -lto")]
+        [(calls, way) for way in ("-O0", "-O", "-O -priv", "-O -lto -ninl")]
         + [(nexts, way) for way in ("-O0", "-O -priv")]
         + [(steps, "-O0"), (parted, "-O0"), (tricks, "-O0")]
         + [(registers, way) for way in ("-O0", "-O -priv", "-O -lto")]

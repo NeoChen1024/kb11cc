@@ -246,6 +246,8 @@ void optimize(void)
 
 void function(char *name)
 {
+	if (waits(name))
+		return;
 	optimize();
 	writefunction(name);
 }

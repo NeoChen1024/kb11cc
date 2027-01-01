@@ -57,6 +57,10 @@ struct def {
 /* only in a program with overlays: */
 #define CHANGES 8		/* a function: another overlay can be there when it returns to the base */
 #define CALLED 16		/* a function: an overlay calls it */
+/* for the functions with only one call: */
+#define CALL1 32		/* there is a call, from a function of the same unit behind this one */
+#define CALL2 64		/* there is another one, or the function must stay for another reason */
+#define PASSED 128		/* calls() was there */
 static struct def def[MAXDEF + 1];
 static int ndefs;
 static u16 noneat[MAXNONE];
@@ -676,7 +680,9 @@ static void calls(int n)
 			num();
 			s = name_();
 			k = num() / 2;
-			atmost(look(s, from), words < k ? words : k);
+			atmost(t = look(s, from), words < k ? words : k);
+			if (t < NONE)
+				def[t].kind |= def[t].kind & CALL1 || !(def[t].kind & PASSED) || unitof(t) != unitof(n) ? CALL2 : CALL1;
 			words = 0;
 			break;
 		case X_CALLI:
@@ -720,6 +726,7 @@ static void calls(int n)
 	}
 	if (count > LARGE)
 		atmost(n, 0);
+	def[n].kind |= PASSED;
 }
 
 /* ---- Overlays ---- */
@@ -796,6 +803,11 @@ static void registers(void)
 			calls(n);
 }
 
+static int once(int n)
+{
+	return n < NONE && (def[n].kind & (CALL1 | CALL2 | ADDRESS)) == CALL1 && !usual(n);
+}
+
 /* The name in the output: other objects can have the same one. */
 static char *newname(int n)
 {
@@ -807,8 +819,8 @@ static char *newname(int n)
 		sprintf(s, ".%d", n - NONE);
 		return s;
 	}
-	if (def[n].regs)
-		*t++ = def[n].regs;
+	if ((k = def[n].regs | once(n) << 2) != 0)
+		*t++ = k;
 	strcpy(t, tmget(&names, def[n].name));
 	if (!(def[n].flags & STATIC) || def[n].flags & NATIVE)
 		return s;
@@ -867,7 +879,7 @@ static void writeone(int n)
 	if (d ? usual(n) : flags & NATIVE) {
 		putop(X_SEES);
 		putname(s);
-	} else if (flags & FAR || !(mod[from].ov && flags & FUNC) && d && !(flags & STATIC)) {
+	} else if (flags & FAR || !once(n) && !(mod[from].ov && flags & FUNC) && d && !(flags & STATIC)) {
 		putop(X_OWN);
 		putname(s);
 	}

@@ -24,6 +24,10 @@ extern unsigned worked_;	/* the optimizer: the tables of all pieces are below th
 extern int items;		/* of the function that are read */
 /* Copies all items of a file. For each function it calls function(), or it copies the function if that is too large. */
 void filter(void);
+extern i32 itemat;		/* the place of this function in the file */
+extern i32 back;		/* if it is one that refused() gave: where the reader goes on behind it */
+extern int hidden;		/* k2: this function is not in the output, as its call gets it */
+i32 refused(void);
 void options(int argc, char **argv);	/* sets the limits */
 void function(char *name);
 void readfunction(char *name);
