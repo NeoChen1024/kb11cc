@@ -840,6 +840,61 @@ static int wordby(int n, int c)		/* with a constant */
 	return 0;
 }
 
+#define ONE 129			/* the exponent of 1.0 */
+
+static int constdouble(int n, int first)	/* the other words are 0 */
+{
+	int k = newbefore(n, CD, 0, 0, 0), j = newdcon();
+
+	dcon[j][0] = first;
+	dcon[j][1] = dcon[j][2] = dcon[j][3] = 0;
+	in[k].x = j;
+	return k;
+}
+
+/* An operation on doubles. Only what has exactly the same result: this format has no infinity, no NaN and no second 0. */
+static int doubles(int n)
+{
+	struct ins *i = &in[n];
+	int a = i->a, b = i->b, op = i->op, e;
+	u16 c;
+
+	if ((op == ADD || op == MUL) && in[a].op == CD) {
+		i->a = b;
+		i->b = a;
+		a = i->a;
+		b = i->b;
+	}
+	if (op == SUB && in[a].op == CD && dcon[in[a].x][0] == 0) {
+		i->op = NEG;
+		i->a = b;
+		i->b = 0;
+		return 0;
+	}
+	if (in[b].op != CD)
+		return 0;
+	c = dcon[in[b].x][0];
+	if (c == 0)		/* a division by 0 stays */
+		return op == MUL ? b : op == DIV ? 0 : a;
+	e = c >> 7 & 0377;
+	if (op != MUL && op != DIV || c & 0177 || e == 0 || dcon[in[b].x][1] || dcon[in[b].x][2] || dcon[in[b].x][3])
+		return 0;
+	/* a power of 2 */
+	if (e == ONE) {
+		if (c >> 15 == 0)
+			return a;
+		i->op = NEG;
+		i->b = 0;
+	} else if (op == DIV && e > 2 && dconroom()) {
+		i->b = constdouble(n, (int)(c & 0100000 | 2 * ONE - e << 7));
+		i->op = MUL;
+	} else if (op == MUL && e == ONE + 1 && c >> 15 == 0) {
+		i->op = ADD;
+		i->b = a;
+	}
+	return 0;
+}
+
 /* The result is the value that is the same as n, or 0. The instruction can change. */
 int simplify(int n)
 {
@@ -890,8 +945,10 @@ int simplify(int n)
 			return x->a;
 		return 0;
 	}
-	if (op < ADD || op > USR || t == 'd')
+	if (op < ADD || op > USR)
 		return 0;
+	if (t == 'd')
+		return doubles(n);
 	x = &in[a];
 	y = &in[b];
 	if ((op == ADD || op == MUL || op == AND || op == OR || op == XOR) && (x->op == CW || x->op == CL) && y->op != x->op) {

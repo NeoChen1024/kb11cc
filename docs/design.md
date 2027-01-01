@@ -129,6 +129,9 @@ Loop-bottom test duplication (`for`, `while`) triggers only when the test expres
 6. Narrowing of 32-bit `long` arithmetic to 16 bits where safe, and `mul` for signed 16x16-to-32-bit products.
 7. Byte idioms: `while (*p++ = *q++)` lowers to `movb (r1)+,(r0)+` plus a branch, and byte memory comparisons use
    `cmpb`.
+8. Simplification of `double` operations with a constant, only where every bit of the result stays the same: a division
+   by a power of 2 becomes a multiplication, `x * 2.0` becomes `x + x`, and `x * -1.0` becomes `-x`. D-float has no
+   infinity, NaN, or negative zero, so `x + 0.0` and `x * 0.0` need no operation. The order of additions does not change.
 
 The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1` lies after the loop. For example,
 `while (*p++) ; return p - 1;` avoids a second live register inside the loop.

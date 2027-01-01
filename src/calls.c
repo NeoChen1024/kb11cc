@@ -50,7 +50,7 @@ static int weightof(struct ins *i)
 	case LA: case REM: case CLEAR: case COPY:
 		return 1;
 	}
-	return i->t == 'l' || i->t == 'd' ? 2 : 1;
+	return i->t == 'l' ? 2 : 1;		/* the floating point has one instruction for a double */
 }
 
 /* An argument that is only read or written as a whole can be a value. */

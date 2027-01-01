@@ -733,9 +733,9 @@ static void fromdouble(struct ins *i)
 		return;
 	}
 	case DF:
+		/* to a register, this only rounds: the low half becomes 0 */
 		q = dreg(a);
-		put(I_MOVFO, q, stacktop(M_PUSH));
-		put(I_MOVOF, stacktop(M_POP), to(v, 'd'));
+		put(I_MOVFO, q, to(v, 'd'));
 	}
 }
 

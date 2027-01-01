@@ -317,6 +317,44 @@ static void inregisters(int b)
 	}
 }
 
+/*
+ * If the instruction p_ leaves the flags of its result in the register r of the floating point: 0, or P_NOV if V can be 1 then (an
+ * overflow). -1: it does not.
+ */
+static int flagsof(struct mi *p_, int r)
+{
+	if (p_->d.m != M_REG || (int)p_->d.r != r)
+		return -1;
+	switch (p_->op) {
+	case I_MOVF: case I_CLRF: case I_NEGF: case I_MOVIF: case I_MOVOF:
+		return 0;
+	case I_ADDF: case I_SUBF: case I_MULF: case I_DIVF:
+		return P_NOV;
+	}
+	return -1;
+}
+
+/* tstf behind the operation that gave the value. Between it and the jumps is only cfcc. */
+static void testf(int b, int n)
+{
+	struct mi *i = &mi[n];
+	int m, over;
+
+	if (i->prev == 0 || i->d.m != M_REG || i->next == 0 || mi[i->next].op != I_CFCC)
+		return;
+	over = flagsof(&mi[i->prev], (int)i->d.r);
+	if (over < 0)
+		return;
+	/* N is the sign. The other conditions also need V */
+	for (m = mi[i->next].next; m && (mi[m].op == I_J || mi[m].op == I_JMP); m = mi[m].next)
+		if (over && mi[m].op == I_J && (mi[m].x == LE || mi[m].x == GT))
+			return;
+	for (m = mi[i->next].next; m && (mi[m].op == I_J || mi[m].op == I_JMP); m = mi[m].next)
+		if (mi[m].op == I_J && (mi[m].x == LT || mi[m].x == GE))
+			mi[m].x = mi[m].x == LT ? MI : PL;
+	mdrop(b, n);
+}
+
 static void pairs(int b)
 {
 	int n, next, q, m, k;
@@ -336,6 +374,8 @@ static void pairs(int b)
 	for (n = mfirst[b]; n; n = next) {
 		next = mi[n].next;
 		i = &mi[n];
+		if (i->op == I_TSTF)
+			testf(b, n);
 		if (i->op != I_TST)
 			continue;
 		/* N is the sign for a comparison with 0 */

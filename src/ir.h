@@ -100,6 +100,7 @@ extern int nfree;
 void tables(void);
 int newslot(void);
 int newdcon(void);
+int dconroom(void);
 void addlast(int b, int i);
 extern int maxpool, maxslot;
 #define MAXPOOL (maxpool * big)

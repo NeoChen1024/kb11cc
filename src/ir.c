@@ -187,6 +187,11 @@ int newslot(void)
 	return nsl++;
 }
 
+int dconroom(void)
+{
+	return ndcon < MAXD;
+}
+
 int newdcon(void)
 {
 	if (ndcon >= MAXD)

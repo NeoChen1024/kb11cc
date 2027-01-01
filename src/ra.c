@@ -610,7 +610,8 @@ static void rewrite(int b, int n, int isd)
 		o->r = t;
 		return;
 	}
-	k = q & (isd ? DREG : SREG) || isd && i->op == I_MOVB || i->op == I_SOB ||
+	/* movfo to the memory writes only the half of a double */
+	k = q & (isd ? DREG : SREG) || isd && (i->op == I_MOVB || i->op == I_MOVFO) || i->op == I_SOB ||
 	    q & ONEMEM && other->m != M_REG && other->m != M_IMM || fp && isd && q & ONEMEM && other->m == M_IMM;
 	if (!k) {
 		ocopy(o, &h);
@@ -666,6 +667,17 @@ static void cluster(int b, int n, int v)
 	(void)b;
 }
 
+/* A copy between a value that is in the memory now and its own place there. */
+static int ownplace(struct opnd *o, struct opnd *place)
+{
+	struct opnd *h;
+
+	if (o->m != M_REG || (int)o->r < VREG || !(state[o->r] & SPILL))
+		return 0;
+	h = &homes[homeof[o->r]];
+	return h->m == place->m && h->r == place->r && h->o == place->o && h->s == place->s;
+}
+
 static void spill(void)
 {
 	int v, b, n, next, k;
@@ -680,6 +692,10 @@ static void spill(void)
 	for (b = 1; b; b = bl[b].next)
 		for (n = mfirst[b]; n; n = next) {
 			next = mi[n].next;
+			if ((mi[n].op == I_MOV || mi[n].op == I_MOVF) && (ownplace(&mi[n].s, &mi[n].d) || ownplace(&mi[n].d, &mi[n].s))) {
+				mdrop(b, n);
+				continue;
+			}
 			for (k = 0; k < 2; k++) {
 				struct opnd *o = k ? &mi[n].d : &mi[n].s;
 
