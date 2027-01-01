@@ -162,8 +162,10 @@ With `-lto`, all 2.11BSD programs fit within memory and overlay limits.
 
 ## The default
 
-When `kb11cc` is installed as `cc`, `-O` implies `-lto` (a design decision of 2027-01-01), so the Makefiles of 2.11BSD build
-optimized programs without a change. `cc -O -nlto` disables it. Under its own name, `kb11cc` needs the option.
+When `kb11cc` is installed as `cc`, `-lto` is the default (a design decision of 2027-01-01), so the Makefiles of 2.11BSD build
+optimized programs without a change. This includes files without `-O`: some Makefiles omit it where the old optimizer had no
+room, and the code of `-O0` would be too large for the overlays of `phantasia`. `-nlto`, `-O0`, `-O1`, and `-g` without `-O`
+disable it. Under its own name, `kb11cc` needs the option.
 
 The cost is build time: code generation runs once for the object and once more in the link. **[measured]** 2027-01-01,
 instructions to compile and link `sort.c` on 2.11BSD: 37.7 million with the original `cc -O`, 67.3 million with

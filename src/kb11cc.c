@@ -32,7 +32,7 @@ static char *defs[MAXARG], *files[MAXARG], *objects[MAXARG];
 static char temp[TEMPS][30];		/* the files between the passes */
 static char *passes = PASSES;
 static int failed, verbose;
-static int optimize;		/* 1: only k2; 2: all */
+static int optimize = -1;	/* 1: only k2; 2: all; -1: no option */
 static int ownabi;		/* no frames of csv */
 static int profile;
 static int second = -1;		/* -lto: the objects also have the output of the front end, for kld. -1: the default */
@@ -440,8 +440,14 @@ int main(int argc, char **argv)
 	if (argc > MAXARG)
 		fatal("too many arguments", "");
 	arguments(argc, argv);
+	/*
+	 * The Makefiles of the system do not know -lto. They leave -O away where the optimizer of cc had no room, and the code of such
+	 * a file must not be larger than that from cc.
+	 */
 	if (second < 0)
-		second = iscc && optimize > 1;	/* the Makefiles of the system do not know -lto */
+		second = iscc && (optimize > 1 || optimize < 0 && !debugging);
+	if (optimize < 0)
+		optimize = 0;
 	base = "/tmp/";
 #ifndef pdp11
 	base = "";

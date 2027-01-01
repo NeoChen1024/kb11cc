@@ -1457,9 +1457,18 @@ def command(options):
         r = result(guest(["./again"], where)) if r.returncode == 0 else r.stdout + r.stderr
         if r != b"42\nexit 3\n" or not (where / "one.o").exists():
             return f"two times the same object: {r}"
-        # in the place of `cc`, -O is for the complete program
+        # in the place of `cc`, the linker optimizes the complete program, but not for a debugger
         shutil.copy(where / "bin/kb11cc", where / "bin/cc")
-        for line, second in {"cc -O": True, "cc": False, "cc -O -nlto": False, "kb11cc -O": False, "kb11cc -lto": True}.items():
+        for line, second in {
+            "cc -O": True,
+            "cc": True,
+            "cc -g -O": True,
+            "cc -g": False,
+            "cc -O0": False,
+            "cc -O -nlto": False,
+            "kb11cc -O": False,
+            "kb11cc -lto": True,
+        }.items():
             name, *options_ = line.split()
             r = guest([f"bin/{name}", "-Bbin/", *options_, "-c", "one.c"], where)
             if r.returncode or (b"klto" in (where / "one.o").read_bytes()) != second:
