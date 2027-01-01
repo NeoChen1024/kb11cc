@@ -33,7 +33,7 @@ void openbody(void)
 	if (text == 0)
 		text = (u8 *)table(MAXTEXT, 1);
 	ntext = weight = 0;
-	small_ = kept < MAXKEPT * big;
+	small_ = !noinline && kept < MAXKEPT * big;
 	memset(kinds, 0, ARGS);
 	rtype = 'v';
 }

@@ -46,6 +46,7 @@ static int written;		/* each access to the memory stays, as if all of it was vol
 static int simpler;		/* the optimizer: 1: large functions without variables in registers, 2: none in pieces */
 static int cutting;		/* for tests: all functions in pieces */
 static int tight;		/* less text is more important than less time */
+static int noinline;	/* -ninl */
 static int big;			/* the optimizer takes functions that are too large for a PDP-11 */
 
 static void clean(void)
@@ -176,6 +177,8 @@ static int pass(char *name, char *in, char *out)
 		add("-big");
 	if (tight && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-size");
+	if (noinline && strcmp(name, "k2") == 0)
+		add("-ninl");
 	if (cutting && strcmp(name, "k2") == 0)
 		add("-cut");
 	if (simpler && strcmp(name, "k2") == 0)
@@ -410,6 +413,10 @@ static void arguments(int argc, char **argv)
 		case 'n':
 			if (strcmp(s, "-nlto") == 0) {
 				second = slim = 0;
+				break;
+			}
+			if (strcmp(s, "-ninl") == 0) {
+				noinline = 1;
 				break;
 			}
 			/* or -n of ld */

@@ -37,7 +37,7 @@ PASSES = [
     ("k4", "cut", "k4", None),
     ("k3", "k4", "k3", None),
 ]
-LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -lto", "-O -lto -size"]
+LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -ninl", "-O -lto", "-O -lto -size"]
 SOURCES = {
     "kcpp": ["kcpp", "kmac"],
     "k1": "lex type dfloat expr gen decl show stmt irout xout".split(),
@@ -739,8 +739,19 @@ def whole(options):
         if r.returncode or (where / "large.o").read_bytes()[2:4] == b"\0\0":
             return f"large.c: no code, {(r.stdout + r.stderr).decode()[:500]}"
 
+    def calls(option):
+        where = place(f"calls{option}")
+        (where / "x.c").write_text("static int two(int a) { return a + 2; } int main(void) { extern int n; return two(n); }\n")
+        r = kb11cc(where, "-O", *option.split(), "-S", "x.c")
+        if r.returncode or ("jsr\tpc,_two" in (where / "x.s").read_text()) != (option == "-ninl"):
+            return f"{option}: {(r.stdout + r.stderr).decode()[:300]}, the call of two() is wrong"
+
     jobs = [(one, (w, n)) for w in WAYS for n in (None, "main", "one", "two", "lib1", "lib2", "plain")]
-    return lambda job: job[0](job[1]), jobs + [(pointers, options) for options in (["-O0"], ["-O"], ["-O", "-lto"])] + [(slim, 0)]
+    return lambda job: job[0](job[1]), jobs + [(pointers, options) for options in (["-O0"], ["-O"], ["-O", "-lto"])] + [
+        (slim, 0),
+        (calls, ""),
+        (calls, "-ninl"),
+    ]
 
 
 # ---- The lines of the source ----

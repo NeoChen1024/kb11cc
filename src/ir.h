@@ -106,6 +106,7 @@ extern int maxpool, maxslot;
 extern int insize;		/* the places in in[] */
 
 extern int cutting, whole, inmemory;	/* -cut, -whole, -mem */
+extern int noinline;		/* -ninl: no function replaces its calls */
 extern int tight;		/* -size: the number of bytes is more important than the time */
 extern int ownabi;		/* the calls of functions in this program need no frame of csv: 1 for all, 2 for those without X_SEES */
 extern int isglobal;		/* other files see the function */

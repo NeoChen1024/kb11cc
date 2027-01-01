@@ -80,6 +80,7 @@ build/kb11cc -Bbuild/ -o prog prog.c
 | `-nlto` | No whole-program optimization, when invoked as `cc` |
 | `-g` | Emit source-line and C-type debug tables into `PROGRAM.kdbg` without changing generated text or data ([docs/debug.md](docs/debug.md)) |
 | `-size` | Favor smaller code size over speed |
+| `-ninl` | No inlining: each call in the source stays a call |
 | `-vol` | Treat all non-frame memory accesses as `volatile` (for the 2.11BSD kernel, device registers, and MMU page changes) |
 | `-big` | Use larger internal tables for oversized functions (host only) |
 

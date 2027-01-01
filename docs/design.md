@@ -123,7 +123,7 @@ Loop-bottom test duplication (`for`, `while`) triggers only when the test expres
 2. Addressing-mode folding: `(r)+`, `x(r)`, `@x(r)`, and in-place memory read-modify-write operations.
 3. Common subexpression elimination, constant folding, known-bit analysis, jump threading, redundant load elimination,
    and dead-code elimination.
-4. Intra-file inlining of small functions within a per-caller budget.
+4. Intra-file inlining of small functions within a per-caller budget (not with `-ninl`).
 5. Loop optimizations: loop-invariant code motion, strength reduction of induction-variable products, and pointer
    end-test conversion.
 6. Narrowing of 32-bit `long` arithmetic to 16 bits where safe, and `mul` for signed 16x16-to-32-bit products.

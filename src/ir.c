@@ -19,7 +19,7 @@ int big = 1;
 int inlining;		/* only in the optimizer, 1: small functions replace their calls, 2: not in this function */
 int maxin = 800, maxbl = 260;
 int maxread = 640;		/* instructions in the input; the rest of the table is for the passes */
-int ownabi, isglobal, cutting, whole, inmemory, tight;
+int ownabi, isglobal, cutting, whole, inmemory, tight, noinline;
 int maxpool = 1800;		/* k4 has no PHI and needs less */
 int maxslot = 150;
 #define MAXSYM (200 * big)
@@ -92,6 +92,8 @@ void options(int argc, char **argv)
 			cutting = 1;
 		else if (strcmp(argv[argc - 1], "-mem") == 0)
 			inmemory = 1;
+		else if (strcmp(argv[argc - 1], "-ninl") == 0)
+			noinline = 1;
 		else if (strcmp(argv[argc - 1], "-lto") == 0)
 			ownabi = 2;
 		else if (strcmp(argv[argc - 1], "-size") == 0)
