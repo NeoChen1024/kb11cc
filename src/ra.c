@@ -799,9 +799,10 @@ void allocate(void)
 		if (n)
 			coalesce(1);
 		rename_(n == 0);
+		if (n)
+			spill();	/* it needs the matrix */
 		workfree(mark);
 		if (n == 0)
 			break;
-		spill();
 	}
 }

@@ -427,6 +427,8 @@ def carried(r, number):
     names = r.sample(words, 3), r.sample(doubles_, r.choice([2, 4, 6]))
     often = r.random() < 0.5  # only what does not prevent a variable
 
+    label = [0]
+
     def value():
         return r.choice(["i", "ct[i & 7]", "k", str(r.randrange(-9, 99)), *names[0]])
 
@@ -446,6 +448,11 @@ def carried(r, number):
             return f"if ({r.choice([f'{w} > {r.randrange(200)}', 'i == k', f'{d} > 90.0'])}) break;"
         if k < 0.78:
             return f"if ({r.choice(['i == k', f'{w} & 1'])}) continue;"
+        if k < 0.8 and depth:
+            # the last case and the default leave the loop, or only one of them
+            cases = " ".join(f"case {c}: {statement(0)} break;" for c in range(r.randrange(3, 8)))
+            last = r.choice([f"case 8: goto out{label[0]};", f"case 8: {statement(0)}", ""])
+            return f"switch ({value()} & 15) {{ {cases} {last} default: {r.choice([f'goto out{label[0]};', statement(0)])} }}"
         if k < 0.83 and depth:
             return f"for (j = 0; j < (k & 3); j++) {{ {statement(0)} {statement(0)} }}"
         if often:
@@ -474,7 +481,8 @@ def carried(r, number):
             else "for (i = 0, cw = 0; cw < n && i < 20; cw++, i++)"
         )
         text += f"    {head} {{ {' '.join(statement(1) for _ in range(r.randrange(1, 6)))} }}\n"
-        text += "    h = h * 31 + i;\n"
+        text += f"    out{label[0]}: h = h * 31 + i;\n"
+        label[0] += 1
         # no number becomes too large
         text += "".join(f"    if ({d} > 1e5 || {d} < -1e5) {d} = 1.0;\n" for d in names[1])
     total = " ".join(f"h = h * 31 + (S32){w};" for w in [*words, *doubles_, "cb", "ct[0]", "ct[5]"])

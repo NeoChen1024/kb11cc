@@ -11,7 +11,7 @@ struct body {
 	char kinds[ARGS];	/* the class of the argument at each word, or 0 */
 	int weight;
 	i32 at;			/* ONCE: 1 + its place in the file, if it is not in the output yet */
-	int late;		/* its call stays: it is necessary in the output */
+	int late;		/* its call stays: 1 if the caller can be read again, 2 if the caller is in the output */
 };
 static struct body *bodies;	/* inlining == 2: not for this function */
 static int kept;		/* bytes of all bodies */
@@ -35,7 +35,7 @@ void openbody(void)
 	if (text == 0)
 		text = (u8 *)table(MAXTEXT, 1);
 	ntext = weight = 0;
-	small_ = !noinline && kept < MAXKEPT * big;
+	small_ = !noinline && back == 0 && kept < MAXKEPT * big;	/* back: the only call of this function was before */
 	memset(kinds, 0, ARGS);
 	rtype = 'v';
 }
@@ -137,16 +137,19 @@ int waits(char *name)
 
 i32 refused(void)		/* 1 + the place of such a function whose call stays, or 0 */
 {
-	struct body *f;
-	i32 at_;
+	struct body *f, *found = 0;
+	i32 at_ = 0;
 
 	for (f = bodies; f; f = f->next)
 		if (f->late && f->at) {
-			at_ = f->at;
-			f->at = 0;
-			return at_;
+			f->late = 2;
+			found = f;
 		}
-	return 0;
+	if (found) {
+		at_ = found->at;
+		found->at = 0;
+	}
+	return at_;
 }
 
 void refuse(int late)
@@ -154,7 +157,8 @@ void refuse(int late)
 	struct body *f;
 
 	for (f = bodies; f; f = f->next)
-		f->late = late;
+		if (f->late < 2)
+			f->late = late;
 }
 
 /* ---- The calls ---- */
@@ -230,7 +234,8 @@ int entercall(int n)
 		if (strcmp(f->name, syms[in[n].ms]) == 0) {
 			if (enter(n, f))
 				return 1;
-			f->late = !naming;
+			if (f->late < 2)
+				f->late = !naming;
 			break;
 		}
 	return 0;

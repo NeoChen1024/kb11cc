@@ -233,7 +233,7 @@ static int carried(int h)
 	for (i = 1; i <= nrpo; i++)
 		for (b = rpo[i], k = 0; at[b] && k < nsucc(b); k++)
 			if (!at[succ(b, k)]) {
-				if (exits == EXITS || k > 1)
+				if (exits == EXITS || in[bl[b].last].op == SW)
 					return 0;
 				way[exits++] = 2 * b + k;
 			}

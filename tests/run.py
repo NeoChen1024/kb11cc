@@ -1249,7 +1249,9 @@ int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); 
         if results[0] != results[1]:
             return f"{option}: {results[1][:200]} and not {results[0][:200]}"
         names = {n for n in re.findall(rb"[~_](\w+)\0", (where / "p").read_bytes())}
-        here = {n for n in "inner outer real array cases early fewer hidden second taken both late never".split() if n.encode() in names}
+        here = {
+            n for n in "inner outer real array cases early fewer hidden second taken both late never".split() if n.encode() in names
+        }
         stay = {"array", "both", "cases", "early", "fewer", "second", "taken"}
         # without the inlining all functions stay
         want = stay | ({"inner", "outer", "real", "hidden", "late", "never"} if option == "-ninl" else set())
@@ -1259,8 +1261,30 @@ int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); 
             # each function has the lines of its own file
             file = {(o, a): f for o, a, f, _ in linetable(where / "p")}
             for name, at in functions(where / "p"):
-                if re.search(rf"\b{name}\([a-z, ]*\) ", text + other) and file.get((0, at)) != ("p.c" if re.search(rf"\b{name}\([a-z, ]*\) {{", text) else "q.c"):
+                if re.search(rf"\b{name}\([a-z, ]*\) ", text + other) and file.get((0, at)) != (
+                    "p.c" if re.search(rf"\b{name}\([a-z, ]*\) {{", text) else "q.c"
+                ):
                     return f"{name}() is at {at:o}, which is in {file.get((0, at))}"
+
+    def two(where, order):
+        """Two functions with one call whose calls stay. The optimizer reads the large one again in pieces, and must not forget the other."""
+        long = "(float)(double)(long)(double)(int)(" * 18
+        text = "#include <stdio.h>\nvolatile int g = 3; volatile double d = 7.5;\n"
+        text += "".join(f"static double h{k}(double x) {{ return {long}x{')' * 18}; }}\n" for k in range(5))
+        step = "s = (s + g) ^ (s - g); " * 8
+        text += f"static int small(int x) {{ int s = x; {step} return s; }}\n"
+        text += f"static int large(int x) {{ int s = x; {step} {''.join(f'd = h{k}(d); ' for k in range(5))} return s + g; }}\n"
+        text += f"int main(void) {{ int s = g; {'g += g + g + g; ' * 48} {' '.join(f's += {f}(s);' for f in order.split())}"
+        text += ' printf("%d %d %d\\n", s, g, (int)d); return 0; }\n'
+        (where / "p.c").write_text(text)
+        results = []
+        for level in ["-O0"], ["-O", "-lto"]:
+            r = kb11cc(where, *level, "-i", "-o", "p", "p.c")
+            if r.returncode:
+                return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
+            results.append(result(guest(["./p"], where)))
+        if results[0] != results[1]:
+            return f"{results[1]} and not {results[0]}"
 
     def many(where, _):
         """More names than the tables of klto have room for: a warning and a usual program."""
@@ -1299,6 +1323,8 @@ int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); 
         (large, None),
         (many, None),
         (strings, None),
+        (two, "small large"),
+        (two, "large small"),
         (once, None),
         (once, "-size"),
         (once, "-g"),
