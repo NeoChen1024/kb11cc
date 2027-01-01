@@ -1,127 +1,135 @@
-# The files between the passes
+# Intermediate representation (IR)
 
-`k1` writes such a file. `k2` changes it. `k4` replaces functions by their text for the assembler, and `k3` reads the rest.
+`k1` writes IR files. `k2` transforms them. `k4` replaces functions with assembly text, and `k3` translates remaining
+items and functions into assembly.
 
-The files are binary ("The bytes"). `build/irtext <FILE` prints one as text, and this document uses the text. Each line has one
-item, and its first word is the name of the item. Numbers are decimal.
+Inter-pass files are binary ("Binary encoding"). `build/irtext <FILE` dumps an IR file in the text form used in this
+document: one item per line, starting with the opcode name, with decimal numbers.
 
 ## Names and addresses
 
-- A symbol is a name of C, or `.` and a number for an object that only this file has.
-- `klto` puts the byte 1 or 2 before the name of a function that has so many words of its arguments in `r0` and `r1`. `irtext`
-  prints it as `/1` or `/2` behind the name. The other arguments are on the stack, as if the first ones did not exist.
-- `L` in the tables is the number of a label in a function, `v` the number of a value.
-- An address `A` is one word: a base and an optional distance, for example `s3+4`.
+- A symbol is a C identifier, or `.` followed by a decimal number for a file-local object.
+- `klto` prefixes a function name with byte `1` or `2` when that many leading argument words pass in `r0` and `r1`.
+  `irtext` prints this suffix as `/1` or `/2`. Remaining arguments start at the base of the stack frame as if the
+  register arguments were absent.
+- `L` denotes a function-local label number; `v` denotes an SSA/value number.
+- An address `A` consists of a base and an optional signed offset, for example `s3+4`:
 
 | Base | Meaning |
 |---|---|
-| `s` and a number | A variable of the function (`l`) |
-| `p` and a number | The arguments: byte n after the first one |
-| `g` and a symbol | An object or a function |
-| `v` and a number | The address is a value |
-| `gSYMBOL+N:v` and a number | The sum of the symbol, the distance and the value. Only `k2` writes it |
+| `s` + number | Local variable slot (`l`) |
+| `p` + number | Argument area: byte offset from the first stack argument |
+| `g` + symbol | Global or static object or function |
+| `v` + number | Address held in value `v` |
+| `gSYMBOL+N:v` + number | Sum of `SYMBOL`, offset `N`, and value `v` (`k2` output only) |
 
-The front end defines each value once, and each use comes after it on every way through the function. Variables of the
-program are in slots. The optimizer moves them into values.
-
-Behind `k2`, a value that comes from more than one way through the function has a definition with `mv` on each way.
+`k1` defines each value once, with every definition dominating all its uses. Program variables reside in slots (`l`),
+which `k2` promotes into SSA values. After `k2` leaves SSA form, values merged from multiple control-flow paths have a
+`mv` definition on each incoming edge.
 
 ## Types
 
-| Letter | In a value | In the memory |
+| Letter | Value representation | Memory representation |
 |---|---|---|
-| `b`, `u` | | A byte, with sign and without |
-| `w` | 16 bits, also a pointer | A word |
-| `l` | 32 bits | Two words, the high one first |
-| `f` | | A short floating point number |
-| `d` | A long floating point number | The same |
-| `m` | | A structure |
+| `b`, `u` | | Signed or unsigned 8-bit byte |
+| `w` | 16-bit word or pointer | 16-bit word |
+| `l` | 32-bit integer | Two words, high word first |
+| `f` | | 32-bit PDP-11 single-precision float |
+| `d` | 64-bit PDP-11 double-precision float | 64-bit PDP-11 double-precision float |
+| `m` | | Structure or aggregate |
 
-## Items of a file
-
-| Item | Meaning |
-|---|---|
-| `x SYMBOL` | Other files see the symbol |
-| `y SYMBOL` | Another unit of the program sees the symbol, but it does not need the ABI of `cc`. Only `klto` writes it |
-| `C SYMBOL SIZE` | An object without a value at the start, which other files can have too |
-| `B SYMBOL SIZE` | An object of zeros |
-| `D SYMBOL` | An object with the contents of the next lines |
-| `b N...`, `w N...` | Bytes, words |
-| `a SYMBOL N` | An address: the symbol plus N |
-| `z N` | N bytes of zeros |
-| `F SYMBOL` | A function up to `E` |
-| `T N` | The text of a function for the assembler, from `k4`, up to a line with only `=`. N is 1 if the function needs the floating point. A line `=N` in it gives the number of loops around the next lines, and a line `/#N` is as `ln` |
-| `f NAME` | Behind a function, with `-g`: a file of its lines. The first one has the number 0 |
-| `ty TEXT` | With `-g`: a line of the table of the types ([`debug.md`](debug.md)) |
-| `pl N TEXT` | With `-O0` and `-g`, in a function: the name and the type of the variable in slot N. Only for `k3` |
-
-## Items of a function
+## File-level items
 
 | Item | Meaning |
 |---|---|
-| `l N SIZE TYPE` | Slot N. Only in a function in pieces: `a` behind it if the program uses the address, or the number of its register |
-| `: L` | A label |
-| `cw v N`, `cl v N`, `cd v N N N N` | A constant; for `cd`, the four words of the number |
-| `la v A` | The value is the address |
-| `Lb`, `Lu`, `Lw`, `Ll`, `Lf`, `Ld`, each `v A` | Load |
-| `Sb`, `Sw`, `Sl`, `Sf`, `Sd`, each `A v` | Store |
-| `mc A A N` | Copy N bytes to the first address |
-| `mz A N` | Clear N bytes |
-| `add sub mul div rem and or xor shl shr`, each `TYPE v v v` | The result is the first value. The count of a shift is a `w` |
-| `hsb v v v` | Half of the difference, with its carry: the first step of a distance of pointers |
-| `udv urm usr` | The same without sign |
-| `neg com`, each `TYPE v v` | |
-| `mv TYPE v v` | The first value becomes the same as the second one (`k2`) |
-| `wml l v v v` | The product of two `w` with sign as an `l` (`k2`) |
-| `cv HOW v v` | A conversion (below) |
-| `br CONDITION TYPE v v L L` | To the first label if the condition is true, or to the second one |
-| `jp L` | |
-| `sw v L N`, then N times `k NUMBER L` | A switch, with the label for all other numbers |
-| `ps TYPE v`, `pm A N` | Push an argument; the last argument comes first |
-| `cg TYPE v NAME N`, `ci TYPE v v N` | Call a function, or the function at an address, with N bytes of arguments. TYPE is `v` without a result, and `m` gives the address of a structure |
-| `rt TYPE v`, `rm A N` | Return a value, nothing (`rt v 0`), or a structure |
-| `as TEXT` | A line for the assembler, from `asm()` |
-| `ln LINE FILE` | With `-g`: the next instructions are of this line. FILE is the number of an `f` behind the function, and is not there if it is 0 ([`debug.md`](debug.md)). It is one number in the file: LINE + 16384 × FILE |
-| `n DEPTH LOOPS` | From the front end, between two statements: the number of statements and of loops around this place. No value is in use here |
+| `x SYMBOL` | Exported symbol (`.globl`) |
+| `y SYMBOL` | Cross-unit symbol internal to the program; does not require the `cc` ABI (`klto` only) |
+| `C SYMBOL SIZE` | Common object (`.comm`, uninitialized, mergeable across files) |
+| `B SYMBOL SIZE` | Zero-initialized object in `.bss` |
+| `D SYMBOL` | Initialized object in `.data`; data items follow |
+| `b N...`, `w N...` | Byte and 16-bit word initializers |
+| `a SYMBOL N` | Address initializer (`SYMBOL + N`) |
+| `z N` | `N` zero bytes (`.=.+N`) |
+| `F SYMBOL` | Start of a function; items follow up to `E` |
+| `T N` | Assembly text of a function emitted by `k4`, ending at a line containing only `=`. `N` is `1` if the function uses floating point. Inside the text, `=N` gives the loop nesting depth and `/#N` marks a source line as in `ln` |
+| `f NAME` | After a function (`-g`): source file name referenced by `ln` items (first is index 0) |
+| `ty TEXT` | With `-g`: one line of the debug type table ([`debug.md`](debug.md)) |
+| `pl N TEXT` | With `-O0 -g`, inside a function: local variable name and type for slot `N` (`k3` only) |
 
-An access with `!` after its name is `volatile`.
-
-### A function in pieces
-
-`k2` divides a function that is too large (["Large functions"](design.md)). The `l` lines of the variables that more than one
-piece uses come first. Then each piece has these lines, before its own `l` lines and its blocks:
+## Function-level items
 
 | Item | Meaning |
 |---|---|
-| `P N A` | A piece with N entries. A is 1 if the program uses the address of an argument |
-| `e PLACE L` | An entry: a jump to this place goes to the label. The first entry is the start of the piece |
-| `jx PLACE` | A jump to a place in another piece |
+| `l N SIZE TYPE` | Local variable slot `N`. In split functions, trailing `a` marks address-taken slots and a trailing register number marks a shared register variable |
+| `: L` | Label `L` |
+| `cw v N`, `cl v N`, `cd v N N N N` | Word, long, and double constant (`cd` lists the four 16-bit PDP-11 words) |
+| `la v A` | Load address `A` into `v` |
+| `Lb`, `Lu`, `Lw`, `Ll`, `Lf`, `Ld`, each `v A` | Load from `A` into `v` |
+| `Sb`, `Sw`, `Sl`, `Sf`, `Sd`, each `A v` | Store `v` to `A` |
+| `mc A A N` | Copy `N` bytes from the second address to the first |
+| `mz A N` | Zero `N` bytes at `A` |
+| `add sub mul div rem and or xor shl shr`, each `TYPE v v v` | Binary operation (`dst = lhs op rhs`); shift counts have type `w` |
+| `hsb v v v` | Half of the 17-bit difference (`sub` then `ror`), used as the first step of pointer subtraction |
+| `udv urm usr` | Unsigned divide, remainder, and logical right shift |
+| `neg com`, each `TYPE v v` | Unary negate and bitwise complement |
+| `mv TYPE v v` | Value copy emitted during SSA destruction (`k2`) |
+| `wml l v v v` | Signed 16x16-to-32-bit widening multiply (`k2`) |
+| `cv HOW v v` | Type conversion (see table below) |
+| `br CONDITION TYPE v v L L` | Branch to the first label if `CONDITION` holds, else to the second |
+| `jp L` | Unconditional jump to `L` |
+| `sw v L N`, followed by `N` items `k NUMBER L` | Switch on `v` with default label `L` and `N` case entries |
+| `ps TYPE v`, `pm A N` | Push scalar or `N`-byte structure argument (last argument pushed first) |
+| `cg TYPE v NAME N`, `ci TYPE v v N` | Direct or indirect call with `N` argument bytes. `TYPE` is `v` for `void` and `m` for a structure return pointer |
+| `rt TYPE v`, `rm A N` | Return a scalar, `void` (`rt v 0`), or an `N`-byte structure |
+| `as TEXT` | Raw assembly line from `asm()` |
+| `ln LINE FILE` | With `-g`: source line for subsequent instructions. `FILE` indexes the trailing `f` items (omitted when 0; [`debug.md`](debug.md)). Encoded as a single integer `LINE + 16384 * FILE` |
+| `n DEPTH LOOPS` | Statement boundary from `k1` with enclosing statement and loop depths; no temporary value is live here |
 
-The conditions are `eq ne lt le gt ge`, and without sign `lo ls hi hs`.
+A trailing `!` on a load or store marks a `volatile` access.
+
+### Split functions
+
+When `k2` splits a large function ([`design.md`](design.md), "Large functions"), shared `l` slots come first. Each
+piece then starts with these items before its own `l` slots and blocks:
+
+| Item | Meaning |
+|---|---|
+| `P N A` | Piece header with `N` entry points; `A` is `1` if any piece takes an argument address |
+| `e PLACE L` | Entry point mapping cross-piece target `PLACE` to local label `L` (first entry is piece start) |
+| `jx PLACE` | Jump to `PLACE` in another piece |
+
+### Conditions and conversions
+
+Branch conditions are signed `eq ne lt le gt ge` and unsigned `lo ls hi hs`.
 
 | Conversion | From | To |
 |---|---|---|
-| `bw`, `cw` | The low byte of a `w` | `w`, with sign or without |
-| `wl`, `ul` | `w`, with sign or without | `l` |
+| `bw`, `cw` | Low byte of `w` | `w` (sign-extended or zero-extended) |
+| `wl`, `ul` | `w` (signed or unsigned) | `l` |
 | `lw` | `l` | `w` |
-| `wd`, `ud`, `ld`, `nd` | `w`, `w` without sign, `l`, `l` without sign | `d` |
-| `dw`, `du`, `dl`, `dn` | `d` | The same types |
-| `df` | `d` | `d` with the bits of an `f` |
+| `wd`, `ud`, `ld`, `nd` | Signed `w`, unsigned `w`, signed `l`, unsigned `l` | `d` |
+| `dw`, `du`, `dl`, `dn` | `d` | Signed `w`, unsigned `w`, signed `l`, unsigned `l` |
+| `df` | `d` | `d` rounded to 32-bit `f` precision |
 
-## The bytes
+## Binary encoding
 
-`src/irfile.h` has the codes. `src/irout.c` writes the files, and `src/irin.c` reads them.
+`src/irfile.h` defines the byte codes; `src/irout.c` writes them and `src/irin.c` reads them.
 
-- An item starts with one byte, its code. An instruction with a type has the number of the type (`w l d f b u v m`, from 0 on) in
-  the low 3 bits of this byte. All other codes are 208 and larger.
-- The operands follow in the order of the text. There is no length and no mark at the end of an item.
-- A number `n` from -16 to 207 is the byte `n` + 16. A number up to 4095 has two bytes: 224 + `n` / 256, and the low byte. All
-  others have the byte 240, the high byte and the low byte.
-- A long constant is two such numbers, the high word first. The words of `cd`, and those of `w`, are words of the PDP-11.
-- A symbol is its characters and a byte 0.
-- An address starts with a byte. Its low 2 bits are the base: 0 `s`, 1 `p`, 2 `g`, 3 `v`. 4 is added if a distance follows, and
-  8 if the number of a value follows. The high 4 bits are the number of the base if it is below 15, or 15 if it follows.
-- `b` and `w` have the number of their bytes or words in one byte.
-- `T` has the byte N, and then lines of text up to the line `=`.
+- Every item starts with a 1-byte opcode. Typed opcodes (`0` to `207`) pack the type index (`w l d f b u v m`, `0` to
+  `7`) into the low 3 bits. Untyped opcodes start at `208`.
+- Operands follow in the same order as the text form, with no explicit item length or terminator.
+- Signed 16-bit integers encode as:
+  - 1 byte (`n + 16`) for `-16 <= n <= 207`;
+  - 2 bytes (`224 + n / 256`, `n & 255`) for `208 <= n <= 4095`;
+  - 3 bytes (`240`, high byte, low byte) for all other values.
+- A `cl` constant uses two encoded 16-bit integers (high word first). `cd` and `w` store raw little-endian PDP-11
+  words.
+- A symbol is a NUL-terminated ASCII string.
+- An address starts with 1 tag byte: low 2 bits select the base (`0` = `s`, `1` = `p`, `2` = `g`, `3` = `v`); bit `4`
+  indicates a trailing offset; bit `8` indicates a trailing index value. For `s`, `p`, and `v`, the high 4 bits hold the
+  slot/value number if below `15`, or `15` when the number follows.
+- `b` and `w` carry their element count in 1 byte.
+- `T` carries the 1-byte floating-point flag followed by raw assembly lines ending at `=\n`.
 
-An item has a maximum of 340 bytes, so that a reader always has it as a whole in its buffer.
+Every binary item is at most 340 bytes (`X_LONGEST`), allowing `irin.c` to keep each item contiguous in its input
+buffer.

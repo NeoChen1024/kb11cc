@@ -1,164 +1,166 @@
-# The design
+# Design
 
-## Goals
+`kb11cc` is a self-hosting optimizing C toolchain for 2.11BSD on the PDP-11/70. It compiles itself, the 2.11BSD kernel,
+and the entire 2.11BSD userland. It runs both on a modern host and natively on 2.11BSD, within 64 KiB of text and
+64 KiB of data per pass.
 
-1. **Programs that calculate, and new programs.** The compiler is a second compiler next to the `cc` of 2.11BSD.
-2. **The complete system.** Then it compiles all programs and the kernel of 2.11BSD.
-3. **A modern compiler that compiles itself on a PDP-11**, with 64 KiB for the instructions and 64 KiB for the data of each
-   program.
+Execution speed on the [NeoKB11](https://github.com/NeoChen1024/NeoPDP) out-of-order core takes priority over code size
+and compile time. On 2.11BSD, the passes execute 1.4 to 1.9 times as many instructions as `cc -O` on three compiler
+source files **[measured]** (2026-12-31, compiled with `kb11cc -O -priv`).
 
-The speed on the core of NeoKB11 comes before the size of the code and before the time of a compilation. On 2.11BSD, the
-passes need 1.4 to 1.9 times the instructions of `cc -O` for three files of the compiler **[measured]** (2026-12-31, passes that
-`kb11cc -O -priv` compiled).
+## Design decisions
 
-**[measured]** 2026-12-31, on the RTL model of that core, clocks of the user mode. GCC 16 `-O2` gives CoreMark 3.9 times the
-speed of `cc -O`. For nine programs of 2.11BSD (`compress`, `grep`, `wc`, `tr`, `expand`, `od`, `diffh`, `deroff`, `col`), it
-gives 0.92 to 1.62 times, and 1.11 times as the geometric mean. The back end of GCC for the PDP-11 is not good: the main loop
-of `wc`, written by hand, has 1.31 times the speed of `cc -O`, and that of GCC 0.94 times. So the goals 1 and 2 need
-different optimizations, and each one needs a measurement on real programs.
-
-## Decisions
-
-1. **The source is C89 that the `cc` of 2.11BSD can compile.** So the compiler runs on 2.11BSD from the first stage on. Both
-   builds must give the same output for each file, and a pass that needs too much memory is found at once. This `cc` has no
-   initializers for automatic arrays and structures, no suffix for floating constants, and 32 characters for a name.
-2. **Passes with files between them:** the front end (`k1`), the optimizer (`k2`), the code generator (`k4`), and a simple
-   code generator (`k3`). Each one works on one function at a time. The files are binary, and a tool
-   prints them as text ([`ir.md`](ir.md)).
-3. **The tools around the compiler are own ones:** the preprocessor `kcpp` ([`preprocessor.md`](preprocessor.md)), the
-   assembler `kas` ([`assembler.md`](assembler.md)) and the linker `kld` ([`linker.md`](linker.md)). With the same input,
-   `kas` writes the same object as `as`, and `kld` the same program as `ld`.
-4. **The ABI is that of `cc`** ("The ABI"), so that objects, libraries, overlays and debuggers work together.
-5. **The option `-priv` gives a part of the ABI up** ("Functions without a frame").
-6. **The language is C89,** with definitions in the old style, and from C99: comments with `//`, declarations between
-   statements and in `for`, `inline` and `restrict`. `long double` is `double`. `-trad` is the C of before C89 that the
-   programs of 2.11BSD need. The few files that need more get a change.
-7. **No constant depends on the computer.** The compiler calculates all numbers with 16 and 32 bits, and floating constants
-   with its own functions.
-8. **The limits of the tables are the same on both computers,** so the output is the same too. `k2` divides a function that is
-   too large ("Large functions"). If that is not possible, `k3` takes the function as it is, with simple code. `-big` makes
-   the tables larger, but not on a PDP-11.
-9. **The names of the options have three or four letters,** as is usual on this system.
+1. **C89 source compilable by 2.11BSD `cc`.** The toolchain builds natively on 2.11BSD from the start. Host and native
+   builds must produce byte-for-byte identical output, which immediately catches memory-limit regressions. 2.11BSD `cc`
+   lacks initializers for automatic arrays and structures, floating-constant suffixes, and identifiers longer than 32
+   characters.
+2. **Multi-pass pipeline with binary IR files.** The compiler splits into a front end (`k1`), an SSA optimizer (`k2`),
+   an optimizing code generator (`k4`), and a simple code generator (`k3`). Each pass processes one function at a time.
+   Inter-pass files use a compact binary format that `build/irtext` prints as text ([`ir.md`](ir.md)).
+3. **Self-contained toolchain.** The project includes its own preprocessor (`kcpp`, [`preprocessor.md`](preprocessor.md)),
+   assembler (`kas`, [`assembler.md`](assembler.md)), and linker (`kld`, [`linker.md`](linker.md)). Given identical
+   input, `kas` matches `/bin/as` and `kld` matches `/bin/ld` byte for byte.
+4. **Compatibility with the `cc` ABI.** Standard compilation follows the 2.11BSD `cc` ABI ("The ABI") so object files,
+   libraries, overlays, and debuggers interoperate.
+5. **Opt-in frame omission (`-priv`).** `-priv` relaxes the `csv`/`cret` frame convention ("Frameless functions").
+   Whole-program optimization (`-lto`) applies frame omission and register arguments per function automatically
+   ([`linker.md`](linker.md)).
+6. **C89 plus targeted C99 and legacy support.** The language is C89 with K&R definitions plus C99 `//` comments,
+   mixed declarations, declarations in `for`, `inline`, and `restrict`. `long double` is `double`. `-trad` enables the
+   pre-C89 extensions required by 2.11BSD sources.
+7. **Host-independent constant folding.** Constant evaluation uses explicit 16-bit and 32-bit integer arithmetic and
+   software PDP-11 D-float routines (`dfloat.c`).
+8. **Identical table limits on host and target.** Both builds use the same table sizes by default so their outputs
+   match. `k2` splits oversized functions into pieces ("Large functions"); if a function still does not fit, `k3` emits
+   simple code for it. `-big` enlarges the tables on the host only.
+9. **Short option names.** Compiler-specific flags use three or four letters to match 2.11BSD conventions.
 
 ## The ABI
 
-Read from the output of the `cc` of 2.11BSD, patch level 500, and from its `csv.s`, `setjmp.s` and `ld.c`.
+Derived from the output of 2.11BSD `cc` (patch level 500) and from `csv.s`, `setjmp.s`, and `ld.c`.
 
 | Part | Rule |
 |---|---|
-| Arguments | On the stack, the first one at the lowest address. The caller removes them. A `char` has a word, a `float` is a `double`, a structure is on the stack |
-| Results | `r0`; `long` in `r0` (high) and `r1`; floating point in `ac0` as a `double`; a structure in a static area of the function, with its address in `r0` |
-| Registers | A function keeps `r2` to `r5` and `sp`. It can change `r0`, `r1` and all of `ac0` to `ac5` |
-| Frame | `jsr r5,csv` at the start, `jmp cret` at the end. `r5` points to the old `r5`; below it are the number of the overlay, `r4`, `r3`, `r2`, and then the variables |
-| Modes of the FP11 | `double` and `int`. Code that needs `long` sets it and sets `int` again |
-| `long` | The high word has the lower address |
-| Structures | Alignment 2, except for characters. The size is even |
-| Bit fields | From the least significant bit on, in words, always unsigned. A field does not cross a word, and one of the type `char` does not cross a byte. A `char` behind the fields can have the second byte of their word |
+| Arguments | Passed on the stack, first argument at the lowest address. Caller cleans up. `char` promotes to a word, `float` promotes to `double`, and structures pass by value on the stack |
+| Results | `r0`; `long` in `r0` (high) and `r1` (low); floating point in `ac0` as `double`; structures in a static buffer of the function with its address returned in `r0` |
+| Registers | Callee saves `r2` to `r5` and `sp`. Callee may clobber `r0`, `r1`, and `ac0` to `ac5` |
+| Frame | `jsr r5,csv` at entry, `jmp cret` at exit. `r5` points to the saved `r5`; below it lie the overlay number, `r4`, `r3`, `r2`, and local variables |
+| FP11 modes | Default is `double` and `int`. Code using 32-bit integer conversions switches to `long` and restores `int` |
+| `long` layout | High word at the lower address |
+| Structures | 2-byte alignment except for `char`; total size is always even |
+| Bit fields | Packed from the least significant bit, always unsigned. A field does not cross a word boundary, and a `char` bit field does not cross a byte boundary. A `char` after bit fields may occupy the second byte of their word |
 
-Two parts of the system need this frame:
+Two system mechanisms rely on the `csv` frame:
 
-- `longjmp` goes through the frames with `r5` and gets `r2` to `r4` from them.
-- A call of a function in another overlay goes to its address + 4, behind the `jsr r5,csv`.
+- `longjmp` walks the `r5` frame chain to restore `r2` to `r4`.
+- Cross-overlay calls enter a function at `address + 4`, skipping `jsr r5,csv`.
 
-## Functions without a frame
+## Frameless functions
 
-`csv` and `cret` have 14 % of the clocks of the user mode with `cc` **[measured]** (2026-12-31, five programs). With
-`-priv`, a function has no frame of `csv`. It keeps only the registers of `r2` to `r4` that it uses, and its variables have
-a distance from `sp`. It does not change `r5`, so the chain of the frames has no hole. The arguments and the results are those
-of the ABI.
+`csv` and `cret` account for 14 % of user-mode clocks under `cc` **[measured]** (2026-12-31, five programs). With
+`-priv`, a function omits the `csv` frame, saves only the registers among `r2` to `r4` that it modifies, and addresses
+locals relative to `sp`. Because it leaves `r5` unchanged, the frame chain remains intact. Arguments and return values
+still follow the standard ABI.
 
-- `longjmp` finds the frame of the function that called `setjmp`, but not the `r2` to `r4` of that function. A function that
-  calls `setjmp` has a frame, and it keeps its variables in the memory. So `kb11cc` must compile each function that calls
-  `setjmp`.
-- A program with overlays cannot use the option: the call from another overlay needs the `jsr r5,csv`.
-- A debugger that goes through the frames does not see these functions.
+- A function that calls `setjmp` keeps a `csv` frame and leaves its variables in memory so `longjmp` restores `r2` to
+  `r4`. Under `-priv`, `kb11cc` must compile every function that calls `setjmp`.
+- Programs with overlays cannot use `-priv`, because cross-overlay thunks skip the first 4 bytes (`jsr r5,csv`).
+- Debuggers that walk only the `r5` chain do not see frameless functions.
 
-A `static` function that does not use `r2` to `r4` has no frame without the option too. Neither `longjmp` nor another overlay
-can see a difference.
+Even without `-priv`, a `static` function that does not modify `r2` to `r4` omits the `csv` frame. Neither `longjmp`
+nor overlays can observe the difference (see "Known limits" for one overlay corner case). Whole-program register
+arguments and safe frameless calls for overlay programs are handled by `-lto` ([`linker.md`](linker.md)).
 
-This is a proposal: calls between the functions of one program with arguments in registers. Each function that another file can
-see would then have two names. The normal name keeps the ABI, so that a library can call it, for example `qsort`. A private
-call to a function without the second name would be an error of `ld`, and not a wrong program.
+## Kernel support
 
-## The kernel
+The 2.11BSD kernel predates `volatile` and relies on `cc` performing every memory access as written. With `-vol`,
+`kb11cc` treats all non-frame memory accesses as `volatile`:
 
-The kernel of 2.11BSD has no `volatile`, but `cc` does each access to the memory as it is written. With `-vol`, `kb11cc` does
-this too, apart from the variables in the frame. Three things need it:
+- Polling loops wait on device registers or interrupt-updated variables.
+- Writing MMU page registers changes the physical target of virtual addresses.
+- Reading a device register can trigger hardware side effects.
 
-- A loop can wait for a device register, or for a variable that an interrupt changes.
-- A write to a page register changes the memory behind an address, so a load before it and a load after it are different.
-- A device register can have an effect when the program reads it.
+Read-modify-write instructions (`bis $100,(r4)`) remain allowed on volatile objects, and volatile accesses preserve
+program order.
 
-An instruction can still do the load, the operation and the store of a volatile object at once (`bis $100,(r4)`). Volatile
-accesses keep their order.
+Kernel Makefiles post-process assembly output with `sed` and `ed`. Direct calls therefore always use `jsr pc,_name`,
+and `.comm` sizes use octal without a trailing decimal point.
 
-The Makefiles of the kernel change the text of the compiler with `sed` and `ed`. So a call is `jsr pc,_name`, and the size in
-`.comm` is an octal number without a point.
-
-Each function has a second label, `~~name`, as with `cc`. A function in an overlay has its address only in this label, and
-debuggers use it.
+Every function also defines a `~~name` label, matching `cc`. For functions in overlays, `~~name` marks the actual
+overlay entry point for debuggers.
 
 ## Large functions
 
-The tables of `k2` and `k4` have room for about 500 instructions of a function. 5 % of the functions in the programs of 2.11BSD
-are larger, but these have a third of all instructions **[measured]** (2026-12-31, 246 of 4682 functions).
+The tables in `k2` and `k4` hold about 500 instructions per function. In 2.11BSD programs, 5 % of functions exceed this
+limit, accounting for one third of all instructions **[measured]** (2026-12-31, 246 of 4682 functions).
 
-- `k1` marks the places between two statements. `k2` divides the function at the marks with the fewest statements around them.
-  A piece has 120 to 360 instructions.
-- `k2` and `k4` work on one piece at a time, as on a function. All pieces are in one function of the assembler, with one frame.
-- A variable that more than one piece uses is in the frame. The two variables with the most uses are in `r4` and `r3`, if the
-  program does not use their addresses and the function does not call `setjmp`.
-- A jump into another piece goes to one of its entries. There, the registers for the variables have their values.
-- If a pass has no room for a piece, `kb11cc` runs `k2` again without the registers for the variables, and then without
-  pieces.
+- `k1` marks statement boundaries (`n`). `k2` cuts oversized functions at marks with the fewest enclosing statements
+  and loops, producing pieces of 120 to 360 instructions.
+- `k2` and `k4` optimize and generate code for one piece at a time inside a single assembly function and shared frame.
+- Variables live across pieces reside in the frame. The two most frequent non-address-taken variables occupy `r4` and
+  `r3` unless the function calls `setjmp`.
+- Cross-piece jumps target piece entry stubs that synchronize the shared register variables.
+- If a pass still runs out of space on a piece, `kb11cc` retries `k2` without shared register variables (`-mem`), and
+  finally without splitting (`-whole`, falling back to `k3`).
 
-## The size of the code
+## Code size
 
-The programs with overlays have little room, so the code must not be much larger than that of `cc`. `k3` puts equal ends of
-blocks together: if two places have the same lines before a jump to the same place, one of them jumps to the other one. In a
-loop, this needs more equal bytes, because it costs a jump.
+Overlay programs have tight 8 KiB segments, so code size must stay close to `cc`. `k3` (`tails.c`) performs tail
+merging on `k4` output: when two blocks end with identical instructions before jumping to the same target, one jumps to
+the other. Inside loops, tail merging requires more shared bytes to pay for the added jump.
 
-A loop gets a second copy of its test before the loop only if the test is small.
+Loop-bottom test duplication (`for`, `while`) triggers only when the test expression is small.
 
-## Parts
+## Optimizations
 
-| File | Contents |
-|---|---|
-| `src/kb11cc.c` | The command |
-| `src/kcpp.h`, `kcpp.c`, `kmac.c` | The preprocessor: the files with the lines that start with `#`, and the text with the macros |
-| `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c` | The front end. It makes a tree for each statement, and writes its lines at once |
-| `src/dfloat.c` | Numbers in the D format for the front end |
-| `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | The files between the passes: the writer, the reader, and the tool that prints them |
-| `src/out.c`, `xout.c` | The output: a small buffer for `k2` and `k4`, which have no room for stdio, and the files of `k1` and `klto` |
-| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `mem.c` | For `k2` and `k4`: the tables of a function, its instructions from the items, the flow graph with dominators and loops. `read2.c` and `read4.c` have the rest of the reader for each one |
-| `src/k2.h`, `read2.c`, `change.c`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | The optimizer. `calls.c` puts small functions in the place of their calls, `piece.c` divides large ones. Each value has one definition (SSA) between `ssa.c` and `write.c` |
-| `src/k4.h`, `read4.c`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | The code generator: operands in the memory, the instructions, the registers, and the text |
-| `src/k3.c`, `tails.c` | The simple code generator. Each value has a place in the frame. It is the reference for the others. `tails.c` puts equal ends of blocks from `k4` together |
-| `src/kas.c` | The assembler. It also makes the table of the lines for `-g` ([`debug.md`](debug.md)) |
-| `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | The linker: the options with the first pass and the addresses, the files that it reads, and the second pass with the output |
-| `klto.c`, `ldlto.c` | The optimization of a program: `klto` selects the functions and writes the units, and `ldlto.c` of `kld` compiles them |
-| `tests/run.py` | All tests. `tests/c/` has the programs, `random_c.py` makes random ones, `random_cpp.py` random macros, and `random_s.py` random files for the assembler |
+`k2` and `k4` apply the following transformations:
 
-The tests compare the output of random programs with that of the host compiler for each level. The compiler also compiles
-itself: the passes from `cc` on 2.11BSD, those from `kb11cc`, and those of the other computer must give the same output.
+1. Graph-coloring register allocation for variables and arguments. Uncolored values remain in memory and serve directly
+   as PDP-11 memory operands.
+2. Addressing-mode folding: `(r)+`, `x(r)`, `@x(r)`, and in-place memory read-modify-write operations.
+3. Common subexpression elimination, constant folding, known-bit analysis, jump threading, redundant load elimination,
+   and dead-code elimination.
+4. Intra-file inlining of small functions within a per-caller budget.
+5. Loop optimizations: loop-invariant code motion, strength reduction of induction-variable products, and pointer
+   end-test conversion.
+6. Narrowing of 32-bit `long` arithmetic to 16 bits where safe, and `mul` for signed 16x16-to-32-bit products.
+7. Byte idioms: `while (*p++ = *q++)` lowers to `movb (r1)+,(r0)+` plus a branch, and byte memory comparisons use
+   `cmpb`.
 
-The test with the complete system is in NeoPDP (`make system-pdp11`). It builds all programs of 2.11BSD with `cc` and with
-`kb11cc`, and compares what they do. Then the shell, `make`, the compiler, the assembler and the linker from `kb11cc` build
-the system again with `cc`, and each file must be the same as before.
+The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1` lies after the loop. For example,
+`while (*p++) ; return p - 1;` avoids a second live register inside the loop.
 
-## Stages
+Global variables and structure members are not promoted across loop iterations. Strict type-based aliasing from C89 is
+not assumed, because legacy 2.11BSD code violates it.
 
-The four stages are complete, apart from the "Known limits".
+## Target core rules
 
-| Stage | Contents | End |
-|---|---|---|
-| 1 | A correct compiler without optimization | Random programs give the results of other compilers. CoreMark, Dhrystone, Whetstone and `mnist` run. The build on 2.11BSD gives the same output |
-| 2 | The optimizer | CoreMark is not slower than with GCC 16 `-O2`. The nine programs above are faster than with `cc` |
-| 3 | The programs of 2.11BSD | They give the same output as those of `cc`, and all of them fit into the memory |
-| 4 | The compiler compiles itself on a PDP-11, and the kernel | Three generations are the same. The new kernel builds the complete system |
+Derived from [`core.md`](https://github.com/NeoChen1024/NeoPDP/blob/master/docs/pdp11/core.md) in NeoPDP (measured with
+`kb11-mca`):
 
-**[measured]** 2026-12-31, on the RTL model of the core, clocks of the user mode, against `cc -O`. The libraries are those of
-2.11BSD for all compilers. The compiler has the tables of a PDP-11.
+- An instruction with two memory operands occupies two entries in the issue window; keeping one operand in a register
+  is faster.
+- A word load immediately after a byte store to the same word stalls until the store drains into the cache.
+- The carry flag `C` is renamed separately, so `adc` and `sbc` after an addition have low cost.
+- Switching FP11 integer/long mode (`setl`/`seti`) stalls the FPU; code stays in one mode as long as possible.
+- Every `rts pc` must pair with a `jsr pc` to keep the return-address predictor synchronized.
+- Code alignment affects execution speed: the same `grep` loop ran at 1.47 and 1.32 instructions per clock across two
+  different links **[measured]** (2026-12-31, `neokb11-exec --detail`). Evaluate small changes by instruction count and
+  multi-program means, not a single program's cycle count.
+
+Instruction scheduling for dual issue is not planned, because the out-of-order core schedules instructions dynamically.
+
+## Pointer subtraction
+
+The byte distance between two pointers into a large array (for example, 40 KiB) can exceed 32767 bytes, while the
+element difference still fits in 16 bits. For elements larger than 1 byte, `p - q` starts with `sub` followed by `ror`
+(`hsb` in IR). That sequence captures the carry as the 17th bit before shifting or dividing. 2.11BSD `cc` does the
+same.
+
+## Benchmarks
+
+**[measured]** 2026-12-31, user-mode clocks on the NeoKB11 RTL core model, speedup relative to 2.11BSD `cc -O` (same
+2.11BSD libraries, default PDP-11 table limits):
 
 | Program | GCC 16 `-O2` | `-O` | `-O -priv` |
 |---|---|---|---|
@@ -175,71 +177,61 @@ The four stages are complete, apart from the "Known limits".
 | `wc` | 0.94 | 1.08 | 1.10 |
 | `od` | 0.92 | 1.11 | 1.17 |
 | `diff` | | 1.08 | 1.11 |
-| The first pass of `cc` | | 1.02 | 1.22 |
+| First pass of `cc` | | 1.02 | 1.22 |
 
-The geometric mean is 1.22, and 1.28 with `-priv`. `expand` is slower than with `cc -O`, but not with `-priv`.
+The geometric mean across these 14 programs is 1.22 with `-O` and 1.28 with `-O -priv` (1.29 with `-O -lto`, see
+[`linker.md`](linker.md)). `expand` is slower than `cc -O` under `-O`, but faster with `-priv`.
 
-**[measured]** 2026-12-31, the sum of all programs of `/usr/src`: `kb11cc -O` gives 1.006 times the text of `cc -O`, and 1.03
-times the data.
+Across nine 2.11BSD utilities (`compress`, `grep`, `wc`, `tr`, `expand`, `od`, `diffh`, `deroff`, `col`), GCC 16 `-O2`
+ranges from 0.92 to 1.62 times `cc -O`. Its geometric mean on those nine programs is 1.11, despite reaching 3.89 on
+CoreMark. For example, the hand-written main loop of `wc` reaches 1.31 times `cc -O`, whereas GCC scores 0.94. Compute
+benchmarks and 2.11BSD utilities therefore benefit from different optimizations.
 
-**Not planned:** an order of the instructions for two units, because the core finds it itself.
+**[measured]** 2026-12-31, sum across all `/usr/src` programs: `kb11cc -O` produces 1.006 times the text and 1.03 times
+the data of `cc -O`.
 
-The work after this is the optimization of complete programs ([`linker.md`](linker.md)).
+## Source layout
 
-## Optimizations
+| Path | Contents |
+|---|---|
+| `src/port.h` | Fixed-width target integer types shared across host and PDP-11 builds |
+| `src/kb11cc.c` | Compiler driver |
+| `src/kcpp.h`, `kcpp.c`, `kmac.c` | Preprocessor (`#` directives and macro expansion) |
+| `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c`, `show.c` | Front end (`k1`): parses one statement at a time, emits IR, and writes `-g` type records (`show.c`) |
+| `src/dfloat.c` | Software PDP-11 D-float arithmetic for constant folding |
+| `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | Binary IR definitions, encoder, decoder, and text dumper (`irtext`) |
+| `src/out.c`, `xout.c` | Output backends: a small raw buffer for `k2`/`k4` (avoiding `stdio`), and `FILE *` output for `k1`/`klto` |
+| `src/ir.h`, `read.h`, `ir.c`, `read.c`, `flow.c`, `mem.c`, `asm.c` | Shared `k2`/`k4` IR tables, flow graph (dominators and loops), arena allocator, and assembly naming helpers |
+| `src/k2.h`, `read2.c`, `change.c`, `calls.c`, `piece.c`, `ssa.c`, `simple.c`, `opt.c`, `loop.c`, `inline.c`, `write.c` | Optimizer (`k2`): inlining (`calls.c`), function splitting (`piece.c`), SSA construction/destruction, simplification, GVN/CSE, loop optimizations, and jump threading (`inline.c`) |
+| `src/k4.h`, `read4.c`, `fold.c`, `sel.c`, `ra.c`, `emit.c` | Code generator (`k4`): operand folding, instruction selection, graph-coloring register allocation, peepholes, and emission |
+| `src/k3.c`, `tails.c` | Simple reference code generator (`k3`), global data emitter, and tail merger (`tails.c`) for `k4` output |
+| `src/kas.c` | PDP-11 assembler (`kas`), including `-g` line and type table generation ([`debug.md`](debug.md)) |
+| `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | Linker (`kld`): pass-1 symbol resolution and layout, object/archive I/O, pass-2 relocation, and `.kdbg` output |
+| `src/klto.c`, `src/ldlto.c` | Whole-program optimization: `klto` builds reachable units and calling conventions; `ldlto.c` drives unit compilation from `kld` |
+| `src/three.sh`, `src/Makefile` | Native 2.11BSD build and 3-stage self-hosting verification |
+| `tests/run.py`, `tests/c/`, `tests/cpp/`, `tests/random_*.py` | Host and 2.11BSD test suite, plus random generators for C, macros, and assembly |
 
-What the optimizer and the code generator do:
+## Verification
 
-1. Variables and arguments in registers, with a graph of their conflicts. A value without a register is an operand in the
-   memory.
-2. Addressing modes: `(r)+`, `x(r)`, `@x(r)`, and operations on the memory.
-3. Common expressions, constants, bits that are known, branches that are known, loads whose value is known, and code without a
-   use.
-4. Small functions of the same file go into their callers. The caller has a budget for those that are larger than their call.
-5. Loops: constant expressions move out, products of the counter become sums, and a pointer does the last test.
-6. Arithmetic with `long`: 16 bits where they are sufficient, and `mul` for a product of two words.
-7. Characters: `while (*p++ = *q++)` is `movb (r1)+,(r0)+` and a jump, and a comparison with a character in the memory is `cmpb`.
+`make check` (`tests/run.py`) runs unit tests and compares random C programs against the host compiler across all
+optimization levels. It also verifies `kcpp` against the host preprocessor, `kas` against `/bin/as`, and `kld` against
+`/bin/ld`. Additional checks verify struct and bit-field layouts against 2.11BSD `cc`, `-g` debug tables, and
+bit-identical text with `-g`. Three-generation self-hosting (`src/three.sh`) confirms that passes built by `cc`, by
+`kb11cc` on 2.11BSD, and on the host produce identical output.
 
-`p + 1 - 1` is not `p` if `p` is the variable of a loop and the subtraction is behind the loop, as in
-`while (*p++) ; return p - 1;`. Else the loop needs two registers for the two values.
-
-What is not there: global variables and members of structures stay in the memory in a loop. The compiler does not use the rule
-of C89 that pointers to different types have different targets, because the C of 2.11BSD has no such rule.
-
-## Rules for the code of this core
-
-From [`core.md`](https://github.com/NeoChen1024/NeoPDP/blob/master/docs/pdp11/core.md) of NeoPDP. `kb11-mca` there gives the
-clocks of a loop.
-
-- An instruction with two operands in the memory needs two places in the window. One operand in a register is better.
-- A load of a word directly behind a store of one of its bytes waits until the store is in the cache.
-- `C` has its own renaming, so `ADC` and `SBC` behind an addition cost little.
-- A change of the mode of the FP11 costs time. The code keeps one mode as long as possible.
-- `rts pc` must belong to a `jsr pc`, or the prediction of the return is wrong.
-- The place of the code changes its speed: the same loop of `grep` had 1.47 and 1.32 instructions for each clock in two links
-  **[measured]** (2026-12-31, `neokb11-exec --detail`). So the clocks of one program are no evidence for a small change.
-  Look at the instructions, and at the mean of some programs.
-
-## To find out
-
-- **The room in each overlay of the kernel:** this decides if the code can be larger than that of `cc`.
-
-## Distances of pointers
-
-The distance of two pointers can be more than 32767 bytes, for example in an array of 40 KB. The number of objects between them
-still has 16 bits. So the first step of `p - q` is `sub` and `ror`, which uses the carry as the 17th bit. The `cc` of 2.11BSD does
-the same.
+Full-system verification runs in NeoPDP (`make system-pdp11` and `make native-pdp11`). It builds all 2.11BSD programs
+and the kernel with `kb11cc` and compares their outputs against `cc`-built binaries. It then rebuilds the system using
+the newly compiled shell, `make`, compiler, assembler, and linker.
 
 ## Known limits
 
-These programs use the memory of a PDP-11 nearly completely, and a small difference between two compilers is sufficient:
+Several 2.11BSD programs sit right at the PDP-11 memory boundary, where small code-size differences matter:
 
-- `csh`, `ex`, `jove`, `uucico`, `warp` and the first pass of `f77` have overlays with no free room. With `kb11cc -O`, `ld` says
-  that they are too large. With `-lto` ([`linker.md`](linker.md)), they fit.
-- The second pass of `cc` has its instructions and its data in the same 64 KiB. With `kb11cc`, its text is some bytes longer
-  than five pages of 8 KiB. It then has less room for the expressions of a function, and one program of 2.11BSD is too large
-  for it.
-
-In a program with overlays from `kb11cc -O` without `-lto`, a `static` function of the base has no frame of `csv`. If an overlay
-calls it through a pointer, and it calls another overlay, the return goes to the wrong overlay. `-lto`
-has no such limit.
+- `csh`, `ex`, `jove`, `uucico`, `warp`, and the first pass of `f77` have overlays with no spare room. Under plain
+  `kb11cc -O`, `ld` reports overlay overflow; under `-lto` ([`linker.md`](linker.md)), all of them fit.
+- The second pass of 2.11BSD `cc` shares one 64 KiB address space for text and data (non-separate I/D). Built with
+  `kb11cc`, its text crosses an 8 KiB page boundary by a few bytes, leaving less room for expression trees on one large
+  2.11BSD source file.
+- In an overlay program compiled with `kb11cc -O` without `-lto`, a `static` function in the base segment omits the
+  `csv` frame if it does not touch `r2` to `r4`. If an overlay calls it through a function pointer and it then calls
+  another overlay, the return restores the wrong overlay. `-lto` tracks these calls and does not have this limit.

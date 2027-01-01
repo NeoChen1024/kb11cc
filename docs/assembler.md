@@ -1,29 +1,34 @@
-# The assembler
+# The assembler (`kas`)
 
-`kas` takes the place of `as` of 2.11BSD. `kb11cc` and `kld -lto` use it. It has the options of `as`: `-u` (or `-`), `-V`, `-o`,
-and `--` for the standard input. With `-g`, it makes a table of the lines of the source from comments ([`debug.md`](debug.md)). The manual of 2.11BSD, `/usr/doc/2.10/assembler`, describes the language.
+`kas` replaces 2.11BSD `/bin/as` for `kb11cc` and `kld -lto`. It supports the options of `as`: `-u` (or `-`), `-V`,
+`-o`, and `--` for standard input. With `-g`, `kas` builds the source-line (`klin`) and C-type (`klty`) debug tables
+from compiler comments ([`debug.md`](debug.md)). The 2.11BSD manual `/usr/doc/2.10/assembler` defines the assembly
+language.
 
-With the same input, `kas` writes the same object as `as`, byte for byte. The tests compare both for random programs, and for
-the output of the compiler for its own files (`tests/random_s.py`, "assembler" and "on 2.11BSD" in `tests/run.py`).
+Given identical input, `kas` produces byte-for-byte identical object files to `/bin/as`. `tests/run.py` verifies exact
+equality across random programs (`tests/random_s.py`) and compiler outputs for `kb11cc`'s own sources.
 
 ## Passes
 
-The input becomes tokens of 16 bits. If they do not fit in the memory, they go to a temporary file. Three passes read them:
+`kas` tokenizes the input into 16-bit tokens, spilling to a temporary file if they exceed available memory, and runs
+three passes:
 
-| Pass | What it does |
+| Pass | Action |
 |---|---|
-| -1 | Makes the tokens. It gives each label a first place, as if each jump forward was long |
-| 0 | Finds out which `jbr` and `jne`, `jeq` ... are long, and gives each label its final place |
-| 1 | Writes the text, the data, their relocation and the symbols |
+| -1 | Tokenizes input and assigns initial label addresses assuming every forward branch is long |
+| 0 | Resolves which `jbr` and conditional branches (`jne`, `jeq`, ...) fit in a short branch and computes final label addresses |
+| 1 | Emits text, data, relocations, symbols, and (with `-g`) debug tables |
 
-A jump is short if its target is not more than 254 bytes back or 256 bytes ahead in pass 0. For a jump forward, the estimate of
-the target becomes smaller by the distance that the last label moved. This rule is that of `as`, because another rule gives
-other objects.
+A branch is short when its target lies within -254 to +256 bytes in pass 0. For forward branches, the estimated target
+offset shrinks by the cumulative displacement of preceding labels. This relaxation rule matches `/bin/as` exactly so
+object outputs stay identical.
 
-## Differences
+## Differences from `/bin/as`
 
-- A message has the name of the file, the line and a text: `prog.s:12: a branch is too long`. `as` has one letter and the line.
-- `as` does not count some lines: those behind an `.if` that is not true, and the line of a wrong statement. `kas` does.
-- `as` refuses these, and `kas` takes them: the distance of two labels in a `.byte` if only one of them is before it, and a
-  number from 2 to 7 as the register of `jsr`.
-- A division with a result of more than 32767, for example `100000\/1`, gives 0 with `as`, and the right number with `kas`.
+- Diagnostics include the file name, line number, and description (`prog.s:12: a branch is too long`), whereas `as`
+  prints a single error letter and line number.
+- `kas` counts all source lines, including lines inside false `.if` blocks and lines containing errors, which `as` skips.
+- `kas` accepts two constructs that `as` rejects: label differences in `.byte` when only one label precedes the
+  directive, and numeric register operands `2` to `7` in `jsr`.
+- Division yielding a quotient above 32767 (for example, `100000\/1`) evaluates to `0` in `as` and to the exact quotient
+  in `kas`.

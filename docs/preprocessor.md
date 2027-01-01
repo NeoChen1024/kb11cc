@@ -1,77 +1,78 @@
-# The preprocessor
+# The preprocessor (`kcpp`)
 
-`kcpp` is the preprocessor of `kb11cc`. It has the options and the output of `/lib/cpp` of 2.11BSD, so it can also take the place
-of this program. It has the rules of the C of 1999.
+`kcpp` is the C99 preprocessor of `kb11cc`. It matches the command-line options and output format of 2.11BSD `/lib/cpp`
+and can replace it directly.
 
 ## Options
 
-`kcpp [OPTION...] [FILE [OUTPUT]]` reads the standard input and writes the standard output if there is no file, or if the name is
+`kcpp [OPTION...] [FILE [OUTPUT]]` reads standard input and writes standard output when files are omitted or given as
 `-`.
 
 | Option | Meaning |
 |---|---|
-| `-D NAME`, `-D NAME=TEXT`, `-U NAME` | Define a macro, or remove one, in the order of the command |
-| `-I DIRECTORY`, `-S DIRECTORY` | Search headers in this directory. The directories of `-S` come after those of `-I`, and `/usr/include` is the last one, but only on 2.11BSD |
-| `-i FILE` | Read this file first |
-| `-P` | No lines with the name of the file and the number of the line |
-| `-C` | Keep the comments |
-| `-A` | In a file for the assembler: a line with `#` and an unknown word is no error |
-| `-E` | A warning makes the exit code 1 |
-| `-M` | The headers that the file needs, for `make` |
-| `-dM` | All macros at the end |
-| `-t` | The old rules (below) |
+| `-D NAME`, `-D NAME=TEXT`, `-U NAME` | Define or undefine a macro in command-line order |
+| `-I DIRECTORY`, `-S DIRECTORY` | Add a header search directory. `-S` directories follow `-I` directories; on 2.11BSD, `/usr/include` is searched last |
+| `-i FILE` | Include `FILE` before the main input |
+| `-P` | Omit `# line "file"` line markers |
+| `-C` | Preserve comments |
+| `-A` | Assembler mode: ignore lines starting with `#` followed by an unknown directive |
+| `-E` | Exit with status 1 if any warning occurs |
+| `-M` | Emit `make` header dependencies |
+| `-dM` | Print all macro definitions at the end of preprocessing |
+| `-t` | Enable pre-C89 traditional mode (see below) |
 
-`pdp11`, `unix`, `BSD2_11`, `__pdp11__` and `__BSD2_11__` are 1.
+Predefined macros set to `1`: `pdp11`, `unix`, `BSD2_11`, `__pdp11__`, and `__BSD2_11__`.
 
-## The language
+## Language support
 
-It has the rules of C99, and:
+`kcpp` implements C99 preprocessing plus:
 
-- `, ##__VA_ARGS__` and `__VA_OPT__` for variable arguments, and names for them (`#define f(args...)`).
-- `__has_include`, `#elifdef`, `#elifndef`, `#warning` and `__COUNTER__`.
-- Lines with `#` between the arguments of a macro.
-- Text behind `#else` and `#endif`, and a second `#else`, because programs of 2.11BSD have them.
+- Variadic extensions: `, ##__VA_ARGS__`, `__VA_OPT__`, and named variadic parameters (`#define f(args...)`).
+- `__has_include`, `#elifdef`, `#elifndef`, `#warning`, and `__COUNTER__`.
+- `#` directives inside macro argument lists.
+- Trailing tokens after `#else` and `#endif`, and duplicate `#else` branches, for 2.11BSD compatibility.
 
-The numbers of an `#if` have 32 bits. There are no trigraphs.
+`#if` expressions evaluate in 32 bits. Trigraphs are not implemented.
 
-There is no blank between a number and a point that come from different macros. The assembler needs this for `42.`.
+No space is inserted between a numeric token and a `.` from separate macros, because PDP-11 assembly relies on `42.`
+for decimal constants.
 
-With `-t`, the rules are those of before C89: a macro replaces its parameters also in strings and character constants, a comment
-between two names in a macro makes one name of them, and `#` and `##` in a macro have no meaning. `kb11cc -trad` does not use
-`-t`, because the `cc` of 2.11BSD does not use it.
+With `-t`, `kcpp` uses pre-C89 rules: macro parameters expand inside strings and character constants, comments between
+identifiers paste tokens, and `#`/`##` have no special meaning. `kb11cc -trad` does not pass `-t`, because 2.11BSD
+`cc` does not use those rules.
 
-## Differences to `/lib/cpp`
+## Differences from `/lib/cpp`
 
-`/lib/cpp` of 2.11BSD, patch level 500, is the preprocessor of the Portable C Compiler. It has these errors **[measured]**
-(2026-12-31), and `kcpp` does not have them:
+2.11BSD `/lib/cpp` (patch level 500, from PCC) has four bugs **[measured]** (2026-12-31) that `kcpp` fixes:
 
-- `, ##__VA_ARGS__` ends the program with a signal.
-- An `#ifdef` between the arguments of a macro removes the lines behind it.
-- The number of a `#line` is that of the line after the next one.
-- In `sys/uipc_mbuf.c`, the string `"m_more"` in a macro becomes `"more"`.
+- `, ##__VA_ARGS__` terminates with a signal.
+- An `#ifdef` inside a macro argument list drops subsequent lines.
+- `#line` sets the line number one line too late.
+- In `sys/uipc_mbuf.c`, the string literal `"m_more"` inside a macro turns into `"more"`.
 
-If a call of a macro has more than one line, the text behind it is in the line of its `)`.
+When a macro invocation spans multiple lines, tokens following its closing `)` remain on the line of that `)`.
 
 ## Design
 
-- **The text stays in the buffer of the file.** The reader looks for names, comments and strings there. Text without a macro
-  goes to the output at once, not one character at a time.
-- **A macro is a new source of text** on top of the file. A name in it that is the macro itself gets a mark, so that it stays as
-  it is, also later.
-- **All macros are in the memory.** This is sufficient for all files of `/usr/src` that `/lib/cpp` can read **[measured]**
-  (2026-12-31). The largest one has 1133 macros with 26 KB of text.
-- **Tokens of different macros do not become one token.** A mark between them becomes a blank, but only if it is necessary.
+- **Zero-copy input scanning:** the scanner searches directly in the file buffer for identifiers, comments, and strings,
+  writing macro-free spans straight to the output buffer.
+- **Layered macro sources:** each macro expansion pushes a text source onto the input stack. Recursive references to an
+  active macro are painted so they stay unexpanded even after rescanning.
+- **In-memory macro table:** all macros stay in memory. This fits every `/usr/src` file that `/lib/cpp` can preprocess
+  **[measured]** (2026-12-31; the largest defines 1133 macros occupying 26 KB of text).
+- **Token separation:** edge markers between distinct macro expansions emit a space only when adjacent tokens would
+  otherwise merge.
 
-**[measured]** 2026-12-31, instructions on 2.11BSD:
+**[measured]** 2026-12-31, instructions executed on 2.11BSD:
 
-| File | `/lib/cpp` | `kcpp` from `cc -O` | `kcpp` from `kb11cc -O -lto` |
+| File | `/lib/cpp` | `kcpp` (`cc -O`) | `kcpp` (`kb11cc -O -lto`) |
 |---|---|---|---|
-| `sel.c` of `kb11cc` | 11.12 million | 2.71 million | 2.30 million |
-| `ra.c` of `kb11cc` | 8.64 million | 2.22 million | 1.88 million |
-| `sys/init_main.c` of the kernel | 2.28 million | 0.81 million | 0.67 million |
+| `kb11cc` `src/sel.c` | 11.12 million | 2.71 million | 2.30 million |
+| `kb11cc` `src/ra.c` | 8.64 million | 2.22 million | 1.88 million |
+| Kernel `sys/init_main.c` | 2.28 million | 0.81 million | 0.67 million |
 
-## Test
+## Verification
 
-`make check` compares the tokens and their lines with those of the C compiler of the host, for the examples of the standard
-(6.10.3.5) and for random macros. The version on 2.11BSD must give the same output as that of the host.
-`make system-pdp11` of NeoPDP builds all programs of 2.11BSD with `kcpp` in the place of `/lib/cpp`.
+`make check` compares preprocessed tokens and line numbers against the host C compiler across C99 standard examples
+(6.10.3.5) and random macro tests. It also verifies identical output between host and 2.11BSD builds.
+`make system-pdp11` in NeoPDP builds all 2.11BSD programs with `kcpp` replacing `/lib/cpp`.

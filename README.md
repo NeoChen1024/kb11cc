@@ -1,68 +1,108 @@
 # kb11cc
 
-An optimizing C compiler for 2.11BSD on the PDP-11/70. It runs on a modern computer as a cross compiler, and on 2.11BSD
-itself.
+An optimizing C compiler and self-hosting toolchain for 2.11BSD on the PDP-11/70. It runs both as a cross-compiler on a
+modern host and natively on 2.11BSD, with every pass fitting inside 64 KiB of text and 64 KiB of data.
 
-It is made for [NeoKB11](https://github.com/NeoChen1024/NeoPDP), a PDP-11/70 with an out-of-order core in an FPGA. Its
-programs run on every PDP-11 with separate I and D spaces, the EIS and the FP11.
+It was built for [NeoKB11](https://github.com/NeoChen1024/NeoPDP), a PDP-11/70 with an out-of-order FPGA core, and its
+output runs on any PDP-11 with separate I/D space, EIS, and FP11 floating point.
 
-**State:** the compiler works on both computers and optimizes. On 2.11BSD it compiles itself, the kernel and all programs of
-the system. [`docs/design.md`](docs/design.md) has the plan, what is built, the measurements and the known limits.
-[`docs/linker.md`](docs/linker.md) describes the linker `kld` and the optimization of complete programs,
-[`docs/preprocessor.md`](docs/preprocessor.md) the preprocessor `kcpp`, and [`docs/assembler.md`](docs/assembler.md) the assembler
-`kas`.
+## What's in the toolchain
+
+* **`kcpp`** ([docs/preprocessor.md](docs/preprocessor.md)): a C99 preprocessor that replaces `/lib/cpp` (about 3x to 4x
+  fewer instructions on 2.11BSD).
+* **`kb11cc`** (`k1`–`k4`, [docs/design.md](docs/design.md), [docs/ir.md](docs/ir.md)): a C89 compiler (with selected
+  C99 additions and `-trad` for pre-ANSI 2.11BSD code) featuring an SSA optimizer, graph-coloring register allocator,
+  and a simple reference code generator (`k3`).
+* **`kas`** ([docs/assembler.md](docs/assembler.md)): a PDP-11 assembler that produces byte-for-byte identical objects
+  to 2.11BSD `/bin/as`.
+* **`kld` and `klto`** ([docs/linker.md](docs/linker.md)): a linker that matches 2.11BSD `/bin/ld` byte for byte, plus
+  whole-program link-time optimization (`-lto`) with dead-code elimination and private register-argument calling
+  conventions.
+* **Debug tables** (`-g`, [docs/debug.md](docs/debug.md)): writes source-line and C-type tables to a sidecar
+  `PROGRAM.kdbg` file without altering the program's text or data (so `strip` and `install -s` leave them intact).
+
+## Highlights
+
+* **Self-hosting and full system builds:** compiles itself through three identical generations on 2.11BSD, along with
+  the 2.11BSD kernel and the entire `/usr/src` userland.
+* **Speed:** 1.22x geometric mean speedup over 2.11BSD `cc -O` across 14 programs on the NeoKB11 RTL core model (1.28x
+  with `-priv`, 1.29x with `-lto`; CoreMark reaches 4.10x over `cc -O`, ahead of GCC 16 `-O2` at 3.89x).
+* **Overlays:** with `-lto`, all 2.11BSD overlay programs (`csh`, `ex`, `jove`, `uucico`, `warp`, and `f77`) fit within
+  the 8 KiB overlay limits.
 
 ## Build and test
 
-```sh
-make          # the compiler for this computer, in build/
-make check    # the tests
-```
+### On a host computer
 
-On 2.11BSD, in a directory with the files of `src/`:
+Building requires only a C compiler. Running the tests that execute 2.11BSD binaries also uses `KB11_ROOT` and
+`KB11_EXEC` from [NeoPDP](https://github.com/NeoChen1024/NeoPDP).
 
 ```sh
-make            # with cc
-sh three.sh     # the compiler compiles itself two times, and the results must be the same
-make install    # to /usr/local
+make          # builds the toolchain into build/
+make check    # runs the test suite
 ```
 
-`build/kb11cc -Bbuild/ -o prog prog.c` compiles a program. It has the options of `cc`: `-c`, `-S`, `-E`, `-P`, `-M`, `-o`, `-D`,
-`-U`, `-I`, `-C`, `-p`, `-pg`, and those of `ld`. `-B` gives the directory of the passes.
-These are its own:
+| Environment variable | Purpose |
+|---|---|
+| `KB11_ROOT` | Root directory of a 2.11BSD tree (created by `make exec-pdp11` in NeoPDP as `build/211bsd-root`). Required for headers and libraries when cross-compiling |
+| `KB11_EXEC` | Path to `neokb11-exec` to run 2.11BSD binaries on the host. Required only by `make check`; tests that need it print `SKIPPED` when unset |
+
+### Natively on 2.11BSD
+
+From a directory containing the files in `src/`:
+
+```sh
+make            # builds with system cc
+sh three.sh     # 3-stage self-hosting check (generations 2 and 3 must match)
+make install    # installs into /usr/local
+```
+
+## Usage
+
+```sh
+build/kb11cc -Bbuild/ -o prog prog.c
+```
+
+`kb11cc` accepts standard `cc` and `ld` options (`-c`, `-S`, `-E`, `-P`, `-M`, `-o`, `-D`, `-U`, `-I`, `-C`, `-p`,
+`-pg`, plus linker flags). `-B` sets the directory containing the passes.
+
+### Compiler-specific options
 
 | Option | Meaning |
 |---|---|
-| `-O0`, `-O1`, `-O` | No optimizer, the optimizer with the simple code generator, or everything. Without an option it is `-O0` |
-| `-trad` | The C of before C89, as the `cc` of 2.11BSD takes it (below) |
-| `-priv` | The functions have no frame of `csv`. The program is faster, but it cannot have overlays, and kb11cc must compile each function that calls `setjmp` |
-| `-lto` | The objects also have the output of the front end, and the linker optimizes the complete program: it removes functions without a use, and functions with known callers get their arguments in registers. It is an option of the compiler: the linker finds the objects that have it ([`docs/linker.md`](docs/linker.md)) |
-| `-g` | The linker writes tables of the lines of the source and of its types for a debugger, `PROGRAM.kdbg`. The program is the same as without it ([`docs/debug.md`](docs/debug.md)) |
-| `-size` | Less text is more important than less time |
-| `-vol` | All of the memory is `volatile`, apart from the variables in the frame. The kernel needs it: its drivers read device registers, and its page registers change what an address means |
-| `-big` | Larger tables, for functions that are too large for the optimizer on a PDP-11. Only on another computer |
+| `-O0`, `-O1`, `-O` | Optimization level: none (`-O0`, default), SSA optimizer with simple code generator (`-O1`), or full optimization (`-O`) |
+| `-trad` | Pre-C89 compatibility mode for legacy 2.11BSD code (see below). Enabled automatically when invoked as `cc` |
+| `-priv` | Omit `csv`/`cret` frames where possible. Faster, but incompatible with overlays, and every function calling `setjmp` must be compiled by `kb11cc` |
+| `-lto` | Embed front-end IR in each `.o` file so `kld` runs whole-program optimization: removes unreachable code and passes arguments in registers for internal functions ([docs/linker.md](docs/linker.md)) |
+| `-g` | Emit source-line and C-type debug tables into `PROGRAM.kdbg` without changing generated text or data ([docs/debug.md](docs/debug.md)) |
+| `-size` | Favor smaller code size over speed |
+| `-vol` | Treat all non-frame memory accesses as `volatile` (for the 2.11BSD kernel, device registers, and MMU page changes) |
+| `-big` | Use larger internal tables for oversized functions (host only) |
 
-The environment variable `KB11CC` can have options, too. For example, `KB11CC=-lto make` gives them to a program with many
-Makefiles. If the name of the command is `cc`, it has `-trad`.
+Options in the `KB11CC` environment variable are prepended to the command line (for example, `KB11CC=-lto make` passes
+`-lto` across nested Makefiles).
 
-With `-trad`:
+### Traditional mode (`-trad`)
 
-- `p->m` and `x.m` take a member `m` of another structure, if it is at the same place in all structures that have it. The
-  left side of `->` can be an integer.
-- An `unsigned char` becomes an `unsigned` in an expression, not an `int`.
-- `inline` is a name. `unsigned` can stand before the name of an integer type.
-- These give a warning, not an error: a constant that is too large, a `switch` with a pointer, and a variable that is an array
-  without a size.
+* `p->m` and `x.m` resolve a member `m` from another `struct` if every `struct` defining `m` places it at the same
+  offset; the left operand of `->` may be an integer.
+* `unsigned char` promotes to `unsigned` rather than `int`.
+* `inline` is an ordinary identifier, and `unsigned` may precede an integer typedef.
+* Oversized constants, pointer `switch` expressions, and unsized array variables produce warnings instead of errors.
 
-`asm("text")` is a statement: its text goes to the assembler.
+Inline assembly uses `asm("text");`, passing `text` directly to the assembler.
 
-`make` needs only a C compiler. These variables give the places of two things from NeoPDP:
+## Documentation
 
-| Variable | Contents |
+| Document | Contents |
 |---|---|
-| `KB11_ROOT` | A directory with the files of 2.11BSD (`make exec-pdp11` in NeoPDP makes `build/211bsd-root`). The compiler needs it for the headers and the libraries |
-| `KB11_EXEC` | The program `neokb11-exec`, which runs programs of 2.11BSD. Only the tests need it. Without it, they print SKIPPED for these parts |
+| [docs/design.md](docs/design.md) | Architecture, ABI, optimizations, source layout, benchmarks, and known limits |
+| [docs/ir.md](docs/ir.md) | Binary and text IR format passed between compiler phases |
+| [docs/preprocessor.md](docs/preprocessor.md) | `kcpp` options, C99 support, `/lib/cpp` differences, and measurements |
+| [docs/assembler.md](docs/assembler.md) | `kas` passes, branch relaxation, and `/bin/as` differences |
+| [docs/linker.md](docs/linker.md) | `kld`, `-lto` whole-program optimization, calling conventions, and measurements |
+| [docs/debug.md](docs/debug.md) | `-g` pipeline and binary/text layout of `PROGRAM.kdbg` (`klin` and `klty`) |
 
-## Licence
+## License
 
-MIT. The compiler has no code of another compiler.
+MIT; see [LICENSE](LICENSE). Written from scratch with no code copied from other compilers.
