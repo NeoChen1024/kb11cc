@@ -945,6 +945,76 @@ static void function(char *name)
 	free((char *)defblock);
 }
 
+/* ---- -slim: only the symbols of the file, from the output of the front end ---- */
+
+static struct ident {
+	struct ident *next;
+	char s[1];
+} *idents[64];
+
+static int known(char *s)		/* 0: the first time */
+{
+	struct ident *n, **head;
+	char *p;
+	u16 h = 0;
+
+	for (p = s; *p; )
+		h = h * 31 + *p++;
+	head = &idents[h & 63];
+	for (n = *head; n; n = n->next)
+		if (strcmp(n->s, s) == 0)
+			return 1;
+	n = (struct ident *)malloc(sizeof(struct ident) + (unsigned)(p - s));
+	if (n == 0)
+		fatal("no memory");
+	strcpy(n->s, s);
+	n->next = *head;
+	*head = n;
+	return 0;
+}
+
+static void refer(char *s, int c)
+{
+	(void)c;
+	if (*s != '.' && !known(s))
+		printf(".globl\t%s\n", symbol(s, (int)strlen(s)));
+}
+
+static void symbols(void)
+{
+	static char seen[80];
+	char *s;
+	int c;
+
+	/* all names of this file are known before the first use: that of a static one does not make it a symbol for others */
+	while ((c = next()) != X_EOF) {
+		if (c == X_FUNC || c >= X_COMMON && c <= X_DATA)
+			known((char *)ip);
+		skip(c);
+	}
+	goback((i32)0);
+	onname = refer;
+	while ((c = next()) != X_EOF) {
+		s = (char *)ip;
+		if (c == X_SEES)
+			strncpy(seen, s, sizeof seen - 1);
+		else if ((c == X_FUNC || c == X_DATA || c == X_ZERO) && strcmp(s, seen) == 0) {
+			s = symbol(s, (int)strlen(s));
+			printf("%s\n.globl\t%s\n%s:\n", c == X_FUNC ? ".text" : c == X_DATA ? ".data" : ".bss", s, s);
+		}
+		if (c == X_COMMON) {
+			s = name_();
+			s = symbol(s, (int)strlen(s));
+			printf(".comm\t%s,%o\n", s, (u16)num());
+		} else if (c == X_TYPE)
+			typeline(0);
+		else
+			skip(c);
+		release();
+	}
+	printf(".globl\t%s\n", SLIM);
+}
+
 /* ---- The file ---- */
 
 int main(int argc, char **argv)
@@ -955,6 +1025,10 @@ int main(int argc, char **argv)
 	/* -p, or -lto: the linker has the functions of printf() that write floating point, if the program needs them */
 	inprogram = argc > 1 && argv[1][1] == 'l';
 	profile = argc > 1 && !inprogram;
+	if (argc > 1 && argv[1][1] == 's') {
+		symbols();
+		ip--;			/* the end, once more */
+	}
 	while ((c = next()) != X_EOF) {
 		s = 0;
 		if (c == X_SEES || c == X_OWN || c >= X_COMMON && c <= X_DATA || c == X_ADDRESS) {

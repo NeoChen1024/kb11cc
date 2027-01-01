@@ -76,6 +76,7 @@ build/kb11cc -Bbuild/ -o prog prog.c
 | `-trad` | Pre-C89 compatibility mode for legacy 2.11BSD code (see below). Enabled automatically when invoked as `cc` |
 | `-priv` | Omit `csv`/`cret` frames where possible. Faster, but incompatible with overlays, and every function calling `setjmp` must be compiled by `kb11cc` |
 | `-lto` | Embed front-end IR in each `.o` file so `kld` runs whole-program optimization: removes unreachable code and passes arguments in registers for internal functions ([docs/linker.md](docs/linker.md)). Enabled automatically when invoked as `cc`, except with `-O0`, `-O1`, or `-g` without `-O` |
+| `-slim` | As `-lto`, but the `.o` file has no PDP-11 code: about 40 % fewer instructions to build a program, and only `kld` can link the object ([`docs/linker.md`](docs/linker.md)) |
 | `-nlto` | No whole-program optimization, when invoked as `cc` |
 | `-g` | Emit source-line and C-type debug tables into `PROGRAM.kdbg` without changing generated text or data ([docs/debug.md](docs/debug.md)) |
 | `-size` | Favor smaller code size over speed |

@@ -76,6 +76,33 @@ to work. `kld` reads the IR section, and `kld -r` preserves it.
 The embedded `k1` IR ([`ir.md`](ir.md)) is 0.77 to 0.78 times the size of the object file **[measured]** (`libc` and
 `kb11cc`).
 
+### Objects without code (`-slim`)
+
+With `-lto`, the code of each file is generated two times: for the `.o` file, and again in the link. With `-slim`, the `.o`
+file has no code. It has the front-end IR and a symbol table, so `ar`, `ranlib`, and `nm` work. `-slim` includes `-lto`.
+
+**[measured]** 2027-01-01, million instructions on 2.11BSD to compile and link one file with `-O`, and the size of its
+`.o` file:
+
+| Program | `-lto` | `-slim` | `.o` with `-lto` | `.o` with `-slim` |
+|---|---|---|---|---|
+| `cat` | 34.9 | 22.2 | 10085 bytes | 5521 bytes |
+| `ls` | 93.7 | 57.8 | 28885 bytes | 14567 bytes |
+| `sort` | 134.0 | 79.6 | 34940 bytes | 18750 bytes |
+| `more` | 200.5 | 117.8 | 64909 bytes | 32551 bytes |
+
+The linked program is the same as with `-lto`, byte for byte.
+
+`-slim` is not the default, because such an object cannot be part of a normal link:
+
+- The object refers to the undefined symbol `kldlto`. `/bin/ld` reports this symbol and its output is not executable.
+- If `kld` cannot run the whole-program optimization, it stops with an error that names the object.
+- `kld -r` combines these objects only if all its inputs have embedded IR.
+
+In the symbol table, the value of each defined symbol is 0. The table has the external symbols of the C source, but not the
+functions that only the code generator needs, such as `csv`. If the IR of a file has more than 65000 bytes, `klto` cannot
+read it. Then `-slim` has no effect on this file.
+
 ### Link pipeline
 
 If any input `.o` file on the command line carries embedded IR, `kld` activates whole-program optimization. Embedded IR

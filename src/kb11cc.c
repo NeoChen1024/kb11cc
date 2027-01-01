@@ -3,6 +3,8 @@
  * (README.md).
  */
 #include <stdio.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
@@ -35,6 +37,7 @@ static int failed, verbose;
 static int optimize = -1;	/* 1: only k2; 2: all; -1: no option */
 static int ownabi;		/* no frames of csv */
 static int profile;
+static int slim;		/* -slim: they have only this, and no code */
 static int second = -1;		/* -lto: the objects also have the output of the front end, for kld. -1: the default */
 static int old;			/* the C of before C89 */
 static int iscc;		/* it has the name `cc`, in the place of the compiler of 2.11BSD */
@@ -154,6 +157,16 @@ static int kind(char *s)	/* the letter behind the point */
 	return n > 2 && s[n - 2] == '.' ? s[n - 1] : 0;
 }
 
+static int lean;		/* this object will be without code */
+
+/* klto reads no larger one (ldfile.c). Such a file needs its code. */
+static int fits(char *ir)
+{
+	struct stat st;
+
+	return stat(ir, &st) == 0 && (long)st.st_size <= 65000L;
+}
+
 /* Runs one pass. */
 static int pass(char *name, char *in, char *out)
 {
@@ -177,6 +190,8 @@ static int pass(char *name, char *in, char *out)
 		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)
 		add("-priv");
+	if (lean && strcmp(name, "k3") == 0)
+		add("-slim");
 	return run(in, out);
 }
 
@@ -208,37 +223,11 @@ static int append(char *object, char *ir)
 	return c;
 }
 
-/* Up to the step with the letter `last`. The result is 0 if it is right. */
-static int compile(char *file, int last, char *output)
+/* The object of a file from its assembly. */
+static int assemble(char *file, char *s, int last, char *output)
 {
-	char *s = file, *o;
-	int i;
+	char *o;
 
-	if (kind(file) == 'c') {
-		preprocess();
-		add(file);
-		o = last == 'E' ? output : last == 'P' ? suffix(file, ".i") : temp[0];
-		if (run((char *)0, o))
-			return 1;
-		if (last == 'E' || last == 'P')
-			return 0;
-		s = last != 'S' ? temp[3] : output ? output : suffix(file, ".s");
-		if (pass("k1", temp[0], temp[1]))
-			return 1;
-		o = temp[1];
-		simpler = optimize == 1 ? 2 : 0;
-		do {
-			i = optimize ? pass("k2", o, temp[0]) : 0;
-			if (i == 0 && optimize > 1)
-				i = pass("k4", temp[0], temp[2]);
-		} while (i == 3 && ++simpler <= 2);	/* 3: a piece of a function is too large */
-		if (i)
-			return 1;
-		if (pass("k3", optimize == 0 ? o : optimize == 1 ? temp[0] : temp[2], s))
-			return 1;
-	}
-	if (last == 'S' || last == 'E' || last == 'P')
-		return 0;
 	nargs = 0;
 	add(join(passes, "kas"));
 	add("-u");
@@ -258,6 +247,42 @@ static int compile(char *file, int last, char *output)
 	return 0;
 }
 
+/* Up to the step with the letter `last`. The result is 0 if it is right. */
+static int compile(char *file, int last, char *output)
+{
+	char *s = file, *o;
+	int i;
+
+	if (kind(file) == 'c') {
+		preprocess();
+		add(file);
+		o = last == 'E' ? output : last == 'P' ? suffix(file, ".i") : temp[0];
+		if (run((char *)0, o))
+			return 1;
+		if (last == 'E' || last == 'P')
+			return 0;
+		s = last != 'S' ? temp[3] : output ? output : suffix(file, ".s");
+		if (pass("k1", temp[0], temp[1]))
+			return 1;
+		o = temp[1];
+		simpler = optimize == 1 ? 2 : 0;
+		lean = slim && last != 'S' && !profile && fits(o);
+		if (lean)
+			return pass("k3", o, s) || assemble(file, s, last, output);
+		do {
+			i = optimize ? pass("k2", o, temp[0]) : 0;
+			if (i == 0 && optimize > 1)
+				i = pass("k4", temp[0], temp[2]);
+		} while (i == 3 && ++simpler <= 2);	/* 3: a piece of a function is too large */
+		if (i)
+			return 1;
+		if (pass("k3", optimize == 0 ? o : optimize == 1 ? temp[0] : temp[2], s))
+			return 1;
+	}
+	if (last == 'S' || last == 'E' || last == 'P')
+		return 0;
+	return assemble(file, s, last, output);
+}
 /*
  * The options in the environment come before those of the command. So `KB11CC=-lto make` gives them to a program with many
  * Makefiles.
@@ -371,6 +396,8 @@ static void arguments(int argc, char **argv)
 		case 's':
 			if (strcmp(s, "-size") == 0)
 				tight = 1;
+			else if (strcmp(s, "-slim") == 0)
+				slim = second = 1;
 			else
 				files[nfiles++] = s;
 			break;
@@ -382,7 +409,7 @@ static void arguments(int argc, char **argv)
 			break;
 		case 'n':
 			if (strcmp(s, "-nlto") == 0) {
-				second = 0;
+				second = slim = 0;
 				break;
 			}
 			/* or -n of ld */

@@ -30,6 +30,7 @@ PASSES = [
     ("k4", "k2", "k4", None),
     ("k3", "k4", "k3", None),
     ("k3", "k1", "k3", None),
+    ("k3", "k1", "k3", "-slim"),
     ("k2", "k1", "whole", "-whole"),
     ("k3", "whole", "k3", None),
     ("k2", "k1", "cut", "-cut"),
@@ -640,13 +641,14 @@ WAYS += [
 
 @Part("complete programs")
 def whole(options):
-    """A program from objects with two forms does the same as one from the usual objects. One file is without the second form."""
+    """A program from objects with two forms does the same as one from the usual objects. One file is without the second form. Objects
+    that have only the second form give the same program, byte for byte."""
 
     def one(job):
         way, without = job
         where = place(f"whole{WAYS.index(way)}{without or ''}")
-        out = []
-        for option in [], ["-lto"]:
+        out, programs = [], []
+        for option in [], ["-lto"], ["-slim"]:
             for n, text in WHOLE.items():
                 (where / f"{n}.c").write_text(text)
                 r = kb11cc(where, "-O", "-trad", *(option if n != without else []), "-c", f"{n}.c")
@@ -664,11 +666,14 @@ def whole(options):
             if r.returncode or r.stderr:
                 return f"{way} {option}: {(r.stdout + r.stderr).decode()[:500]}"
             out.append(result(guest(["./p"], where)))
+            programs.append((where / "p").read_bytes())
             text = guest(["nm", "p"], where).stdout
             if option and not without and (b"nobody" in text or b"_unused" in text):
                 return f"{way}: the program has code that it does not use"
         if out[0] != out[1] or b"exit 0" not in out[0]:
             return f"{way}, {without}: {out}"
+        if programs[1] != programs[2]:
+            return f"{way}, {without}: -slim gives another program than -lto"
 
     def pointers(options):
         where = place("pointers" + "".join(options))
@@ -687,8 +692,55 @@ def whole(options):
         if options == ["-O"] and frames != [True, True, True, False]:
             return f"{options}: the frames are {frames}"
 
+    def slim(_):
+        """Objects without code: their symbols are right, the table for the debugger is the same, and no link leaves the code out."""
+        where = place("slim")
+        found = {}
+        for option in "-lto", "-slim", "-nlto":
+            for n, text in WHOLE.items():
+                (where / f"{n}.c").write_text(text)
+                kb11cc(where, "-g", "-O", "-trad", option, "-c", f"{n}.c", "-o", f"{n}{option}.o")
+            r = kb11cc(where, "-g", "-i", "-o", "p", *(f"{n}{option}.o" for n in ("main", "one", "two", "lib1", "lib2", "asm")))
+            if r.returncode:
+                return f"{option}: {(r.stdout + r.stderr).decode()[:500]}"
+            names = [guest(["nm", "-g", f"{n}{option}.o"], where).stdout.decode() for n in WHOLE]
+            names = [re.sub(r"(?m)^\d+ (?=[TDB])", "", text) for text in names]  # a common object has its size there
+            # what the code generator needs is not in the output of the front end
+            names = [[l for l in text.splitlines() if not re.search(r" U [a-z]", l)] for text in names]
+            found[option] = (where / "p").read_bytes(), (where / "p.kdbg").read_bytes(), names
+        if found["-lto"][:2] != found["-slim"][:2] or found["-nlto"][2] != found["-slim"][2]:
+            return f"the program, its table, the names: {[a == b for a, b in zip(found['-nlto'], found['-slim'])]}"
+        objects = [f"{n}-slim.o" for n in ("main", "one", "two", "lib1", "lib2", "asm")]
+        guest(["ar", "r", "lib.a", "lib1-slim.o", "lib2-slim.o", "asm-slim.o"], where)
+        guest(["ranlib", "lib.a"], where)
+        (where / "alone").mkdir()
+        shutil.copy(BUILD / "kld", where / "alone")  # without the other passes, -lto is not possible
+        crt0, libc = f"{ROOT}/lib/crt0.o", "-lc"
+        plain = [f"{n}-nlto.o" for n in ("main", "one", "two")]
+        for text, r in (
+            ("kldlto", guest(["ld", "-X", "-i", "-o", "q", "/lib/crt0.o", *objects, libc], where)),
+            ("main-slim.o: no code", run([where / "alone/kld", "-X", "-i", "-o", "q", crt0, *objects, libc], where)),
+            ("lib.a(lib1-slim.o): no code", kb11cc(where, "-i", "-o", "q", *plain, "lib.a")),
+            ("one-slim.o: no code", run([BUILD / "kld", "-r", "-o", "q", "main-nlto.o", "one-slim.o"], where)),
+        ):
+            if r.returncode == 0 or text not in (r.stdout + r.stderr).decode():
+                return f"no {text!r}: exit {r.returncode}, {(r.stdout + r.stderr).decode()[:500]}"
+        r = run([BUILD / "kld", "-r", "-o", "all.o", *objects], where)
+        if (
+            r.returncode
+            or kb11cc(where, "-i", "-o", "q", "all.o").returncode
+            or result(guest(["./q"], where)) != result(guest(["./p"], where))
+        ):
+            return f"kld -r: {(r.stdout + r.stderr).decode()[:500]}"
+        # klto cannot read the second form of a file as large as this one, so its object has code
+        text = "".join(f"int f{k}(a, b) {{ return {' + '.join(f'(a ^ {j}) * b' for j in range(40))}; }}\n" for k in range(90))
+        (where / "large.c").write_text(text)
+        r = kb11cc(where, "-O", "-slim", "-c", "large.c")
+        if r.returncode or (where / "large.o").read_bytes()[2:4] == b"\0\0":
+            return f"large.c: no code, {(r.stdout + r.stderr).decode()[:500]}"
+
     jobs = [(one, (w, n)) for w in WAYS for n in (None, "main", "one", "two", "lib1", "lib2", "plain")]
-    return lambda job: job[0](job[1]), jobs + [(pointers, options) for options in (["-O0"], ["-O"], ["-O", "-lto"])]
+    return lambda job: job[0](job[1]), jobs + [(pointers, options) for options in (["-O0"], ["-O"], ["-O", "-lto"])] + [(slim, 0)]
 
 
 # ---- The lines of the source ----
@@ -1220,7 +1272,8 @@ def generation(options, name, compiler, table=()):
                     return f"kas for {name}.c: not the same objects from as, kas here, and kas there"
                 if table:
                     _, here, there = objects(where, f"{name}.a", ([BUILD / "kas", *table], run), (["bin/kas", *table], guest))[1:]
-                    if here != there or b"klin" not in here:
+                    # an object without code has no lines
+                    if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
     return one, [*names, "r", *tests]

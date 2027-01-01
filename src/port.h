@@ -19,4 +19,8 @@ typedef u8 small;
 #else
 typedef u16 small;
 #endif
+
+/* An object of kb11cc -slim has no code, and refers to this symbol. So no linker takes it for a complete one. */
+#define SLIM "kldlto"
+
 #endif

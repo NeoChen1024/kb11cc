@@ -146,11 +146,13 @@ static int undefined(char *name)	/* the program needs this symbol */
 
 /* ---- The first pass ---- */
 
+static char *slim;		/* the first object in the program without code (kb11cc -slim) */
+
 /* The symbols of an object. The member of a library is only used (result 1) if it defines what the program needs. */
 static int scan(int library, i32 at)
 {
 	struct sym *y;
-	int start = nsym, defines = 0;
+	int start = nsym, defines = 0, lean = 0;
 	u16 n = 1;
 
 	if (!header(at)) {
@@ -168,6 +170,8 @@ static int scan(int library, i32 at)
 			n += !Xflag || cur.name[0] != 'L';
 			continue;
 		}
+		if (cur.type == EXT + UNDEF && strcmp(cur.name, SLIM) == 0)
+			lean = 1;
 		if (enter())
 			continue;
 		y = &sym[last];
@@ -188,6 +192,12 @@ static int scan(int library, i32 at)
 	if (library && !defines) {
 		forget(start);
 		return 0;
+	}
+	if (lean && slim == 0) {
+		slim = malloc((unsigned)(strlen(filename) + strlen(membername) + 3));
+		if (slim == 0)
+			error(FATAL, "no memory");
+		sprintf(slim, library ? "%s(%s)" : "%s", filename, membername);
 	}
 	tsize = add(tsize, head.text, "text");
 	dsize = add(dsize, head.data, "data");
@@ -651,6 +661,10 @@ int main(int argc, char **argv)
 	defaultdirs();
 	argv = lto(argc, argv);
 	arguments(argv + 1, 1);
+	membername[0] = 0;
+	filename = slim;
+	if (slim && !(rgiven && forms))		/* -r can put such objects together */
+		error(FATAL, rgiven ? "no code: -r needs the output of -lto or -slim in all objects" : "no code: this object is only for -lto");
 	filename = 0;
 	if (noverlays)
 		rflag = 0;
