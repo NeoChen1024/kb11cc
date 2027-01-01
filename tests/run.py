@@ -610,6 +610,19 @@ if (a > 1) printf("%.3f\\n", x / 7); return deep(a, a); }""",
     "plain": "int count, shared; int fifth() { return shared + count; }",  # objects without a value, which "two" and "lib1" have too
     "lib2": "static int own = 9; int back(n) { return n; } int deep(a, b) { return own - a * b; } int nobody2() { return 6; }",
 }
+# Overlay 1 calls static functions of the base with a pointer, and they call overlay 2. Each one has its address at another place:
+# before the function, behind it, and in a table. direct() needs no frame of csv. `long_` makes the file longer than a buffer.
+POINTERS = {
+    "main": """extern int first(), second(); int (*pointer)(), (*table[])(); static int before(); take() { pointer = before; }
+static int before(n) { return second(n) + 1; } static int behind(n) { return second(n) + 2; } static int listed(n) { return second(n) + 4; }
+static int direct(n) { return second(n) + 8; }
+long_(n) { int k; %s return n; }
+later() { pointer = behind; } int (*table[])() = { listed };
+main() { take(); printf("%%d ", first(5)); later(); printf("%%d ", first(5)); pointer = table[0]; printf("%%d %%d\\n", first(5), direct(5)); return 0; }"""
+    % "".join(f"for (k = {k}; k < n; k++) n ^= k * {k + 3};" for k in range(40)),
+    "one": "extern int (*pointer)(); static int own(n) { return n * 3; } int first(n) { int k = (*pointer)(n); return own(k) + 100; }",
+    "two": "static int own(n) { return n ^ 0x55; } int second(n) { return own(n) + n; }",
+}
 WAYS = [
     "-i main one two lib",
     "-n main one two lib",
@@ -657,7 +670,25 @@ def whole(options):
         if out[0] != out[1] or b"exit 0" not in out[0]:
             return f"{way}, {without}: {out}"
 
-    return one, [(w, n) for w in WAYS for n in (None, "main", "one", "two", "lib1", "lib2", "plain")]
+    def pointers(options):
+        where = place("pointers" + "".join(options))
+        for n, text in POINTERS.items():
+            (where / f"{n}.c").write_text(text)
+            r = kb11cc(where, *options, "-trad", "-c", f"{n}.c")
+            if r.returncode:
+                return f"{n}.c: {(r.stdout + r.stderr).decode()[:500]}"
+        kb11cc(where, *options, "-i", "-o", "p", "main.o", "-Z", "one.o", "-Z", "two.o", "-Y")
+        out = result(guest(["./p"], where))
+        # second(5) is 85, and first() gives 3 * (85 + 1, 2 or 4) + 100
+        if b"358 361 367 93\n" not in out or b"exit 0" not in out:
+            return f"{options}: {out}"
+        kb11cc(where, *options, "-trad", "-S", "main.c")
+        frames = [f"_{n}:~~{n}:jsr\tr5,csv" in (where / "main.s").read_text() for n in ("before", "behind", "listed", "direct")]
+        if options == ["-O"] and frames != [True, True, True, False]:
+            return f"{options}: the frames are {frames}"
+
+    jobs = [(one, (w, n)) for w in WAYS for n in (None, "main", "one", "two", "lib1", "lib2", "plain")]
+    return lambda job: job[0](job[1]), jobs + [(pointers, options) for options in (["-O0"], ["-O"], ["-O", "-lto"])]
 
 
 # ---- The lines of the source ----

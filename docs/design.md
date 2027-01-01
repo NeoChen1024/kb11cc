@@ -67,9 +67,12 @@ still follow the standard ABI.
 - Programs with overlays cannot use `-priv`, because cross-overlay thunks skip the first 4 bytes (`jsr r5,csv`).
 - Debuggers that walk only the `r5` chain do not see frameless functions.
 
-Even without `-priv`, a `static` function that does not modify `r2` to `r4` omits the `csv` frame. Neither `longjmp`
-nor overlays can observe the difference (see "Known limits" for one overlay corner case). Whole-program register
-arguments and safe frameless calls for overlay programs are handled by `-lto` ([`linker.md`](linker.md)).
+Even without `-priv`, a `static` function that does not modify `r2` to `r4` omits the `csv` frame, if the file only calls it
+directly. `longjmp` cannot observe the difference. A function whose address the file takes keeps the frame: a pointer can
+call it from an overlay, and if it then calls another overlay, only `cret` maps the overlay of the caller again. `k4` reads
+its input one more time to find these addresses, if the file has such a function.
+Whole-program register arguments and safe frameless calls for overlay programs are handled by `-lto`
+([`linker.md`](linker.md)).
 
 ## Kernel support
 
@@ -234,6 +237,3 @@ Several 2.11BSD programs sit right at the PDP-11 memory boundary, where small co
 - The second pass of 2.11BSD `cc` shares one 64 KiB address space for text and data (non-separate I/D). Built with
   `kb11cc`, its text crosses an 8 KiB page boundary by a few bytes, leaving less room for expression trees on one large
   2.11BSD source file.
-- In an overlay program compiled with `kb11cc -O` without `-lto`, a `static` function in the base segment omits the
-  `csv` frame if it does not touch `r2` to `r4`. If an overlay calls it through a function pointer and it then calls
-  another overlay, the return restores the wrong overlay. `-lto` tracks these calls and does not have this limit.

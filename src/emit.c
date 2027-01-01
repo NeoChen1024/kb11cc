@@ -879,8 +879,58 @@ static void prepare(void)	/* the places of the variables, and if the function ne
 		}
 }
 
+/*
+ * A bit for each name whose address this file takes. Two names can have the same one: then a function has a frame that it does not
+ * need.
+ */
+static u8 taken[256];
+
+static u8 *bitof(char *name, int *mask)
+{
+	u16 h = 0;
+
+	while (*name)
+		h = h * 31 + *name++;
+	*mask = 1 << (h & 7);
+	return &taken[h >> 3 & 255];
+}
+
+static void take(char *name, int c)
+{
+	int mask;
+	u8 *p = bitof(name, &mask);
+
+	if (c >= X_PLAIN ? c != X_FUNC && c != X_SEES && c != X_OWN : c >> 3 != X_CALL)
+		*p |= mask;
+}
+
+/*
+ * If a pointer can call this function. The caller can then be in an overlay. After a call of another overlay, only cret maps that of
+ * the caller again, with the number in the frame of csv. The address can also be behind the function in the file, so this reads
+ * the whole file, one time.
+ */
+static int bypointer(char *name)
+{
+	static int known;
+	int c, mask;
+	i32 here = place();
+	u8 *p;
+
+	if (!known) {
+		known = 1;
+		goback((i32)0);
+		onname = take;
+		while ((c = next()) != X_EOF)
+			skip(c);
+		onname = 0;
+		goback(here);
+	}
+	p = bitof(name, &mask);
+	return *p & mask;
+}
+
 /* If the function can be without the frame of csv: `bare`, `saved` and `fixed`. */
-static void frameless(void)
+static void frameless(char *name)
 {
 	int k, n, j;
 	struct opnd *o;
@@ -923,7 +973,7 @@ static void frameless(void)
 	}
 	fixed += frame - 8;
 	wide = 0;
-	bare = ownabi || saved == 0;
+	bare = ownabi || saved == 0 && !bypointer(name);
 	/* csv and cret have 8 bytes for any number of registers, but csv does not keep arguments in registers */
 	if (tight && !argregs && (saved & saved - 1 || saved && fixed))
 		bare = 0;
@@ -1048,7 +1098,7 @@ void emit(char *name)
 		if (argregs && shown)		/* this function has lines */
 			say("/#r%\n", argregs);
 		fnumber = number;
-		frameless();
+		frameless(name);
 		enter(name);
 	}
 	k = 0;
