@@ -316,7 +316,13 @@ def small_functions(r):
 CALLED = """double kept;
 double up(double a, double b) { double r = a + 5.0; kept = b - 70000.0; return r; }
 double down(double a, double b) { double r = a - 5.0; kept = b + 70000.0; return r; }
-double (*turn[])(double, double) = { up, down };
+double deep(double a, double b)
+{
+    double c = a + 1.0, d = b + 2.0, e = a + b, f = a - b, g = b - 3.0, h = a - 4.0, t; S16 n;
+    for (n = 0; n < 3; n++) { t = c; c = d; d = e; e = f; f = g; g = h; h = t; }
+    kept = (c + e) - (d + f); return a + (g - h);
+}
+double (*turn[])(double, double) = { up, down, deep };
 """
 
 
@@ -375,6 +381,106 @@ def doubles(r, number):
 """
 
 
+def crowd(r, number):
+    """A function with more doubles than registers, and copies of them, in a loop with calls or without. Each result has less than
+    53 bits."""
+    names = "pqrstuvwx"[: r.randrange(5, 10)]
+    calls = r.random() < 0.5
+
+    def statement():
+        v, w, x, k = *(r.choice(names) for _ in range(3)), r.random()
+        if k < 0.15:
+            return f"{v} = {w};"
+        if k < 0.4:
+            return f"swap = {v}; {v} = {w}; {w} = {x}; {x} = swap;"
+        if k < 0.75:
+            return f"{v} = {w} {r.choice('+-')} {x};"
+        if k < 0.85:
+            return f"if ({v} {r.choice(COMPARE)} {r.choice([w, '0.0'])}) {x} = {v};"
+        if calls:
+            return f"{v} = turn[{r.choice(['n', '!n', '2', '2'])}]({w}, {x});"
+        return f"{v} = -{w};"
+
+    start = ", ".join(f"{v} = {r.choice('ab')} {r.choice('+-')} {k}.0" for k, v in enumerate(names))
+    first, last = (" ".join(statement() for _ in range(r.randrange(2, 5))) for _ in range(2))
+    total = " ".join(f"h = h * 31 + (S32){v};" for v in names)
+    return f"""U32 w{number}(double a, double b, S16 n)
+{{
+    double {start}, swap; S16 i; U32 h = 0;
+    for (i = 0; i < 4; i++) {{ {first} if (i == n) {{ {last} }} }}
+    {total} return h;
+}}
+"""
+
+
+CARRIED = """S16 cw, ct[8]; S32 cl; U8 cb; double cd, ce[5]; struct { S16 a; S32 b; double c; } cr, co, *cq = &cr; S16 *cp = &cw; double *cz = &ce[2];
+S16 same(S16 v) { cd += 1.0; ct[1]++; cr.a ^= v; cl += v; ce[1] -= 1.0; return v; }
+S16 (*cf)(S16) = same;
+"""
+
+
+def carried(r, number):
+    """A function with loops that read and write places of the memory: with other names for them, more than one way out, no turn at
+    all, and calls. The doubles are whole numbers below 2**40."""
+    doubles_ = [f"ce[{k}]" for k in range(5)] + ["cd", "cq->c", "cr.c"]
+    words = ["cw", "ct[1]", "ct[2]", "cr.a", "cq->a", "cl", "cr.b", "cq->b"]
+    names = r.sample(words, 3), r.sample(doubles_, r.choice([2, 4, 6]))
+    often = r.random() < 0.5  # only what does not prevent a variable
+
+    def value():
+        return r.choice(["i", "ct[i & 7]", "k", str(r.randrange(-9, 99)), *names[0]])
+
+    def statement(depth):
+        k = r.random()
+        w, d = r.choice(names[0]), r.choice(names[1])
+        if k < 0.3:
+            return f"{w} {r.choice(['+=', '-=', '^=', '='])} {value()};"
+        if k < 0.6:
+            e, f = r.choice(names[1]), r.choice(names[1])
+            return f"{d} = {e} {r.choice('+-')} {f} {r.choice('+-')} {r.choice(['3.0', '(double)(S16)i', '(double)(S16)k'])};"
+        if k < 0.65:
+            return f"{d} += {r.choice(['1.0', '(double)(S16)i', r.choice(names[1])])};"
+        if k < 0.7:
+            return f"if ({r.choice(['i == k', 'i & 1', f'{w} > 20', f'{d} < 0.0'])}) {statement(0)}"
+        if k < 0.75:
+            return f"if ({r.choice([f'{w} > {r.randrange(200)}', 'i == k', f'{d} > 90.0'])}) break;"
+        if k < 0.78:
+            return f"if ({r.choice(['i == k', f'{w} & 1'])}) continue;"
+        if k < 0.83 and depth:
+            return f"for (j = 0; j < (k & 3); j++) {{ {statement(0)} {statement(0)} }}"
+        if often:
+            return f"{w} += {value()};"
+        return r.choice(
+            [
+                "*cp = i;",
+                "cw = same(cw);",
+                "cw = cf(cw);",
+                "co = cr; cb += co.b;",
+                "ct[i & 7] = i;",
+                "*cz += 1.0;",
+                "ce[i & 3] += 1.0;",
+                "cb += i;",
+                "*cq = cr;",
+                "cl += *cp;",
+            ]
+        )
+
+    body, text = [], ""
+    for _ in range(r.randrange(1, 4)):
+        v = r.choice(["i", "i", "i", "cw"])
+        head = (
+            r.choice([f"for ({v} = 0; {v} < n; {v}++)", f"for ({v} = n; {v} > 0; {v}--)"])
+            if v == "i"
+            else "for (i = 0, cw = 0; cw < n && i < 20; cw++, i++)"
+        )
+        text += f"    {head} {{ {' '.join(statement(1) for _ in range(r.randrange(1, 6)))} }}\n"
+        text += "    h = h * 31 + i;\n"
+        # no number becomes too large
+        text += "".join(f"    if ({d} > 1e5 || {d} < -1e5) {d} = 1.0;\n" for d in names[1])
+    total = " ".join(f"h = h * 31 + (S32){w};" for w in [*words, *doubles_, "cb", "ct[0]", "ct[5]"])
+    return f"U32 c{number}(S16 n, S16 k)\n{{\n    S16 i, j; U32 h = 0;\n{text}    {total}\n    return h;\n}}\n"
+
+
 def program(seed, functions):
     """It prints one line for each function, with a hash of its results."""
     r = random.Random(seed)
@@ -387,14 +493,7 @@ def program(seed, functions):
     text = HEAD + small + "int calls;\nstruct st change(struct st v, S16 k) { v.w += k; v.l -= v.w; v.b[1] ^= k; return v; }\n"
     text += "".join(p for p, _ in made) + "extern U32 (*table[])();\n" + "".join(t for _, t in made)
     text += f"U32 (*table[])() = {{ {', '.join(f'(U32 (*)())f{n}' for n in range(functions))} }};\n"
-    # with numbers of their own, so that the rest of the program of a seed stays the same
-    own = random.Random(f"doubles {seed}")
-    text += CALLED + "".join(doubles(own, n) for n in range(3))
     text += "int main()\n{\n    U16 i, j; U32 h;\n"
-    for n in range(3):
-        text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 3)\n"
-        text += f"        h = h * 31 + d{n}((double)(S16)in[i], (double)(S16)in[j], (S16)(i & 1));\n"
-        text += f'    printf("d{n} %lx\\n", (unsigned long)h);\n'
     for n in range(functions):
         text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 3) {\n        calls = 0;\n"
         text += f"        h = h * 31 + f{n}(in[i], in[j], in[(i + j) % N]);\n    }}\n"
@@ -403,6 +502,26 @@ def program(seed, functions):
     text += "    for (i = 0; i < 40; i++) h = h * 31 + r8[i] + r16[i] * 7L + r32[i];\n    h += (p8 - r8) + (p16 - r16) * 41L + (p32 - r32);\n"
     text += "    for (i = 0; i < 4; i++) h = h * 31 + gs[i].c + gs[i].w + gs[i].l + gs[i].f3 + gs[i].f7 + gs[i].f9 + gs[i].b[1] + gs[i].in.u;\n"
     return text + '    printf("g %lx\\n", (unsigned long)h);\n    return 0;\n}\n'
+
+
+def places(seed):
+    """A second program: functions with doubles, and loops with places of the memory."""
+    r = random.Random(f"places {seed}")
+    text = HEAD + CALLED + "".join(doubles(r, n) for n in range(3)) + "".join(crowd(r, n) for n in range(4)) + CARRIED + "".join(carried(r, n) for n in range(4))
+    text += "int main()\n{\n    U16 i, j; U32 h;\n"
+    for n in range(3):
+        text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 3)\n"
+        text += f"        h = h * 31 + d{n}((double)(S16)in[i], (double)(S16)in[j], (S16)(i & 1));\n"
+        text += f'    printf("d{n} %lx\\n", (unsigned long)h);\n'
+    for n in range(4):
+        text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 5)\n"
+        text += f"        h = h * 31 + w{n}((double)(S16)in[i], (double)(S16)in[j], (S16)(i & 1));\n"
+        text += f'    printf("w{n} %lx\\n", (unsigned long)h);\n'
+    for n in range(4):
+        text += "    cw = cl = cb = cr.a = cr.b = 0; cd = cr.c = 0.0; for (i = 0; i < 8; i++) ct[i] = i * 7 - 9;\n    for (i = 0; i < 5; i++) ce[i] = i;\n"
+        text += f"    for (h = 0, i = 0; i < 24; i++) h = h * 31 + c{n}((S16)(i % 9), (S16)(i % 7));\n"
+        text += f'    printf("c{n} %lx\\n", (unsigned long)h);\n'
+    return text + "    return 0;\n}\n"
 
 
 if __name__ == "__main__":

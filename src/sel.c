@@ -530,11 +530,12 @@ static void combinel(int op, int v, struct opnd *hi_, struct opnd *lo_)
 		half(op, l(v, 0), &hi);
 		return;
 	}
-	mi[put(op == ADD ? I_ADD : I_SUB, l(v, 1), &lo)].x = 1;
-	one(op == ADD ? I_ADC : I_SBC, &hi);
+	/* v can be the same place as hi:lo with another name. So the carry, which changes hi, comes last */
 	b = l(v, 0);
 	if (b->m != M_IMM || b->o)
 		put(op == ADD ? I_ADD : I_SUB, b, &hi);
+	mi[put(op == ADD ? I_ADD : I_SUB, l(v, 1), &lo)].x = 1;
+	one(op == ADD ? I_ADC : I_SBC, &hi);
 }
 
 static void pushl(int v)

@@ -451,17 +451,18 @@ def random_programs(options):
 
     def one(seed):
         where = place(f"random{seed}")
-        (where / "r.c").write_text(random_c.program(seed, 8))
-        r = run([*HOST, "-o", "host", "r.c"], where)
-        if r.returncode:
-            return f"host cc: {r.stderr.decode()[:500]}"
-        want = result(run(["./host"], where))
-        for level in LEVELS:
-            r = kb11cc(where, *level.split(), "-i", "-o", "new", "r.c")
+        for name, text in ("r", random_c.program(seed, 8)), ("places", random_c.places(seed)):
+            (where / f"{name}.c").write_text(text)
+            r = run([*HOST, "-o", "host", f"{name}.c"], where)
             if r.returncode:
-                return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
-            if want != result(guest(["./new"], where)):
-                return f"{level} gives another output than the host compiler: {where}"
+                return f"host cc: {r.stderr.decode()[:500]}"
+            want = result(run(["./host"], where))
+            for level in LEVELS:
+                r = kb11cc(where, *level.split(), "-i", "-o", "new", f"{name}.c")
+                if r.returncode:
+                    return f"kb11cc {level}: {(r.stdout + r.stderr).decode()[:500]}"
+                if want != result(guest(["./new"], where)):
+                    return f"{level} gives another output than the host compiler: {where}/{name}.c"
         shutil.rmtree(where)
 
     return one, range(options.first, options.first + options.count)
