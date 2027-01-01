@@ -326,7 +326,9 @@ static int flagsof(struct mi *p_, int r)
 	if (p_->d.m != M_REG || (int)p_->d.r != r)
 		return -1;
 	switch (p_->op) {
-	case I_MOVF: case I_CLRF: case I_NEGF: case I_MOVIF: case I_MOVOF:
+	case I_MOVF:		/* from a register, this is a store (stf), which leaves the flags as they were */
+		return p_->s.m == M_REG ? -1 : 0;
+	case I_CLRF: case I_NEGF: case I_MOVIF: case I_MOVOF:
 		return 0;
 	case I_ADDF: case I_SUBF: case I_MULF: case I_DIVF:
 		return P_NOV;

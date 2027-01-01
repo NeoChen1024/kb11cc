@@ -313,6 +313,68 @@ def small_functions(r):
     return text, made
 
 
+CALLED = """double kept;
+double up(double a, double b) { double r = a + 5.0; kept = b - 70000.0; return r; }
+double down(double a, double b) { double r = a - 5.0; kept = b + 70000.0; return r; }
+double (*turn[])(double, double) = { up, down };
+"""
+
+
+def doubles(r, number):
+    """A function with doubles: constants that the optimizer knows, conditions behind an operation, and calls between them. At most
+    7 statements change a value, so each result has less than 53 bits."""
+    left = [7]
+
+    def value():
+        return r.choice("abxyz")
+
+    def compare():
+        return f"{r.choice(COMPARE)} {r.choice(['0.0', '0.0', '0.0', value(), '3.0'])}"
+
+    def statement(depth):
+        v, k = value(), r.random()
+        if depth and k < 0.35:
+            other = f" else {{ {statement(depth - 1)} }}" if r.random() < 0.5 else ""
+            return f"if ({v} {compare()}) {{ h += {r.randrange(1, 99)}; {statement(depth - 1)} }}{other}"
+        if k < 0.45 or left[0] == 0:
+            return r.choice([f"h = h * 3 + ({v} {compare()});", f"kept = {v};"])
+        left[0] -= 1
+        if k < 0.6:
+            return f"{v} = turn[{r.choice(['n', '!n'])}]({value()}, {value()}); if ({v} {compare()}) h ^= {r.randrange(1, 99)};"
+        if k < 0.7:
+            return f"if (({v} = {value()} {r.choice('+-')} {value()}) {compare()}) h += {r.randrange(1, 99)};"
+        if k < 0.8:
+            return f"{v} = {r.choice(['-', '0.0 - ', '0.0 + '])}{value()};"
+        constant = r.choice(
+            [
+                "/ 2.0",
+                "/ -4.0",
+                "/ 8.0",
+                "/ 1.0",
+                "/ -1.0",
+                "* 2.0",
+                "* -2.0",
+                "* 0.5",
+                "* 3.0",
+                "* 1.0",
+                "* -1.0",
+                "* 0.0",
+                "+ 0.0",
+                "- 1.0",
+            ]
+        )
+        return f"{v} = {value()} {constant};"
+
+    body = "\n    ".join(statement(2) for _ in range(r.randrange(4, 12)))
+    return f"""U32 d{number}(double a, double b, S16 n)
+{{
+    double x = a, y = b + 1.0, z = a - b; U32 h = 0;
+    {body}
+    return ((((h * 31 + (S32)a) * 31 + (S32)b) * 31 + (S32)x) * 31 + (S32)y) * 31 + (S32)z + (S32)kept;
+}}
+"""
+
+
 def program(seed, functions):
     """It prints one line for each function, with a hash of its results."""
     r = random.Random(seed)
@@ -325,7 +387,14 @@ def program(seed, functions):
     text = HEAD + small + "int calls;\nstruct st change(struct st v, S16 k) { v.w += k; v.l -= v.w; v.b[1] ^= k; return v; }\n"
     text += "".join(p for p, _ in made) + "extern U32 (*table[])();\n" + "".join(t for _, t in made)
     text += f"U32 (*table[])() = {{ {', '.join(f'(U32 (*)())f{n}' for n in range(functions))} }};\n"
+    # with numbers of their own, so that the rest of the program of a seed stays the same
+    own = random.Random(f"doubles {seed}")
+    text += CALLED + "".join(doubles(own, n) for n in range(3))
     text += "int main()\n{\n    U16 i, j; U32 h;\n"
+    for n in range(3):
+        text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 3)\n"
+        text += f"        h = h * 31 + d{n}((double)(S16)in[i], (double)(S16)in[j], (S16)(i & 1));\n"
+        text += f'    printf("d{n} %lx\\n", (unsigned long)h);\n'
     for n in range(functions):
         text += "    for (h = 0, i = 0; i < N; i++) for (j = 0; j < N; j += 3) {\n        calls = 0;\n"
         text += f"        h = h * 31 + f{n}(in[i], in[j], in[(i + j) % N]);\n    }}\n"

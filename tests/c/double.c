@@ -81,6 +81,48 @@ double x, y;
 	return x + y + t > u ? k | 010 : k;
 }
 
+/* movf from one register to another one is a store, which leaves the flags: here they are those of left */
+double left;
+
+double behind(x, y)
+double x, y;
+{
+	double r = x + 5.0;
+
+	left = y - 10.0;
+	return r;
+}
+
+double before(x, y)
+double x, y;
+{
+	double r = x - 5.0;
+
+	left = y + 10.0;
+	return r;
+}
+
+double (*calls[])() = { behind, before };
+
+int called(x, n, kind)
+double x;
+{
+	double v, w;
+	int k = 0;
+
+	if (kind) {
+		w = (*calls[n])(0.0, 0.0);
+		v = x + 1.0;
+		left = w;
+	} else {
+		v = (*calls[n])(0.0, 0.0);
+		if (v < 0.0)
+			k = 1;
+	}
+	left = v;
+	return k;
+}
+
 /* More values than registers, and all are in use up to the end. cc ignores a cast to float, so the roundings are assignments. */
 #define ROUND(to, x) (r = (x), to = r)
 double rounds(a, b, c, d, n)
@@ -133,6 +175,7 @@ main()
 		for (j = 0; j < 8; j++)
 			printf("%o,%o ", signs(values[i], values[j]), others(values[i], values[j]));
 	printf("\n");
+	printf("%d %d\n", called(1.0, 0, 0), called(1.0, 1, 0));
 	for (i = 1; i < 7; i++) {
 		bits("sum", rounds(values[i], values[i + 1], values[1], values[3], i));
 		printf("\n");
