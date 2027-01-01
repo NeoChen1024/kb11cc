@@ -150,13 +150,13 @@ for:
 `longjmp` unwinds cleanly across frameless functions. Debuggers that walk only the `r5` chain miss them, whereas
 NeoPDP's `kdb` calculates stack depth from machine code.
 
-**[measured]** 2026-12-31, NeoKB11 RTL core model, 14 programs from [`design.md`](design.md) with identical libraries
+**[measured]** 2027-01-01, NeoKB11 RTL core model, 14 programs from [`design.md`](design.md) with identical libraries
 (speedup relative to `cc -O`):
 
 | Metric | `-O` | `-O -priv` | `-O -lto` |
 |---|---|---|---|
-| Speed (geometric mean of 14 programs) | 1.22 | 1.28 | 1.29 |
-| Total text of the four `kb11cc` passes (bytes) | 176832 | 180544 | 171136 |
+| Speed (geometric mean of 14 programs) | 1.22 | 1.28 | 1.30 |
+| Total text of the four `kb11cc` passes (bytes) | 171392 | 175104 | 166592 |
 
 With `-lto`, all 2.11BSD programs fit within memory and overlay limits.
 

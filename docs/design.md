@@ -165,36 +165,37 @@ same.
 
 ## Benchmarks
 
-**[measured]** 2026-12-31, user-mode clocks on the NeoKB11 RTL core model, speedup relative to 2.11BSD `cc -O` (same
+**[measured]** 2027-01-01, user-mode clocks on the NeoKB11 RTL core model, speedup relative to 2.11BSD `cc -O` (same
 2.11BSD libraries, default PDP-11 table limits):
 
-| Program | GCC 16 `-O2` | `-O` | `-O -priv` |
-|---|---|---|---|
-| CoreMark | 3.89 | 4.10 | 4.14 |
-| `mnist` | 1.86 | 1.45 | 1.53 |
-| `col` | 1.62 | 1.28 | 1.39 |
-| `diffh` | 1.26 | 1.14 | 1.17 |
-| `deroff` | 1.21 | 1.12 | 1.12 |
-| `sort` | 1.08 | 1.02 | 1.05 |
-| `grep` | 1.07 | 1.05 | 1.06 |
-| `tr` | 1.06 | 1.17 | 1.17 |
-| `expand` | 1.03 | 0.93 | 1.06 |
-| `compress` | 1.02 | 1.14 | 1.18 |
-| `wc` | 0.94 | 1.08 | 1.10 |
-| `od` | 0.92 | 1.11 | 1.17 |
-| `diff` | | 1.08 | 1.11 |
-| First pass of `cc` | | 1.02 | 1.22 |
+| Program | GCC 16 `-O2` | `-O` | `-O -priv` | `-O -lto` |
+|---|---|---|---|---|
+| CoreMark | 3.89 | 4.01 | 4.21 | 4.15 |
+| `mnist` | 1.86 | 1.46 | 1.51 | 1.57 |
+| `col` | 1.62 | 1.32 | 1.40 | 1.48 |
+| `diffh` | 1.26 | 1.20 | 1.19 | 1.22 |
+| `deroff` | 1.21 | 1.11 | 1.11 | 1.18 |
+| `sort` | 1.08 | 1.01 | 1.09 | 1.11 |
+| `grep` | 1.07 | 0.98 | 1.12 | 1.06 |
+| `tr` | 1.06 | 1.17 | 1.17 | 1.17 |
+| `expand` | 1.03 | 0.93 | 0.98 | 0.98 |
+| `compress` | 1.02 | 1.14 | 1.16 | 1.17 |
+| `wc` | 0.94 | 1.09 | 1.09 | 1.09 |
+| `od` | 0.92 | 1.11 | 1.18 | 1.18 |
+| `diff` | | 1.05 | 1.09 | 1.12 |
+| First pass of `cc` | | 1.02 | 1.23 | 1.22 |
 
-The geometric mean across these 14 programs is 1.22 with `-O` and 1.28 with `-O -priv` (1.29 with `-O -lto`, see
-[`linker.md`](linker.md)). `expand` is slower than `cc -O` under `-O`, but faster with `-priv`.
+The geometric mean across these 14 programs is 1.22 with `-O`, 1.28 with `-O -priv`, and 1.30 with `-O -lto` (see
+[`linker.md`](linker.md)). `expand` is slower than with `cc -O` for all three sets of options, and `grep` with `-O` alone. The
+two empty fields are programs for which GCC gives no correct result.
 
 Across nine 2.11BSD utilities (`compress`, `grep`, `wc`, `tr`, `expand`, `od`, `diffh`, `deroff`, `col`), GCC 16 `-O2`
 ranges from 0.92 to 1.62 times `cc -O`. Its geometric mean on those nine programs is 1.11, despite reaching 3.89 on
 CoreMark. For example, the hand-written main loop of `wc` reaches 1.31 times `cc -O`, whereas GCC scores 0.94. Compute
 benchmarks and 2.11BSD utilities therefore benefit from different optimizations.
 
-**[measured]** 2026-12-31, sum across all `/usr/src` programs: `kb11cc -O` produces 1.006 times the text and 1.03 times
-the data of `cc -O`.
+**[measured]** 2027-01-01, sum across 519 programs of `/usr/src` with their libraries, relative to `cc -O`: `kb11cc -O` produces
+0.994 times the text and 1.03 times the data, and `kb11cc -O -lto` 0.927 times the text and 0.989 times the data.
 
 ## Source layout
 
