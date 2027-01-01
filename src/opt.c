@@ -256,7 +256,7 @@ static void dead(void)
 /* ---- The flow graph ---- */
 
 /* The arguments of the PHIs of the block s from the block `from` come from `to` now, or go away. */
-static void phifrom(int s, int from, int to)
+void phiway(int s, int from, int to)
 {
 	int n, k;
 	struct ins *i;
@@ -306,7 +306,7 @@ static void flow(void)
 					if ((int)preds[bl[b].pred + j] == q)
 						break;
 				if (j == (int)bl[b].npred) {
-					phifrom(b, q, 0);
+					phiway(b, q, 0);
 					k = in[n].mo;
 				}
 			}
@@ -330,7 +330,7 @@ static void flow(void)
 		bl[s].first = bl[s].last = 0;
 		for (k = 0; k < nsucc(b); k++) {
 			q = succ(b, k);
-			phifrom(q, s, b);
+			phiway(q, s, b);
 			for (j = 0; j < (int)bl[q].npred; j++)
 				if ((int)preds[bl[q].pred + j] == s)
 					preds[bl[q].pred + j] = b;

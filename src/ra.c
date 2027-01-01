@@ -55,6 +55,14 @@ static u8 *live;
 static u16 *order;
 static u16 *moves;	/* the instructions that copy one register to another one */
 static int nmoves;
+/*
+ * Only movf, and the other instructions as their source, can use ac4 and ac5. So no value gets one of them as its register, but
+ * a value that has no register can have its place there and not in the memory.
+ */
+#define AC4 12
+#define ISAC4(o) ((o)->m == M_REG && ((o)->r == AC4 || (o)->r == AC4 + 1))
+static int parked;		/* bits for ac4 and ac5: the place of a value */
+static int endfp;		/* the floating point registers that a call changes are those before this one */
 
 static int root(int v)
 {
@@ -120,7 +128,7 @@ static void refs(struct mi *i)
 	case I_JSR:
 		written[nwritten++] = 0;
 		written[nwritten++] = 1;
-		for (k = 8; k < 12; k++)
+		for (k = 8; k < endfp; k++)
 			written[nwritten++] = k;
 		/* fall through */
 	case I_RET:
@@ -336,6 +344,9 @@ static void findglobals(void)
 	for (k = 2; k <= 4; k++)
 		if (fixedregs >> k & 1)
 			global[k] = ++nglobal;
+	for (k = 0; k < 2; k++)
+		if (parked >> k & 1)
+			global[AC4 + k] = ++nglobal;
 	for (k = 0; k < nv; k++)
 		state[k] &= TINY;
 	for (b = 1; b; b = bl[b].next)
@@ -399,7 +410,7 @@ static void merge(int a, int b)		/* b becomes a part of a */
 	int v;
 
 	for (v = 0; v < nv; v++) {
-		if (v == b || !(v < 12 || state[v] & USED) || !MEETS(b, v))
+		if (v == b || !(v < AC4 + 2 || state[v] & USED) || !MEETS(b, v))
 			continue;
 		if (v >= VREG)
 			degree[v]--;
@@ -538,6 +549,23 @@ static int colors(void)		/* the number of values that got none */
 
 static small *homeof;
 
+/* ac4 or ac5 if it is free wherever v is alive, or 0. The matrix is still that of the last graph(). */
+static int park(int v)
+{
+	int k, u;
+
+	for (k = AC4; k < AC4 + 2; k++) {
+		if (meets(v, k))
+			continue;
+		for (u = VREG; u < v; u++)
+			if (state[u] & SPILL && isfp(u) && homes[homeof[u]].m == M_REG && (int)homes[homeof[u]].r == k && meets(u, v))
+				break;
+		if (u == v)
+			return k;
+	}
+	return 0;
+}
+
 static void givehome(int v)
 {
 	int b, n, m, only = 1;
@@ -570,6 +598,13 @@ static void givehome(int v)
 				only = 0;
 		if (only != 2 || argtaken)
 			h->m = M_NONE;
+	}
+	/* an argument that has its own place only goes to a register if the uses are more than the two copies */
+	if (isfp(v) && (h->m == M_NONE || cost[v] > 6) && (m = park(v)) != 0) {
+		h->m = M_REG;
+		h->r = m;
+		h->o = h->s = 0;
+		parked |= 1 << (m - AC4);
 	}
 	if (h->m == M_NONE) {
 		h->m = M_MEM;
@@ -611,8 +646,9 @@ static void rewrite(int b, int n, int isd)
 		return;
 	}
 	/* movfo to the memory writes only the half of a double */
-	k = q & (isd ? DREG : SREG) || isd && (i->op == I_MOVB || i->op == I_MOVFO) || i->op == I_SOB ||
-	    q & ONEMEM && other->m != M_REG && other->m != M_IMM || fp && isd && q & ONEMEM && other->m == M_IMM;
+	k = q & (isd ? DREG : SREG) || isd && (i->op == I_MOVB || i->op == I_MOVFO) || i->op == I_SOB;
+	if (q & ONEMEM)
+		k |= h.m == M_REG ? other->m != M_REG || ISAC4(other) : other->m != M_REG && (other->m != M_IMM || isd) || ISAC4(other);
 	if (!k) {
 		ocopy(o, &h);
 		return;
@@ -736,7 +772,7 @@ void allocate(void)
 	int k, n;
 	unsigned mark;
 
-	nhomes = 0;
+	nhomes = parked = 0;
 	row = (unsigned *)work_(MAXV, (int)sizeof(unsigned));
 	live = (u8 *)work_(MAXV / 8 + 1, 1);
 	degree = (u16 *)work_(MAXV, 2);
@@ -749,6 +785,11 @@ void allocate(void)
 	state = (u8 *)zeros(MAXV, 1);
 	homeof = (small *)zeros(MAXV, (int)sizeof(small));
 	mark = workmark();
+	/* without such values, no edge with these registers is necessary */
+	endfp = 8;
+	for (k = VREG; k < nv; k++)
+		if (isfp(k))
+			endfp = AC4 + 2;
 	for (k = 0; ; k++) {
 		if (k > 20)
 			giveup();

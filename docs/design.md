@@ -119,13 +119,16 @@ Loop-bottom test duplication (`for`, `while`) triggers only when the test expres
 `k2` and `k4` apply the following transformations:
 
 1. Graph-coloring register allocation for variables and arguments. Uncolored values remain in memory and serve directly
-   as PDP-11 memory operands.
+   as PDP-11 memory operands. An uncolored `double` goes to `ac4` or `ac5` if one is free wherever the value is live and no
+   call is in between. Only `movf` can write these two registers, but the other instructions can use them as their source.
 2. Addressing-mode folding: `(r)+`, `x(r)`, `@x(r)`, and in-place memory read-modify-write operations.
 3. Common subexpression elimination, constant folding, known-bit analysis, jump threading, redundant load elimination,
    and dead-code elimination.
 4. Intra-file inlining of small functions within a per-caller budget (not with `-ninl`).
 5. Loop optimizations: loop-invariant code motion, strength reduction of induction-variable products, and pointer
-   end-test conversion.
+   end-test conversion. A global, array element, or structure member that a loop reads and writes stays in a register during
+   the loop, with a load before it and a store on each exit. Conditions: every iteration stores there, the loop has no call,
+   no other access can be the same place, nothing is `volatile`, and the loop has at most three exits.
 6. Narrowing of 32-bit `long` arithmetic to 16 bits where safe, and `mul` for signed 16x16-to-32-bit products.
 7. Byte idioms: `while (*p++ = *q++)` lowers to `movb (r1)+,(r0)+` plus a branch, and byte memory comparisons use
    `cmpb`.
@@ -136,8 +139,11 @@ Loop-bottom test duplication (`for`, `while`) triggers only when the test expres
 The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1` lies after the loop. For example,
 `while (*p++) ; return p - 1;` avoids a second live register inside the loop.
 
-Global variables and structure members are not promoted across loop iterations. Strict type-based aliasing from C89 is
-not assumed, because legacy 2.11BSD code violates it.
+Strict type-based aliasing from C89 is not assumed, because legacy 2.11BSD code violates it. So a store through a pointer
+can change every global, and a loop with such a store keeps the globals in memory.
+
+`k2` has the least room: its text is 64256 of 65536 bytes with 2.11BSD `cc -O`, which builds the first stage
+**[measured]** (2027-01-01).
 
 ## Target core rules
 

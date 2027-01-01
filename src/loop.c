@@ -10,6 +10,19 @@ static int isconstant(int v)
 	return op == CW || op == CL || op == CD || op == LA && in[v].mk != 'v' || op == UNDEF;
 }
 
+static int jumpblock(int b, int to)	/* a new block behind b, which only jumps */
+{
+	int k = newblk(), n = newins(JP, 0);
+
+	bl[k].next = bl[b].next;
+	bl[b].next = k;
+	in[n].x = to;
+	in[n].blk = k;
+	bl[k].first = bl[k].last = n;
+	at[k] = 0;
+	return k;
+}
+
 /* A new block for all ways into the loop of h from outside. The set of its blocks is in at[]. */
 static void makeentry(int h)
 {
@@ -26,15 +39,9 @@ static void makeentry(int h)
 	entry = one;
 	if (outside == 1 && nsucc(one) == 1)
 		return;
-	entry = newblk();
 	for (k = 1; (int)bl[k].next != h; k++)
 		;
-	bl[entry].next = h;
-	bl[k].next = entry;
-	n = newins(JP, 0);
-	in[n].x = h;
-	in[n].blk = entry;
-	bl[entry].first = bl[entry].last = n;
+	entry = jumpblock(k, h);
 	for (k = 0; k < (int)bl[h].npred; k++) {
 		q = preds[bl[h].pred + k];
 		if (!at[q])
@@ -181,6 +188,102 @@ static void invariants(int h)
 			moveto(entry, n);
 		}
 	}
+}
+
+/* ---- Variables of the memory ---- */
+
+static void setplace(struct ins *x, struct ins *from)	/* x is an access at the same place */
+{
+	x->mk = from->mk;
+	x->mb = from->mb;
+	x->ms = from->ms;
+	x->mo = from->mo;
+}
+
+static void transfer(int b, struct ins *from, struct ins *to)	/* at the end of the block b */
+{
+	int n = newins(LOAD, (int)from->t), k = newins(STORE, (int)from->t);
+
+	setplace(&in[n], from);
+	setplace(&in[k], to);
+	in[k].a = n;
+	append(b, n);
+	append(b, k);
+}
+
+static int sameplace(struct ins *x, struct ins *y)
+{
+	return x->op <= STORE && x->t == y->t && x->mk == y->mk && x->mb == y->mb && x->ms == y->ms && x->mo == y->mo && !(x->fl & VOLATILE);
+}
+
+/*
+ * A place of the memory that the loop reads and writes is a variable during the loop: a load before it, and a store on each way
+ * out. Each turn must store there, so that no store is new. A call, or another access that can be the same place, prevents this.
+ * The result is not 0 if there is such a place. promoteall() then makes a value of it.
+ */
+#define EXITS 3
+static int carried(int h)
+{
+	int i, k, n, s, b, loads, words = 2, reals = 5, exits = 0;
+	u16 way[EXITS];
+	struct ins *x, *y, old, new_;
+
+	if (piece || ncalls || nstores > 40 || nbl + EXITS >= maxbl)
+		return 0;
+	for (i = 1; i <= nrpo; i++)
+		for (b = rpo[i], k = 0; at[b] && k < nsucc(b); k++)
+			if (!at[succ(b, k)]) {
+				if (exits == EXITS || k > 1)
+					return 0;
+				way[exits++] = 2 * b + k;
+			}
+	new_ = in[0];
+	new_.mk = 's';
+	for (s = 0; exits && s < nstores; s++) {
+		x = &in[stores[s]];
+		k = x->t == 'w' ? 1 : x->t == 'l' ? 2 : 0;
+		if (!sameplace(x, x) || x->t == 'b' || x->t == 'u' || x->mk == 's' && !(sl[x->mb].fl & MEMORY) || x->mk == 'v' && !outside((int)x->mb) ||
+		    k > words || k == 0 && reals == 0 || !certain((int)x->blk, h) || nsl + 1 >= maxslot || !room(4 * EXITS + 4))
+			continue;
+		loads = 0;
+		for (n = 1; n < nin; n++) {
+			y = &in[n];
+			if (y->op < LOAD || y->op > CLEAR && y->op != PUSHM || !at[y->blk])
+				continue;
+			if (sameplace(y, x))
+				loads += y->op == LOAD;
+			else if (y->op > STORE || mayalias(y, x))
+				break;
+		}
+		if (n < nin || loads == 0)
+			continue;
+		words -= k;
+		reals -= k == 0;
+		if (x->mk == 'v')
+			bring((int)x->mb);
+		old = *x;
+		new_.mb = n = newslot();
+		sl[n].t = new_.t = old.t;
+		sl[n].size = bytes((int)old.t);
+		transfer(entry, &old, &new_);
+		for (i = 0; i < exits; i++) {
+			b = way[i] >> 1;
+			if (at[b]) {
+				/* a block of its own for this way */
+				k = succ(b, way[i] & 1);
+				n = jumpblock(b, k);
+				setsucc(b, way[i] & 1, n);
+				phiway(k, b, n);
+				way[i] = 2 * n;
+				b = n;
+			}
+			transfer(b, &new_, &old);
+		}
+		for (n = 1; n < nin; n++)
+			if (at[in[n].blk] && in[n].op >= LOAD && sameplace(&in[n], &old))
+				setplace(&in[n], &new_);
+	}
+	return new_.mb;
 }
 
 /* ---- Counters ---- */
@@ -579,6 +682,15 @@ int loops(void)			/* the number of loops */
 			loopbody((int)heads[k]);
 			lookstores();
 			invariants((int)heads[k]);
+			if (carried((int)heads[k])) {
+				findorder();
+				dominators();
+				promoteall();
+				loopdepth();
+				loopbody((int)heads[k]);
+				lookstores();
+				invariants((int)heads[k]);
+			}
 			counters((int)heads[k]);
 		}
 	return n;

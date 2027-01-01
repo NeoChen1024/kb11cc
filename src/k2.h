@@ -67,6 +67,7 @@ int simplify(int n);		/* the value that is the same as n, or 0. The instruction 
 extern u8 *uses;		/* of each value, up to 255 */
 void countuses(void);
 int callchanges(struct ins *j);
+void phiway(int s, int from, int to);	/* the arguments of the PHIs of s: the way from `from` is one from `to` now, or away */
 void improve(void);
 int pure(int n);
 
