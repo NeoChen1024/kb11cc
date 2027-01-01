@@ -31,6 +31,7 @@ void opentable(void)
 	if (!opened(&table, name))
 		return;
 	if (!belongs()) {
+		close(table.fd);
 		printf("%s belongs to another program\n", name);
 		return;
 	}
@@ -81,6 +82,8 @@ static int nextline(void)
 
 	while (tell_(&table) < partend) {
 		c = get(&table);
+		if (c == EOF)
+			return 0;
 		if (c == 1) {
 			address = getword(&table);
 			line = getword(&table);
@@ -224,13 +227,6 @@ int findline(char *file, int wanted, struct place *p)
 		}
 	}
 	return some && nearest <= BITS;
-}
-
-int issource(char *name)		/* so that `b x.c:3` is no name */
-{
-	struct place p;
-
-	return findline(name, 1, &p);
 }
 
 char *linetext(struct place *p)

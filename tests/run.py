@@ -552,7 +552,22 @@ def linker(options):
             same = [a == b for a, b in zip(*out)]
             return f"{line}: the exit code, the messages, the program, its mode: {same}; {out[0][:2]} and {out[1][:2]}"
 
-    return one, LINKS
+    def twice(_):
+        """Two links with -lto give the same program and the same table."""
+        where = place("ld-twice")
+        for n, text in FILES.items():
+            (where / f"{n}.c").write_text(text)
+            kb11cc(where, "-g", "-O", "-lto", "-trad", "-c", f"{n}.c")
+        out = []
+        for _ in range(2):
+            r = kb11cc(where, "-g", "-O", "-lto", "-trad", "-o", "x", *(f"{n}.o" for n in FILES))
+            if r.returncode:
+                return (r.stdout + r.stderr).decode()[:500]
+            out.append([(where / n).read_bytes() for n in ("x", "x.kdbg")])
+        if out[0] != out[1]:
+            return f"the program and its table are the same: {[a == b for a, b in zip(*out)]}"
+
+    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0)]
 
 
 @Part("a table in a file", needs_guest=False)
@@ -1268,12 +1283,12 @@ main() { int i; signal(SIGINT, hand);
     for (i = 0; i < 2; i++) total += (*table[i])(i + 1);
     kill(getpid(), SIGINT); kill(getpid(), SIGINT);
     return total > 99 ? list[1] + word[0] : total + got - 2; }""",
-    "one": """static int own(few) { return few * 3; } int list[3] = { 4, 5, 5 }; char word[] = "two";
+    "one": """static int own(few) { return few * 3; } int list[3] = { 4, 5, 5 }; char word[] = "two"; static int mine = 11;
 int first(n)
 {
     return own(n) + second(n);
 }""",
-    "two": """static int own(text, k) char *text; { return text[k]; }
+    "two": """static int own(text, k) char *text; { return text[k]; } static long mine = 22;
 int second(n)
 {
     return own("abc", n) - 'b';
@@ -1289,6 +1304,8 @@ PARTS_SAID = [
     ("p far.next->x + nothing", "no such name: nothing"),
     ("p far.y", "no such member: y"),
     ("p total++", r"no operator of `p`: \+\+"),
+    ("p first", r"0\d+ <_first>"),
+    ("p table[1] == second", "1"),
     ("b own", r"breakpoint 1: _own\S*  overlay \d  \w+\.c:1"),
     ("b two.c:4", r"breakpoint 2: _second\S*  overlay 2  two\.c:4"),
     ("b hand if s == 2", r"breakpoint 3: _hand\S*  p\.c:3 if s == 2"),
@@ -1298,11 +1315,15 @@ PARTS_SAID = [
     ("f", r"_first\S*  overlay 1  one\.c:4\n.*\nr0 = 0*3 "),
     ("p few", "no such name: few"),
     ("p n", "1"),
+    ("frame 1", r"#1 .*_main"),
+    ("p list", r"\{4, 5 <2 times>\}"),
     ("c", r"breakpoint 2\n_second\S*  overlay 2  two\.c:4\n"),
     ("bt", r">0 .*_second\S*\(n=1\)  overlay 2  two\.c:4\n#1 .*_first\S*\(n=1\)  overlay 1  one\.c:4\n#2 .*_main\S*\(\)  p\.c:5\n"),
     ("s", r"_own\S*  overlay 2  two\.c:1\n"),
     ("bt", r'>0 .*_own\S*\(text=0\d+ "abc", k=1\)  overlay 2  two\.c:1\n#1 .*_second'),
+    ("p mine", "22"),
     ("frame 2", r"#2 .*_first\S*  overlay 1  one\.c:4"),
+    ("p mine", "11"),
     ("p n", r"1"),
     ("del 2", r""),
     ("c", r"interrupt\n"),
@@ -1313,6 +1334,102 @@ PARTS_SAID = [
     ("p got", "2"),
     ("c", r"the program ended with the code 6"),
 ]
+
+
+# Breakpoints that stand in the way of each other, and values that are not easy. quiet.c has no table.
+TRICKS = {
+    "p": """#include <signal.h>
+int got, wild[4] = { 0100000, 1, 2, 3 }; struct bits { char low : 3, mid : 4; } bits = { 3, 5 }; unsigned long most = 4294967295; int list[3] = { 7, 8, 9 };
+struct in { int x; } inner = { 1 }; struct out { struct in *link; } out = { &inner }; extern int quiet();
+hand(s) { got += s; }
+leaf(k)
+{
+    return k * 2;
+}
+caller(k) { return leaf(k) + 1; }
+main(argc, argv) char **argv;
+{
+    struct in { char *text; } other; struct out *o = &out; int i, sum = 0;
+    other.text = "text";
+    signal(SIGINT, hand);
+    for (i = 0; i < 4; i++)
+        sum += leaf(i);
+    kill(getpid(), SIGINT);
+    sum += quiet(sum, 2);
+    sum += caller(1);
+    return sum + got + other.text[4];
+}""",
+    "quiet": "int quiet(a, b) { int k, s = a; for (k = 0; k < b; k++) s += k * a; return s; }",
+}
+TRICKS_SAID = [
+    ("b start", r"breakpoint 1: start"),
+    ("run", r"breakpoint 1\nstart\n"),
+    ("del 1", ""),
+    ("b quiet", r"breakpoint 1: _quiet"),
+    ("off 1", ""),
+    ("b leaf if nosuch == 1", r"breakpoint 2: _leaf"),
+    ("c", r"no such name: nosuch\nthe condition has no value: nosuch == 1\nbreakpoint 2\n_leaf"),
+    ("c", r"the condition has no value: nosuch == 1\nbreakpoint 2\n_leaf"),
+    ("p k", "1"),
+    ("f", r"_main\S*  p\.c:16"),
+    ("del 2", ""),
+    ("b leaf if k == 99", r"breakpoint 2: _leaf"),
+    ("s", r"_main\S*  p\.c:15"),
+    ("s", r"_main\S*  p\.c:16"),
+    ("s", r"_leaf\S*  p\.c:6"),
+    ("p k", "2"),
+    ("f", r"_main\S*  p\.c:16\n.*\nr0 = 000004 "),
+    ("del 2", ""),
+    ("b hand", r"breakpoint 2: _hand"),
+    ("l 20", r"    20\t"),
+    ("n", r"_main\S*  p\.c:15"),
+    ("l", r">   15\t"),
+    ("c", r"interrupt\n"),
+    ("s", r"breakpoint 2\n_hand"),
+    ("f", r"sigtramp\+2"),
+    *[x for _ in range(3) for x in (("si", r"sigtramp\+\d+"), ("bt", r">0 .*sigtramp.*\n#1 .*_kill.*\n#2 .*_main.*  p\.c:17\n"))],
+    ("si", "_sigreturn"),
+    ("bt", r">0 .*_sigreturn.*\n#1 .*sigtramp.*\n#2 .*_kill.*\n#3 .*_main"),
+    ("frame 3", r"#3 .*_main"),
+    ("p other.text", r'0\d+ "text"'),
+    ("p other", r"\{\n  text = 0\d+ \"text\"\n\}"),
+    ("p inner", r"\{\n  x = 1\n\}"),
+    ("p *o->link", r"\{\n  x = 1\n\}"),
+    ("p ((struct in *)&other)->text", r'0\d+ "text"'),
+    ("p *(double *)wild", r"<no number for the floating point>"),
+    ("p bits.mid", "05"),
+    ("p (double)most", "4294967295"),
+    ("p/d most", "4294967295"),
+    ("p 5u", "05"),
+    ("p - -1", "1"),
+    ("p sizeof( list )", "06"),
+    ("p &list[1] + &list[2]", "the sum of two pointers"),
+    ("p (void)5", "no value has this type"),
+    ("p '", "' expected at the end"),
+    ("frame 40000", "the number is too large"),
+    ("x list + 2 2", r"\d+: 000011 000001\n"),
+    ("del 2", ""),
+    ("b caller", r"breakpoint 2: _caller"),
+    ("c", r"breakpoint 2\n_caller"),
+    ("off 2", ""),
+    *[("ni", r"_caller")] * 2,
+    ("bt", r">0 .*_caller\S*\(k=1\)"),
+    *[("si", r"_(caller|leaf)")] * 3,
+    ("bt", r">0 .*_leaf.*\n#1 .*_caller\S*\(k=1\).*\n#2 .*_main\S*\(argc=1, "),
+    ("c", r"the program ended with the code 41"),
+]
+
+
+# With -lto, the arguments come in registers. framed() has the usual frame, and quiet() has no table.
+REGISTERS = {
+    "quiet": """int quiet(a, b) { int k, s = a; for (k = 0; k < b; k++) s += k * a; for (k = 0; k < a; k++) s ^= k * b; return s ? s : quiet(a + 1, b); }""",
+    "p": """#include <setjmp.h>
+int total = 4; jmp_buf env; extern int quiet();
+int take(a, b, c, d) { int k; for (k = 0; k < c; k++) total += a * k; if (d > 30000) return take(b, a, c, d - 1); getpid(); return total + b; }
+int framed(a) { if (setjmp(env)) return 0; if (a > 30) return framed(a - 1); return take(a, a > 1 ? total : 7, a & 1 ? 3 : total, a > 2 ? a : 1) + 1; }
+main(argc, argv) char **argv; { int k, s = 0; for (k = 0; k < argc; k++) s += framed(k + 2) + quiet(k, s); return s & 0; }
+""",
+}
 
 
 def session(where, program, commands, *more):
@@ -1402,6 +1519,15 @@ def debugger(options):
         if set(depths) != {2} or others or "ended with the code 0" not in out:
             return f"the calls that wait: {depths}: {out[:3000]}"
 
+    def said(where, expected):
+        out = session(where, "p", [command for command, _ in expected])
+        at = 0
+        for command, text in expected:
+            found = re.compile(text).search(out, at)
+            if not found:
+                return f"{command!r}: no {text!r} in {out[at:at + 1500]!r}"
+            at = found.end()
+
     def parted(way):
         where = place("kdb-parts" + way.replace(" ", ""))
         shutil.copy(compiler / "kdb", where)
@@ -1411,21 +1537,49 @@ def debugger(options):
             if r.returncode:
                 return (r.stdout + r.stderr).decode()[:500]
         r = kb11cc(where, "-g", *way.split(), "-i", "-o", "p", "p.o", "-Z", "one.o", "-Z", "two.o", "-Y")
-        if r.returncode:
-            return (r.stdout + r.stderr).decode()[:500]
-        out = session(where, "p", [command for command, _ in PARTS_SAID])
-        at = 0
-        for command, text in PARTS_SAID:
-            found = re.compile(text).search(out, at)
-            if not found:
-                return f"{command!r}: no {text!r} in {out[at:at + 1500]!r}"
-            at = found.end()
+        return (r.stdout + r.stderr).decode()[:500] if r.returncode else said(where, PARTS_SAID)
+
+    def compiled(name, files, way):
+        """Only the file p.c has a table."""
+        where = place(name + way.replace(" ", ""))
+        shutil.copy(compiler / "kdb", where)
+        for n, text in files.items():
+            (where / f"{n}.c").write_text(text)
+            r = kb11cc(where, *["-g"] * (n == "p"), *way.split(), "-c", f"{n}.c")
+            if r.returncode:
+                return where, (r.stdout + r.stderr).decode()[:500]
+        r = kb11cc(where, "-g", *way.split(), "-i", "-o", "p", *(f"{n}.o" for n in files))
+        return where, (r.stdout + r.stderr).decode()[:500] if r.returncode else None
+
+    def tricks(way):
+        where, wrong = compiled("kdb-tricks", TRICKS, way)
+        return wrong or said(where, TRICKS_SAID)
+
+    def registers(way):
+        """At each instruction, `bt` goes back to the start of the program."""
+        where, wrong = compiled("kdb-registers", REGISTERS, way)
+        if wrong:
+            return wrong
+        out = session(where, "p", ["b main", "run", "bt", "b framed", "c", "del", *["si", "bt"] * 400])
+        found = out.split("\n>0 ")[1:]
+        # up to the return of main()
+        end = next(
+            (k for k, b in enumerate(found) if "_main" not in b and re.search(r"  start\+\d+\(\)", b) and "not known" not in b),
+            len(found),
+        )
+        found = found[:end]
+        wrong = [b for b in found if not re.search(r"_main\S*\(argc=1, argv=0\d+\)  p\.c:5\n#\d+ .*  start\+\d+\(\)", b)]
+        # in the code of setjmp, a part of the stack is another one
+        wrong = [b for b in wrong if "setjmp" not in b.splitlines()[0]]
+        if len(found) < 100 or wrong:
+            return f"{len(found)} places, {len(wrong)} wrong: {wrong[:3]}"
 
     jobs = [(values, seed) for seed in range(1, 9)]
     jobs += (
         [(calls, way) for way in ("-O0", "-O", "-O -priv", "-O -lto")]
         + [(nexts, way) for way in ("-O0", "-O -priv")]
-        + [(steps, "-O0"), (parted, "-O0")]
+        + [(steps, "-O0"), (parted, "-O0"), (tricks, "-O0")]
+        + [(registers, way) for way in ("-O0", "-O -priv", "-O -lto")]
     )
     return lambda job: (r := job[0](job[1])) and f"{job[0].__name__} {job[1]}: {r}", jobs
 

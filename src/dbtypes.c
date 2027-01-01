@@ -16,9 +16,10 @@ static int at(i32 place)
 	return get(&table);
 }
 
-static int number(int *end)	/* at the place of the table */
+static i32 number(int *end)	/* at the place of the table */
 {
-	int n = 0, c = get(&table), minus = c == '-';
+	i32 n = 0;
+	int c = get(&table), minus = c == '-';
 
 	if (minus)
 		c = get(&table);
@@ -123,6 +124,8 @@ static i32 record(char *name, i32 from)
 	}
 	while (tell_(&table) < partend) {
 		c = get(&table);
+		if (c == EOF)
+			return 0;
 		if (c == 'e') {
 			if (!outside)
 				return 0;
@@ -147,7 +150,7 @@ static i32 record(char *name, i32 from)
 	return 0;
 }
 
-/* Its function, its part, and then the first one of the program. */
+/* Its function, its part, and then the first one of the program. The context of `t` is then that of the structure. */
 static i32 search(char *name, struct type *t)
 {
 	i32 found;
@@ -158,14 +161,19 @@ static i32 search(char *name, struct type *t)
 		if (t->func && (found = record(name, t->func)))
 			return found;
 		openpart(t->part);
-		if (found = record(name, (i32)0))
+		if (found = record(name, (i32)0)) {
+			t->func = 0;
 			return found;
+		}
 	}
 	for (n = 0; n < nparts; n++)
 		if (parts[n].types) {
 			openpart(n);
-			if (found = record(name, (i32)0))
+			if (found = record(name, (i32)0)) {
+				t->part = n;
+				t->func = 0;
 				return found;
+			}
 		}
 	return 0;
 }
@@ -174,13 +182,12 @@ static u16 recordsize;
 
 /*
  * A type with the letter `s` in `basic` is the structure of the line at its place. The others with a name have to be looked
- * for, and one without a name begins at its `{`.
+ * for, and one without a name begins at its `{`. The context of `t` is then that of the structure, for the names in it.
  */
 i32 members(struct type *t)
 {
 	static char name[MAXNAME], last[MAXNAME];
-	static struct type known;
-	i32 start;
+	static struct type known, result;
 	int c, k;
 
 	if (t->stars || t->basic && t->basic != 's')
@@ -194,12 +201,17 @@ i32 members(struct type *t)
 		name[k] = 0;
 		/* the elements of an array have the same one */
 		if (known.at == 0 || strcmp(name, last) || known.part != t->part || known.func != t->func) {
-			known = *t;
-			known.at = search(name, t);
+			known.at = 0;
+			result = *t;
+			result.at = search(name, &result);
 			strcpy(last, name);
+			known = *t;
+			known.at = result.at;
 		}
 		if (known.at == 0)
 			return 0;
+		t->part = result.part;
+		t->func = result.func;
 		seek_(&table, known.at + 1);
 		recordsize = number(&c);
 	} else if (t->basic)
@@ -234,9 +246,8 @@ i32 nextmember(i32 from, struct type *of, struct member *m)
 	return tell_(&table);
 }
 
-i32 sizeoftype(struct type *t)
+static i32 sized(struct type *t, int depth)
 {
-	static int depth;
 	struct type of;
 	struct member m;
 	i32 size, place, most = 0;
@@ -253,26 +264,29 @@ i32 sizeoftype(struct type *t)
 		return 8;
 	case '[':
 		target(&of);
-		size = sizeoftype(&of);
+		size = sized(&of, depth);
 		return size < 0 ? size : size * elements(t);
 	case 'S':
-		place = members(t);
+		place = members(&of);
 		if (place == 0)
 			return -1;
 		if (recordsize)
 			return recordsize;
 		if (depth == DEPTH)
 			return -1;
-		depth++;
-		while (place = nextmember(place, t, &m)) {
-			size = m.bits ? 2 : sizeoftype(&m.type);
-			if (size >= 0 && size + m.place > most)
-				most = size + m.place;
+		while (place = nextmember(place, &of, &m)) {
+			size = m.bits ? 2 : sized(&m.type, depth + 1);
+			if (size >= 0 && size + (u16)m.place > most)
+				most = size + (u16)m.place;
 		}
-		depth--;
 		return most + 1 & ~1L;
 	}
 	return -1;
+}
+
+i32 sizeoftype(struct type *t)
+{
+	return sized(t, 0);
 }
 
 /*
@@ -325,7 +339,7 @@ int findfunction(char *name, int count, struct type *t)
 		openpart(n);
 		while (tell_(&table) < partend) {
 			c = get(&table);
-			if (c == 'e')
+			if (c == 'e' || c == EOF)
 				break;
 			if (c == '\n')
 				continue;
@@ -393,6 +407,8 @@ static int inpart(char *name, int n, struct type *t)
 		c = get(&table);
 		if (c == '\n')
 			continue;
+		if (c == EOF)
+			return 0;
 		here = tell_(&table);
 		if (c == 'e')
 			outside = 1;
@@ -418,8 +434,11 @@ int findvariable(char *name, struct type *from, struct type *t)
 	struct type other;
 	int n, some = 0;
 
-	if (from->part >= 0 && inpart(name, from->part, t))
-		return 1;
+	if (from->part >= 0 && inpart(name, from->part, t)) {
+		if (kindof(t) != '[' || elements(t))
+			return 1;
+		some = 1;
+	}
 	for (n = 0; n < nparts; n++)
 		if (parts[n].types && inpart(name, n, &other)) {
 			if (!some)
@@ -455,7 +474,7 @@ int findtag(char *name, struct type *from, struct type *t)
 	*t = *from;
 	t->stars = 0;
 	t->basic = 's';
-	t->at = search(name, from);
+	t->at = search(name, t);
 	return t->at != 0;
 }
 

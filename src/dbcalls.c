@@ -7,12 +7,13 @@
 
 /* The distance from SP and from R5 up to the return address. */
 struct depth {
-	u16 sp, r5;
+	u16 sp, r5, old;	/* old: from the place where the function saved the R5 of the caller */
 	u8 known;
 };
 #define KNOWNSP 1
 #define KNOWNR5 2
 #define KEPT 4			/* R5 is still that of the caller */
+#define SAVED 16		/* `old` */
 #define LONGS 8			/* the integers of the floating point instructions have 32 bits */
 
 #define MOST 250		/* places in a function to which something jumps */
@@ -43,6 +44,8 @@ static void both(struct depth *a, struct depth *b)	/* what two ways have in comm
 		a->known &= ~KNOWNSP;
 	if (a->r5 != b->r5)
 		a->known &= ~KNOWNR5;
+	if (a->old != b->old)
+		a->known &= ~SAVED;
 }
 
 static void jumps(u16 to)
@@ -135,6 +138,19 @@ static int instruction(void)
 	int op = w >> 12 & 7, r = w >> 6 & 7, k, size;
 	struct depth old;
 
+	if (w == 010546) {				/* MOV R5,-(SP) */
+		add(SP, -2);
+		if (d.known & KEPT && d.known & KNOWNSP) {
+			d.old = d.sp;
+			d.known |= SAVED;
+		}
+		return 1;
+	}
+	if (w == 012605 && d.known & SAVED && d.known & KNOWNSP && d.sp == d.old) {	/* MOV (SP)+,R5 */
+		add(SP, 2);
+		d.known = d.known & ~(KNOWNR5 | SAVED) | KEPT;
+		return 1;
+	}
 	if (op >= 1 && op <= 6) {
 		size = w >> 15 && op != 6 ? 1 : 2;
 		k = operand((int)(w >> 6), size);
@@ -224,17 +240,19 @@ static int instruction(void)
 		return w >= 0230;			/* RTS */
 	if (k == 3 || (w & 07700) >= 05000 && (w & 07700) <= 06700) {
 		k = w >> 6 & 077;
-		if (w >> 15 && k == 064)
+		if (w >> 15 && k == 064) {		/* MTPS */
+			operand((int)w, 1);
 			return 1;
+		}
 		if (k == 064)
 			return 0;			/* MARK */
 		if (k == 065)				/* MFPI */
 			operand((int)w, 2), add(SP, -2);
 		else {
-			if (k == 066)
+			if (k == 066)			/* MTPI and MTPD: SP is that of the other mode */
 				add(SP, 2);
-			size = operand((int)w, w >> 15 ? 1 : 2);
-			if (k != 057)
+			size = operand((int)w, w >> 15 && k != 066 ? 1 : 2);
+			if (k != 057 && (k != 066 || value != SP))
 				writes(size);
 		}
 	}
@@ -242,6 +260,13 @@ static int instruction(void)
 }
 
 #define CSV(w) ((w) == 004567 || (w) == 004537)
+
+static int framed(void)		/* the function starts with the call of csv */
+{
+	u16 w;
+
+	return code(&fstart, &w) && CSV(w);
+}
 
 static int linked;		/* the stack has R5 and the overlay of the caller below the return address */
 
@@ -251,17 +276,17 @@ static void depthat(struct place *p)
 	struct block *b;
 	char *name = function(p);
 	struct depth found;
-	u16 word, here = p->at;
-	int some = 0, going;
+	u16 here = p->at;
+	int some = 0, going, csv;
 
-	d.sp = d.r5 = 0;
+	d.sp = d.r5 = d.old = 0;
 	d.known = 0;
 	linked = 0;
 	if (name == 0)
 		return;
 	fn = fstart;
 	last = fend;
-	code(&fn, &word);
+	csv = framed();
 	d.known = KNOWNSP | KEPT;
 	if (strcmp(name, "cret") == 0) {
 		d.known = KNOWNR5;
@@ -270,7 +295,7 @@ static void depthat(struct place *p)
 	} else if (strcmp(name, "csv") == 0 || strncmp(name, "ovhndlr", 7) == 0) {
 		d.sp = 2;
 		linked = 1;
-	} else if (CSV(word)) {
+	} else if (csv) {
 		if (here >= fn.at + 4) {
 			linked = 1;
 			d.known = KNOWNR5;
@@ -310,24 +335,38 @@ static void depthat(struct place *p)
 		d.known = 0;
 }
 
-static int iscall(struct place *p)	/* JSR PC is before this place */
+static int iscall(struct place *p)	/* JSR PC is before this place: its length, or 0 */
 {
 	struct place q;
 	u16 word;
 
 	q = *p;
 	q.at -= 4;
-	if (code(&q, &word) && word >> 6 == 0047)
-		return 1;
+	if (code(&q, &word) && word >> 6 == 0047 && ((word & 077) >= 060 || (word & 067) == 027))
+		return 4;
 	q.at += 2;
-	return code(&q, &word) && word >> 6 == 0047;
+	return code(&q, &word) && word >> 6 == 0047 ? 2 : 0;
+}
+
+void incall(struct call *c, struct place *p)
+{
+	*p = c->place;
+	p->at -= c->back;
+}
+
+char *wherecall(struct call *c)
+{
+	struct place p;
+
+	incall(c, &p);
+	return whereback(&p, c->back);
 }
 
 /*
  * The words that the caller put on the stack. Behind the call, it removes them: TST (SP)+, CMP (SP)+,(SP)+ or ADD #N,SP. After
  * csv, the stack has a word for the last one.
  */
-static int countwords(struct place *caller)
+static int countwords(struct place *caller, int back)
 {
 	struct place q;
 	u16 w, n = 0;
@@ -345,16 +384,14 @@ static int countwords(struct place *caller)
 				n /= 2;
 		}
 	}
-	k = function(caller) && code(&fstart, &w) && CSV(w);
+	q = *caller;
+	q.at -= back;
+	k = function(&q) && framed();
 	if (n)
 		return n > 8 ? 8 : n + k;
 	if (!k)
 		return 0;
 	/* without this, there is one if the instruction before the call writes it: MOV X,(SP) or CLR (SP) */
-	q = *caller;
-	q.at -= 4;
-	if (!code(&q, &w) || w >> 6 != 0047)
-		q.at += 2;
 	for (k = 2; k <= 4; k += 2) {
 		q.at -= 2;
 		if (code(&q, &w) && ((w & 077777) == 005016 && k == 2 || (w & 070077) == 010016
@@ -367,6 +404,8 @@ static int countwords(struct place *caller)
 void firstcall(struct call *c)
 {
 	here(&c->place);
+	c->back = 0;
+	c->ov = overlay;
 	c->sp = reg[SP];
 	c->r5 = reg[5];
 	c->after = c->args = 0;
@@ -378,12 +417,12 @@ void firstcall(struct call *c)
  * The code of the library that calls a handler of a signal: the stack has the number of the signal, a code, and the address of the
  * context, with what the program did before (struct sigcontext).
  */
-static int interrupted(struct call *c)
+static int interrupted(struct call *c, int pushed)
 {
 	u16 at, w[10];
 	int k;
 
-	if (!peek((u16)(c->sp + 4), &at))
+	if (!peek((u16)(c->sp + pushed + 4), &at))
 		return 0;
 	for (k = 0; k < 10; k++)
 		if (!peek((u16)(at + 2 * k), &w[k]))
@@ -391,7 +430,9 @@ static int interrupted(struct call *c)
 	c->sp = w[3];
 	c->r5 = w[4];
 	c->place.at = w[7];
-	c->place.ov = ovbase && w[7] >= ovbase ? w[9] : 0;
+	c->ov = w[9];
+	c->place.ov = ovbase && w[7] >= ovbase ? c->ov : 0;
+	c->back = 0;
 	c->after = c->args = c->words = c->missing = 0;
 	return 1;
 }
@@ -406,21 +447,24 @@ static int fromnetwork(struct place *p)
 
 int nextcall(struct call *c)
 {
-	struct place caller;
+	struct place caller, own;
 	u16 at, r5 = c->r5, w, o;
 	char *name;
-	int way, good = 0;
+	int way, good = 0, ov, ofc;
 
-	name = function(&c->place);
-	if (name && strcmp(name, "sigtramp") == 0 && c->place.at != fstart.at)
-		return interrupted(c);
-	if (fromnetwork(&c->place)) {
+	incall(c, &own);
+	name = function(&own);
+	if (name && strcmp(name, "sigtramp") == 0)
+		/* jsr pc,(r0); mov sp,r0; add $6,r0; mov r0,-(sp); jsr pc,_sigreturn */
+		return interrupted(c, own.at - fstart.at >= 012 ? 2 : 0);
+	if (fromnetwork(&own)) {
 		c->missing = 1;
 		return 0;
 	}
-	depthat(&c->place);
-	name = function(&c->place);
-	c->missing = name && linked && *name != '_';		/* csv and cret run for another function */
+	depthat(&own);		/* that before the JSR and that behind it are the same */
+	name = function(&own);
+	ofc = name == 0 || *name == '_';
+	c->missing = linked && !ofc;		/* csv and cret run for another function */
 	for (way = 0; way < 3 && !good; way++) {
 		if (way == 0 ? !(d.known & KNOWNSP) : way == 1 && !(d.known & KNOWNR5))
 			continue;
@@ -429,29 +473,30 @@ int nextcall(struct call *c)
 			continue;
 		if (way == 2)
 			linked = c->missing = 1;
-		caller.ov = c->place.ov ? c->place.ov : overlay;
-		if (linked && (way || d.sp >= 4) && peek((u16)(at - 4), &o))
-			caller.ov = o;
+		ov = c->ov;
+		if (linked && (way || d.sp >= 4) && peek((u16)(at - 4), &o) && o < 16)
+			ov = o;
 		caller.at = w;
-		if (ovbase == 0 || w < ovbase)
-			caller.ov = 0;
-		good = iscall(&caller) || fromnetwork(&caller);
+		caller.ov = ovbase && w >= ovbase ? ov : 0;
+		c->back = iscall(&caller);
+		good = c->back || fromnetwork(&caller);
 		if (good) {
 			if (linked && !(way == 0 && d.sp == 0))
 				peek((u16)(at - 2), &r5);
-			else if (!(d.known & KEPT) && way == 0)
+			else if (!linked && !(d.known & KEPT) && (!(d.known & SAVED) || !peek((u16)(at - d.old), &r5)))
 				r5 = 0;
 		}
 	}
 	if (!good) {
 		/* the code of the assembler at the start of a program has no caller */
-		c->missing = name == 0 || *name == '_';
+		c->missing = ofc;
 		return 0;
 	}
 	c->after = at + 2;
 	c->args = at + 2;
-	c->words = countwords(&caller);
+	c->words = countwords(&caller, c->back);
 	c->place = caller;
+	c->ov = ov;
 	c->sp = at + 2;
 	c->r5 = r5;
 	return 1;
@@ -463,13 +508,16 @@ static void arguments(struct call *c, int first)
 	struct type of;
 	struct member m;
 	i32 at = 0;
-	int k = 0, local, shown = 0;
+	struct place own;
+	int k, local, shown = 0;
 	u16 w;
-	char *name = function(&c->place);
+	char *name;
 
-	if (!lineat(&c->place, &l))
+	incall(c, &own);
+	if (!lineat(&own, &l))
 		l.regs = 0;
-
+	name = function(&own);
+	first = first && own.at == fstart.at;
 	if (name && *name == '_' && nparts && findfunction(name + 1, fnumber, &of)) {
 		while (at = nextvariable(at, &of, &m, &local))
 			if (!local) {
@@ -477,7 +525,7 @@ static void arguments(struct call *c, int first)
 				m.place -= 2 * l.regs;
 				if (m.place >= 0)
 					showshort(&m.type, (u16)(c->args + m.place));
-				else if (first && c->place.at == fstart.at)
+				else if (first)
 					shownumber(&m.type, reg[m.place / 2 + l.regs]);
 				else
 					printf("?");	/* it came in a register, which can have something else now */
@@ -497,17 +545,15 @@ void backtrace_(void)
 	firstcall(&c);
 	for (n = 0; more && n < 60; n++) {
 		this = c;
-		p = c.place;
+		incall(&c, &p);
 		more = nextcall(&c);
 		missing = c.missing;
 		c.missing = 0;
-		printf("%c%-2d %s  %s(", n == frame ? '>' : '#', n, octal(p.at), where(&p));
+		printf("%c%-2d %s  %s(", n == frame ? '>' : '#', n, octal(this.place.at), wherecall(&this));
 		this.args = c.args;
 		this.words = c.words;
 		if (more && !missing)
 			arguments(&this, n == 0);
-		if (n && p.at)
-			p.at -= 2;		/* the call, and not what comes behind it */
 		printf(")%s\n", linetext(&p));
 		if (missing)
 			printf(more ? "    a call can be missing here\n" : "    the calls before this one are not known\n");

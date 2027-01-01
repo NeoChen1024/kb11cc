@@ -430,7 +430,6 @@ static void second(char *name, int pass)
 {
 	i32 at;
 	int k = openfile(name, 2);
-	char *s;
 
 	if (k < 0)
 		return;
@@ -438,8 +437,7 @@ static void second(char *name, int pass)
 		if (pass == 3)
 			tables((i32)0);
 		else {
-			s = strrchr(name, '/');
-			nameof(s ? s + 1 : name);
+			nameof(objectname(name));
 			load((i32)0);
 		}
 	} else

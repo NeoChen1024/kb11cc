@@ -25,12 +25,33 @@ char *octal(u16 n)
 	return text[k];
 }
 
+int stopped;
+static int running;		/* the breakpoints must be out of the code before the next command */
+
 static void interrupt(int s)
 {
 	(void)s;
 	signal(SIGINT, interrupt);
+	if (running) {
+		stopped = 1;
+		return;
+	}
 	printf("\n");
 	longjmp(again, 1);
+}
+
+int truth(char *text)
+{
+	jmp_buf outer;
+	int yes = 1;
+
+	memcpy((char *)outer, (char *)again, sizeof outer);
+	if (setjmp(again) == 0)
+		yes = condition(text);
+	else
+		printf("the condition has no value: %s\n", text);
+	memcpy((char *)again, (char *)outer, sizeof outer);
+	return yes;
 }
 
 static int number(char *s, int usual)
@@ -39,6 +60,8 @@ static int number(char *s, int usual)
 		return usual;
 	if (*s < '0' || *s > '9')
 		fail("a number expected: ", s);
+	if (strlen(s) > 5 || atol(s) > 32767L)
+		fail("the number is too large: ", s);
 	return atoi(s);
 }
 
@@ -153,10 +176,8 @@ static void c_frame(char *s)
 	firstcall(&c);
 	for (k = 0; k < n; k++)
 		nextcall(&c);
-	p = c.place;
-	if (n)
-		p.at -= 2;
-	printf("#%d %s%s\n", n, where(&c.place), linetext(&p));
+	incall(&c, &p);
+	printf("#%d %s%s\n", n, wherecall(&c), linetext(&p));
 }
 
 static void c_print(char *s)
@@ -184,13 +205,13 @@ static void c_what(char *s)
 static void c_list(char *s)
 {
 	static struct line l;
-	static int next;
+	static int next, then, at;	/* the next line, as long as the program and the frame are the same */
 	struct place p;
 	struct call c;
 	char *dot = strrchr(s, ':');
 	int mark = 0, k;
 
-	if (*s == 0 && next) {
+	if (*s == 0 && next && then == moment && at == frame) {
 		showsource(l.file, next, next + 9, 0);
 		next += 10;
 		return;
@@ -208,10 +229,10 @@ static void c_list(char *s)
 			if (!findcode(s, &p))
 				fail("no function with the name ", s);
 		} else {
-			here(&p);
 			firstcall(&c);
 			for (k = 0; k < frame && nextcall(&c); k++)
-				p = c.place, p.at -= 2;
+				;
+			incall(&c, &p);
 		}
 		if (!lineat(&p, &l))
 			fail("no lines are known here", "");
@@ -219,6 +240,8 @@ static void c_list(char *s)
 		if (*s == 0)
 			mark = l.line;
 	}
+	then = moment;
+	at = frame;
 	next = next > 5 ? next - 5 : 1;
 	showsource(l.file, next, next + 9, mark);
 	next += 10;
@@ -231,7 +254,8 @@ static void c_x(char *s)
 	u16 word;
 	int k, n = 8;
 
-	if (dot && dot[1] >= '0' && dot[1] <= '9') {
+	/* the last number is the count, if it is not a part of the expression */
+	if (dot && dot[1] >= '0' && dot[1] <= '9' && dot > s && !strchr("+-*/%&|^<>=!~( ", dot[-1])) {
 		n = atoi(dot + 1);
 		*dot = 0;
 	}
@@ -266,11 +290,16 @@ static void c_regs(char *s)
 	showplace(0);
 }
 
-static void c_source(char *s)
+static void directory(char *s)
 {
 	if (nsources == 19)
 		fail("too many directories", "");
-	sources[nsources++] = strcpy(malloc((unsigned)strlen(s) + 1), s);
+	sources[nsources++] = s;
+}
+
+static void c_source(char *s)
+{
+	directory(strcpy(malloc((unsigned)strlen(s) + 1), s));
 }
 
 static void c_quit(char *s)
@@ -344,8 +373,9 @@ static struct command *find(char *name)
 	return found;
 }
 
-static void commandline(char *s)
+static void commandline(char *line)
 {
+	char *s = line;
 	static char before[WORDS];
 	char name[20];
 	struct command *c;
@@ -361,7 +391,7 @@ static void commandline(char *s)
 	if (*s == 0) {			/* a step or a list again */
 		if (!*before)
 			return;
-		strcpy(s, before);
+		s = strcpy(line, before);
 	}
 	*before = 0;
 	for (k = 0; k < 19 && *s && *s != ' ' && *s != '/'; k++)
@@ -371,13 +401,14 @@ static void commandline(char *s)
 		s++;
 	c = find(name);
 	forget();
+	settle();
 	if (c->does == c_step || c->does == c_next || c->does == c_stepi || c->does == c_nexti)
-		sprintf(before, "%s %s", c->name, s);
+		sprintf(before, "%s %.20s", c->name, s);
 	else if (c->does == c_list || c->does == c_x)
 		strcpy(before, c->name);
 	if (c->does == c_step || c->does == c_next || c->does == c_stepi || c->does == c_nexti || c->does == c_continue
 	    || c->does == c_finish || c->does == c_run)
-		setframe(0);
+		setframe(0), running = 1;
 	(*c->does)(s);
 }
 
@@ -387,7 +418,8 @@ int main(int argc, char **argv)
 	int k = 1;
 
 	while (argc - k >= 2 && strcmp(argv[k], "-s") == 0) {
-		sources[nsources++] = argv[k + 1];
+		if (nsources < 19)
+			directory(argv[k + 1]);
 		k += 2;
 	}
 	kernel = argc > k && strcmp(argv[k], "-k") == 0;
@@ -409,6 +441,7 @@ int main(int argc, char **argv)
 	signal(SIGINT, interrupt);
 	for (;;) {
 		setjmp(again);
+		running = stopped = 0;
 		if (keys) {
 			printf("kdb> ");
 			fflush(stdout);

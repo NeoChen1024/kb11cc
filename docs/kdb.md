@@ -62,13 +62,15 @@ The start of a name is sufficient if no other command starts with it. An empty l
 | `kill` | | Ends the program |
 | `help`, `quit` | `?`, `q` | |
 
+If a condition has no value, for example because of a wrong name, `kdb` says so and stops there.
+
 `WHERE` is `FUNCTION`, `FUNCTION+OCTAL`, `FILE:LINE`, `LINE`, or `*ADDRESS`. A breakpoint at a function with a frame is behind the
 call of `csv`, so that the arguments and variables are in place.
 
 In code without lines, `step` and `next` do one instruction. If a signal stopped the program, the next `step` or `next` first runs
 the handler of the signal. Breakpoints in the handler work.
 
-An interrupt from the terminal stops the program and not `kdb`.
+An interrupt from the terminal stops the program and not `kdb`. It also ends a long step.
 
 ## Expressions
 
@@ -77,7 +79,8 @@ Expressions use C syntax and types. `kdb` only reads: assignments, `++`, `--`, `
 * Names are looked up in the arguments and variables of the function, then in the symbols of the program, then in the registers
   (`r0` to `r5`, `sp`, `pc`, `ps`).
 * Casts, `sizeof`, `->`, `.`, `[]`, unary `*`, `&`, `-`, `~`, and `!`, and the arithmetic, shift, comparison, and bit operators work
-  on integers with the C conversions. Floating-point values can only be shown or cast.
+  on integers with the C conversions. Floating-point values can only be shown or cast. A function in an overlay has the address
+  of its thunk, as in the program.
 * `.` and `->` also find a member inside a nested structure or union, because the macros that hide such paths are not in the table.
 * Signed values are decimal. Unsigned values and addresses are octal. Pointers also show the string or the symbol there.
 * An array shows up to 64 elements, a string up to 200 characters, and structures nest up to 6 levels.

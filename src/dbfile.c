@@ -8,6 +8,8 @@ int opened(struct file *f, char *name)
 	if (f->fd >= 0 && f->p)
 		close(f->fd);
 	f->fd = open(name, 0);
+	if (f->fd >= 0)
+		fcntl(f->fd, F_SETFD, 1);	/* not for the program */
 	f->next = f->left = 0;
 	f->p = f->buf;
 	return f->fd >= 0;
@@ -48,8 +50,11 @@ void seek_(struct file *f, i32 at)
 	f->p = f->buf;
 	for (all = (int)at & 511; all && get(f) != EOF; all--)
 		;
-	if (f->left == 0)
+	if (f->left <= 0) {		/* the file ends here or before: the buffer has nothing of it */
 		f->next = at;
+		f->left = 0;
+		f->p = f->buf;
+	}
 }
 
 u16 getword(struct file *f)
@@ -70,7 +75,7 @@ i32 getlong(struct file *f)		/* the high word first */
 
 char *program;
 u16 textsize, database, dataend, ovbase;
-int separate;
+int onespace;
 static u16 datasize, head[24];
 static i32 ovplace[16], dataplace, symplace, symend, strplace;
 static struct file codefile, symbols, strings;
@@ -118,8 +123,8 @@ void openprogram(char *name)
 		}
 	}
 	dataplace = at;
-	separate = head[0] & 1 && head[0] != 0407;
-	database = separate ? 0 : head[0] == 0407 ? textsize : page(textsize) + page(most);
+	onespace = head[0] == 0407;
+	database = head[0] & 1 && !onespace ? 0 : onespace ? textsize : page(textsize) + page(most);
 	dataend = database + datasize + head[3];
 	at += datasize;
 	if (!(head[7] & 1))
@@ -132,20 +137,21 @@ void openprogram(char *name)
 /* The sum of all words of the code. */
 i32 codesum(void)
 {
-	static u16 words[512];
 	i32 sum = 0, left = dataplace - ovplace[0];
 	u16 *p;
 	int n;
 
 	lseek(codefile.fd, (off_t)ovplace[0], 0);	/* refill() does this again for its own place */
 	while (left > 0) {
-		n = read(codefile.fd, (char *)words, left < (i32)sizeof words ? (int)left : sizeof words);
+		n = read(codefile.fd, (char *)codefile.buf, left < (i32)sizeof codefile.buf ? (int)left : sizeof codefile.buf);
 		if (n <= 0)
 			break;
 		left -= n;
-		for (p = words, n >>= 1; n--; )
+		for (p = (u16 *)codefile.buf, n >>= 1; n--; )
 			sum += *p++;
 	}
+	codefile.next = codefile.left = 0;
+	codefile.p = codefile.buf;
 	return sum;
 }
 
@@ -307,6 +313,42 @@ int findsymbol(char *name, int data, struct symbol *s)
 	return any;
 }
 
+#define FILENAME 037			/* the linker puts one before the symbols of each object */
+
+int finddata(char *name, struct place *user, struct symbol *s)
+{
+	struct symbol found;
+	int file = 0, own = -1, best = 0, good;
+
+	if (user) {
+		startsymbols();
+		while (own < 0 && readsymbol(s))
+			if (s->type == FILENAME)
+				file++;
+			else if (ISCODE(s) && !(s->type & S_EXT) && s->value == user->at && s->ov == user->ov)
+				own = file;
+	}
+	file = 0;
+	startsymbols();
+	while (readsymbol(s)) {
+		if (s->type == FILENAME) {
+			file++;
+			continue;
+		}
+		if (!ISDATA(s))
+			continue;
+		good = s->type & S_EXT ? 2 : file == own ? 3 : 1;
+		if (good > best && same(s, '_', name)) {
+			best = good;
+			found = *s;
+		}
+	}
+	if (best == 0)
+		return findsymbol(name, 1, s);		/* a name of the assembler */
+	*s = found;
+	return 1;
+}
+
 /* cc gives each function the name `~name`, which is its place also in an overlay. */
 int findcode(char *name, struct place *p)
 {
@@ -340,7 +382,9 @@ char *function(struct place *p)
 
 	if (known && p->ov == fstart.ov && p->at >= fstart.at && p->at < fend)
 		return fname;
-	end = in ? ovbase + head[8 + (p->ov & 15)] : textsize;
+	if (in && (p->ov < 1 || p->ov > 15))
+		return 0;
+	end = in ? ovbase + head[8 + p->ov] : textsize;
 	if (p->at >= end)
 		return 0;
 	startsymbols();
@@ -392,11 +436,16 @@ static char *distance(char *name, u16 n)
 	return text[k];
 }
 
-char *where(struct place *p)
+char *whereback(struct place *p, int back)
 {
 	char *s = function(p);
 
-	return s ? distance(s, (u16)(p->at - fstart.at)) : octal(p->at);
+	return s ? distance(s, (u16)(p->at + back - fstart.at)) : octal((u16)(p->at + back));
+}
+
+char *where(struct place *p)
+{
+	return whereback(p, 0);
 }
 
 #define NEAR 256		/* bytes: a name far before an address says nothing about it. Only the kernel has large tables */
@@ -450,7 +499,7 @@ int thunk(u16 at, struct place *p)
 				handlers[k] = s.value;
 		}
 	for (k = 1; k < 16; k++)
-		if (handlers[k] == w[3]) {
+		if (handlers[k] && handlers[k] == w[3]) {
 			p->at = w[1] - 4;
 			p->ov = k;
 			return 1;

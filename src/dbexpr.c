@@ -21,6 +21,8 @@ static int current = -1, then;	/* the call of these, and its moment */
 static struct call now;		/* with the arguments in `args` */
 static struct type scope;	/* the context */
 static int infunction, regs;	/* the words of its arguments that came in registers */
+static int starts;		/* it did nothing yet, so they are still there */
+static struct place home;	/* its start */
 
 void setframe(int n)
 {
@@ -37,6 +39,8 @@ void setframe(int n)
 	scope.part = -1;
 	scope.func = 0;
 	infunction = 0;
+	if (n < 0)
+		fail("`bt` has no such call", "");
 	if (!alive)
 		return;
 	firstcall(&c);
@@ -55,10 +59,10 @@ void setframe(int n)
 		c = next;
 	}
 	now.args = next.args;
-	p = now.place;
-	if (n && p.at)
-		p.at -= 2;		/* the call, and not what comes behind it */
+	incall(&now, &p);
 	name = function(&p);
+	starts = n == 0 && name && p.at == fstart.at;
+	home = fstart;
 	if (name && *name == '_' && nparts && findfunction(name + 1, fnumber, &scope))
 		infunction = 1;
 	regs = lineat(&p, &l) ? l.regs : 0;
@@ -125,16 +129,20 @@ static int load(struct val *v)
 			why = "no memory";
 			return 0;
 		}
+	if ((kind == 'd' || kind == 'f') && (x.w[0] & 0177600) == 0100000) {
+		why = "no number for the floating point";	/* an instruction that reads it ends kdb */
+		return 0;
+	}
 	if (kind == 'd')
 		v->d = x.d;
 	else if (kind == 'f')
 		v->d = x.f;
+	else if (v->bits)
+		v->n = x.w[0] >> v->low & (u16)((1L << v->bits) - 1);
 	else if (count == 2)
 		v->n = (i32)x.w[0] << 16 | x.w[1];
 	else if (kind == 'c' || kind == 'C')
 		v->n = cut(kind, (i32)(x.w[0] >> (v->at & 1) * 8));
-	else if (v->bits)
-		v->n = x.w[0] >> v->low & (u16)((1L << v->bits) - 1);
 	else
 		v->n = cut(kind, (i32)x.w[0]);
 	return 1;
@@ -168,7 +176,7 @@ static i32 elementsize(struct val *v)
 	target(&t);
 	kind = kindof(&t);
 	n = kind == 'v' || kind == '(' ? 1 : sizeoftype(&t);
-	if (n < 0)
+	if (n <= 0)
 		fail("the size is not known: ", typetext(&t));
 	return n;
 }
@@ -236,7 +244,7 @@ static int argument(struct val *v, struct member *m, int local)
 		return 0;
 	if (place >= 0)
 		return 1;
-	if (frame || now.place.at != fstart.at)
+	if (!starts)
 		return 0;
 	v->memory = 0;			/* at the start of the function, it is still there */
 	v->n = cut(kindof(&m->type), (i32)reg[place / 2 + regs]);
@@ -264,7 +272,7 @@ static void byname(struct val *v, char *name)
 				fail(now.args ? "this argument came in a register, which can have something else now: " :
 				    "the place of the arguments is not known", now.args ? name : "");
 			}
-	if (findsymbol(name, 1, &s)) {
+	if (finddata(name, infunction ? &home : (struct place *)0, &s)) {
 		v->at = s.value;
 		if (!findvariable(name, &scope, &v->t)) {
 			v->t = scope;
@@ -274,6 +282,9 @@ static void byname(struct val *v, char *name)
 	}
 	if (findcode(name, &p)) {
 		v->at = p.at;
+		/* as in the program: a function in an overlay has the address of its thunk */
+		if (p.ov && findsymbol(name, 0, &s) && thunk(s.value, &p))
+			v->at = s.value;
 		functiontype(name, &scope, &v->t);
 		return;
 	}
@@ -384,9 +395,9 @@ static void constant(struct val *v)
 
 	if (*s == '\'') {
 		s++;
-		n = *s++;
+		n = *s ? *s++ : 0;
 		if (n == '\\') {
-			n = *s++;
+			n = *s ? *s++ : 0;
 			if (n >= '0' && n <= '7')
 				for (n -= '0', k = 0; k < 2 && *s >= '0' && *s <= '7'; k++)
 					n = n * 8 + *s++ - '0';
@@ -411,22 +422,26 @@ static void constant(struct val *v)
 			break;
 		n = n * base + k;
 	}
-	big = *s == 'l' || *s == 'L';
-	s += big;
+	for (big = 0; *s == 'l' || *s == 'L' || *s == 'u' || *s == 'U'; s++)
+		big |= *s == 'u' || *s == 'U' ? 2 : 1;
 	if (letter(*s) || *s == '.')
 		fail("no number of C: ", s);
-	setnumber(v, (i32)n < 0 ? 'L' : big || n > 65535L || n > 32767 && base == 10 ? 'l' : n > 32767 ? 'I' : 'i', (i32)n);
+	if (big & 2)
+		k = big & 1 || n > 65535L ? 'L' : 'I';
+	else
+		k = (i32)n < 0 ? 'L' : big || n > 65535L || n > 32767 && base == 10 ? 'l' : n > 32767 ? 'I' : 'i';
+	setnumber(v, k, (i32)n);
 	blanks();
 }
 
 /* The type of an operation with these sides: that of the larger one, and unsigned if one is. */
 static int common(struct val *a, struct val *b)
 {
-	static char order[] = "ichCHI*[lL";	/* the first four become int, and the next four unsigned */
+	static char order[] = "ichCHI*[(lL";	/* the first four become int, and the next five unsigned */
 	char *x = strchr(order, kindof(&a->t)), *y = strchr(order, kindof(&b->t));
 	char *most = x == 0 || y && y > x ? y : x;
 
-	return most == 0 || most < order + 4 ? 'i' : most < order + 8 ? 'I' : *most;
+	return most == 0 || most < order + 4 ? 'i' : most < order + 9 ? 'I' : *most;
 }
 
 static void unary(struct val *v)
@@ -438,9 +453,9 @@ static void unary(struct val *v)
 	v->t = scope;
 	if (c == '*' || c == '-' || c == '~' || c == '!') {
 		s++;
-		blanks();
 		if (c == '-' && *s == '-')
 			fail("no operator of `p`: --", "");
+		blanks();
 		unary(v);
 		if (c == '*') {
 			star(v);
@@ -452,9 +467,9 @@ static void unary(struct val *v)
 	}
 	if (c == '&') {
 		s++;
-		blanks();
 		if (*s == '&')
 			fail("no operator of `p`: &&", "");
+		blanks();
 		unary(v);
 		if (!v->memory || v->bits)
 			fail("& of something without an address", "");
@@ -467,19 +482,22 @@ static void unary(struct val *v)
 		if (cast(&t)) {
 			unary(v);
 			kind = kindof(&t);
-			if (kind == 'S')
-				fail("a cast to a structure: use *(struct NAME *)ADDRESS", "");
+			if (kind == 'S' || kind == 'v')
+				fail("no value has this type. For a structure, use *(struct NAME *)ADDRESS", "");
+			if (!load(v))
+				fail(why, "");
+			c = kindof(&v->t);
 			if (kind == 'f' || kind == 'd') {
-				if (!load(v))
-					fail(why, "");
-				c = kindof(&v->t);
-				if (c != 'f' && c != 'd')
+				if (c == 'L')
+					v->d = (u32)v->n >> 1, v->d = v->d * 2 + (v->n & 1);
+				else if (c != 'f' && c != 'd')
 					v->d = v->n;
+				if (kind == 'f')
+					v->d = (float)v->d;
 			} else {
-				if (!load(v))
-					fail(why, "");
-				c = kindof(&v->t);
-				v->n = cut(kind, c == 'f' || c == 'd' ? (i32)v->d : v->n);
+				if (c == 'f' || c == 'd')
+					v->n = v->d >= 2147483648.0 ? (i32)(v->d - 2147483648.0) ^ 0x80000000L : (i32)v->d;
+				v->n = cut(kind, v->n);
 			}
 			v->t = t;
 			v->memory = v->bits = 0;
@@ -490,13 +508,13 @@ static void unary(struct val *v)
 	} else if (c >= '0' && c <= '9' || c == '\'')
 		constant(v);
 	else if (strncmp(s, "sizeof", 6) == 0 && !letter(s[6])) {
+		char *begin;
+
 		s += 6;
 		blanks();
-		if (*s == '(' && (s++, blanks(), cast(&t)))
-			;
-		else {
-			if (s[-1] == '(')
-				s--;
+		begin = s;
+		if (!accept("(") || !cast(&t)) {
+			s = begin;
 			unary(v);
 			t = v->t;
 		}
@@ -574,6 +592,8 @@ static void binary(struct val *v, int level)
 		b = integer(&w);
 		left = points(v);
 		right = points(&w);
+		if (o == '+' && left && right)
+			fail("the sum of two pointers", "");
 		if ((o == '+' || o == '-') && (left || right)) {
 			if (o == '-' && left && right) {
 				a = (a - b) / elementsize(v);
@@ -802,7 +822,7 @@ static void show(struct val *v, int form, int depth)
 	if (form == 'x')
 		printf("0x%lx", (long)bits);
 	else if (form == 'd' || !form && !v->bits && (kind == 'c' || kind == 'h' || kind == 'i' || kind == 'l')) {
-		printf("%ld", (long)v->n);
+		printf(kind == 'L' ? "%lu" : "%ld", (long)v->n);
 		if (!form && kind == 'c' && v->n) {
 			printf(" ");
 			character((int)v->n);
@@ -814,6 +834,7 @@ static void show(struct val *v, int form, int depth)
 	if (kind == '(') {
 		p.at = v->n;
 		p.ov = 0;
+		thunk(p.at, &p);
 		printf(" <%s>", where(&p));
 	}
 	if (kind != '*')
@@ -887,7 +908,7 @@ void printall(void)
 	}
 }
 
-int truth(char *text)
+int condition(char *text)
 {
 	struct val v;
 

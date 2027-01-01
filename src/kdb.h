@@ -44,19 +44,21 @@ struct symbol {
 extern char *program;
 extern u16 textsize, database, dataend;	/* of the base, and where the data and the bss are */
 extern u16 ovbase;			/* the first address of the overlays, or 0 */
-extern int separate;
+extern int onespace;			/* the code is in the space of the data, and can change (0407) */
 void openprogram(char *name);
 i32 codesum(void);
 int code(struct place *p, u16 *word);	/* a word of the code, from the file. 0: there is none */
 int filedata(u16 at, u16 *word);	/* a word of the data as the program has it at its start */
 char *symname(struct symbol *s);
 int findsymbol(char *name, int data, struct symbol *s);	/* a name of C or of the assembler. data: also an object, or only code */
+int finddata(char *name, struct place *user, struct symbol *s);	/* an object as this function, or 0, sees it: first that of its file */
 int findcode(char *name, struct place *p);		/* the function, and not its thunk */
 char *function(struct place *p);	/* the name of the function of this place, or 0. Then: */
 extern struct place fstart;		/* where it starts */
 extern u16 fend;			/* and ends */
 extern int fnumber;			/* the functions with the same name before it */
 char *where(struct place *p);		/* name+distance, or the number */
+char *whereback(struct place *p, int back);	/* the function of this place, and the distance of that `back` bytes behind it */
 char *dataname(u16 at);			/* the same for an object, or 0 */
 int thunk(u16 at, struct place *p);	/* whether it is the thunk of a function in an overlay, and its place */
 int afterframe(struct place *p);	/* from the start of a function with a frame to behind the call of csv. 1: it has one */
@@ -86,7 +88,6 @@ int lineat(struct place *p, struct line *l);
 int findline(char *file, int line, struct place *p);
 char *linetext(struct place *p);	/* "  overlay N  FILE:LINE", or the part of it that exists */
 void showsource(char *file, int from, int to, int mark);
-int issource(char *name);
 void nearline(struct line *l);	/* where the program is, or its main() */
 
 /* ---- dbtypes.c ---- */
@@ -142,6 +143,7 @@ void onbreak(int n, int on);
 void go(int signal);
 void step(int lines, int over, int count);
 void finish(void);
+void settle(void);
 void showplace(int number);
 
 /* ---- dbkern.c: -k ---- */
@@ -157,6 +159,8 @@ void process(int id);			/* the registers, the stack and the user structure are t
 
 struct call {
 	struct place place;
+	int back;		/* it is behind a JSR with so many bytes, and waits for it. 0: it is at this instruction */
+	int ov;			/* the overlay that the program had there, also if the place is in the base */
 	u16 sp, r5, after;	/* after: SP behind the return, or 0 */
 	u16 args;		/* the address of the arguments, or 0 */
 	int words;		/* of the arguments, as the caller put them. -1: it is not known */
@@ -164,6 +168,8 @@ struct call {
 };
 void firstcall(struct call *c);
 int nextcall(struct call *c);		/* 0: there is no more, or it is not known */
+void incall(struct call *c, struct place *p);	/* the instruction itself: what is behind the last JSR can be another function */
+char *wherecall(struct call *c);
 void backtrace_(void);
 
 /* ---- dbexpr.c ---- */
@@ -173,7 +179,7 @@ void setframe(int n);
 void print(char *s, int form);		/* form: 'o', 'd', 'x', 'c' or 0 */
 void printall(void);			/* the arguments and the variables */
 void printtype(char *s);
-int truth(char *s);			/* the value of a condition */
+int condition(char *s);
 void showshort(struct type *t, u16 at);	/* the value of an argument in one line */
 void shownumber(struct type *t, u16 n);
 u16 addressof(char *s);
@@ -182,5 +188,7 @@ i32 memberof(struct type *t, u16 at, char *name);	/* of a structure at this addr
 /* ---- kdb.c ---- */
 
 void fail(char *text, char *name);	/* a message. Then comes the next command */
+int truth(char *s);			/* the value of a condition. An error in it is a reason to stop */
+extern int stopped;			/* an interrupt from the terminal came during a command that runs the program */
 extern char *sources[];
 char *octal(u16 n);

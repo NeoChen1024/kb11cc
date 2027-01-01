@@ -65,12 +65,15 @@ void openkernel(void)
 	kernel = 1;
 	if (!findsymbol("version", 1, &s))
 		s.value = 0;
-	for (k = 0; k < 80; k += 2)
-		if (!kernelword(s.value + k, &now) || !filedata(s.value + k, &then) || now != then) {
+	for (k = 0; k < 80; k++) {
+		if (!kernelword(s.value + k, &now) || !filedata(s.value + k, &then)
+		    || (now ^ then) >> (s.value + k & 1) * 8 & 0377) {
 			fprintf(stderr, "%s is not the kernel that runs\n", program);
 			exit(1);
-		} else if ((now & 0377) == 0 || now >> 8 == 0)
+		}
+		if ((now >> (s.value + k & 1) * 8 & 0377) == 0)
 			break;
+	}
 }
 
 /* ---- The processes ---- */
@@ -122,14 +125,14 @@ void processes(void)
 			continue;
 		printf("%c %5d %5d %5u ", p == current ? '>' : ' ', (int)memberof(&proc, p, "p_pid"),
 		    (int)memberof(&proc, p, "p_ppid"), (u16)memberof(&proc, p, "p_uid"));
-		printf("%4d  %-6s  %s   ", state == ZOMBIE ? 0 : (int)memberof(&proc, p, "P_pri"),
+		printf("%4d  %-6s  %s", state == ZOMBIE ? 0 : (int)memberof(&proc, p, "P_pri"),
 		    state > 0 && state < 7 ? states[state] : "?", octal(p));
 		place = userof(p);
-		s = state == ZOMBIE ? "" : "(swapped out)";
+		s = state == ZOMBIE ? "" : "   (swapped out)";
 		n = 0;
 		if (place)
-			for (s = ""; n < 14 && look(memory, place + command.place + n, &w); n++) {
-				w = w >> (n & 1) * 8 & 0377;
+			for (s = "", printf("   "); n < 14 && look(memory, place + command.place + n, &w); n++) {
+				w = w >> (command.place + n & 1) * 8 & 0377;
 				if (w == 0)
 					break;
 				putchar((int)(w < ' ' || w > 0176 ? '?' : w));
@@ -137,7 +140,7 @@ void processes(void)
 		printf("%s", s);
 		s = state == SLEEP ? dataname((u16)memberof(&proc, p, "P_wchan")) : 0;
 		if (s)
-			printf("%*s  %s", 14 - n, "", s);
+			printf("%*s  %s", place ? 14 - n : 1, "", s);
 		printf("\n");
 	}
 }

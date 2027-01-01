@@ -1045,7 +1045,7 @@ void emit(char *name)
 	shown = 0;
 	if (name) {
 		mark(1);
-		if (argregs && mline)
+		if (argregs && shown)		/* this function has lines */
 			say("/#r%\n", argregs);
 		fnumber = number;
 		frameless();

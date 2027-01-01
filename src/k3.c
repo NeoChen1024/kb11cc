@@ -835,7 +835,7 @@ static void function(char *name)
 	int n, k, c, dead = 0;
 
 	start = place();
-	shown = 0;
+	shown = srcline = 0;
 	argregs = INREGS(name);
 	if (next() == X_LINE) {
 		mark((u16)num());

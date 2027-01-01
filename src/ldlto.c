@@ -197,6 +197,20 @@ static int put(char **args, int n, int ov)
 	return n;
 }
 
+/* The name of an object in the symbols. A unit of -lto has one without the number of this process: two links give the same program. */
+char *objectname(char *name)
+{
+	static char unit[16];
+	char *s = strrchr(name, '/');
+	int k = strlen(prefix);
+
+	if (k && strncmp(name, prefix, k) == 0) {
+		sprintf(unit, "lto.%.10s", name + k);
+		return unit;
+	}
+	return s ? s + 1 : name;
+}
+
 /* The arguments for the usual link. They are the same if there is nothing to do. */
 char **lto(int argc, char **argv)
 {

@@ -157,6 +157,7 @@ void copyparts(i32 at, int forms);	/* pass 3: behind the output, what an object 
 extern char *output;
 void endlines(struct header *h, u16 *overlays);	/* PROGRAM.kdbg, if there are lines */
 char **lto(int argc, char **argv);	/* ldlto.c */
+char *objectname(char *name);
 void ltoclean(void);
 void smaller(void);		/* the program is too large: once more with less text, if that is possible */
 extern int localbase;		/* the number of the first symbol of the table in the output */
