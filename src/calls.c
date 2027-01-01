@@ -40,7 +40,7 @@ void openbody(void)
 	rtype = 'v';
 }
 
-static int weightof(struct ins *i)
+static int weightof(register struct ins *i)
 {
 	switch (i->op) {
 	case JP: case CW: case CL: case CD: case CV: case RET:
@@ -56,9 +56,9 @@ static int weightof(struct ins *i)
 }
 
 /* An argument that is only read or written as a whole can be a value. */
-static void argumentof(struct ins *i)
+static void argumentof(register struct ins *i)
 {
-	int o = i->mo, c = i->t == 'l' ? 'l' : i->t == 'd' || i->t == 'f' ? 'd' : 'w';
+	register int o = i->mo, c = i->t == 'l' ? 'l' : i->t == 'd' || i->t == 'f' ? 'd' : 'w';
 
 	if (i->mk != 'p')
 		return;
@@ -99,7 +99,7 @@ void keepitem(u8 *from, int n, char *name)
 
 void closebody(char *name)
 {
-	struct body *b;
+	register struct body *b;
 
 	text[ntext++] = X_END;
 	b = (struct body *)table(1, (int)sizeof(struct body));
@@ -119,7 +119,7 @@ void closebody(char *name)
 	kept += ntext;
 }
 
-static int kindof(int t)
+static int kindof(register int t)
 {
 	return t == 'l' ? 'l' : t == 'd' || t == 'f' ? 'd' : 'w';
 }
@@ -154,7 +154,7 @@ i32 refused(void)		/* 1 + the place of such a function whose call stays, or 0 */
 
 void refuse(int late)
 {
-	struct body *f;
+	register struct body *f;
 
 	for (f = bodies; f; f = f->next)
 		if (f->late < 2)
@@ -163,14 +163,16 @@ void refuse(int late)
 
 /* ---- The calls ---- */
 
-static int enter(int n, struct body *f)
+static int enter(int n, register struct body *f)
 {
-	struct context *c;
+	register struct context *c;
 	int k, o, deep = 0, s;
+	register struct ins *x;
+	struct ins *i = &in[n];
 	u16 push[ARGS];
 
 	o = ONCE(f->name) ? maxread / 4 - 4 * f->weight : 0;
-	if (inlining == 2 || naming || in[n].t != 'v' && in[n].t != f->t || in[n].t == 'm' || nin > maxread / 2 + o || nbl > maxbl / 2)
+	if (inlining == 2 || naming || i->t != 'v' && i->t != f->t || i->t == 'm' || nin > maxread / 2 + o || nbl > maxbl / 2)
 		return 0;
 	for (c = cur; c; c = c->up)
 		if (++deep > 4 || c->body == f)
@@ -178,17 +180,19 @@ static int enter(int n, struct body *f)
 	/* the arguments: the last push has the first one */
 	memset((char *)push, 0, sizeof(push));
 	o = 0;
-	for (k = in[n].prev; k && o < in[n].x; k = in[k].prev) {
-		if (in[k].op == PUSHM || in[k].op == CALL || in[k].op == CALLI)
+	for (k = i->prev; k && o < i->x; k = x->prev) {
+		x = &in[k];
+		if (x->op == PUSHM || x->op == CALL || x->op == CALLI)
 			return 0;
-		if (in[k].op != PUSH)
+		if (x->op != PUSH)
 			continue;
-		if (o / 2 >= ARGS || f->kinds[o / 2] && f->kinds[o / 2] != kindof((int)in[k].t))
+		s = o / 2;
+		if (s >= ARGS || f->kinds[s] && f->kinds[s] != kindof((int)x->t))
 			return 0;
-		push[o / 2] = k;
-		o += in[k].t == 'w' ? 2 : in[k].t == 'l' ? 4 : 8;
+		push[s] = k;
+		o += x->t == 'w' ? 2 : x->t == 'l' ? 4 : 8;
 	}
-	if (o != in[n].x)
+	if (o != i->x)
 		return 0;
 	for (k = 0; k < ARGS; k++)
 		if (f->kinds[k] && push[k] == 0)
@@ -203,16 +207,17 @@ static int enter(int n, struct body *f)
 		if (push[k]) {
 			s = newslot();
 			c->args[k] = s;
-			sl[s].t = in[push[k]].t;
-			sl[s].size = bytes((int)sl[s].t);
-			in[push[k]].op = STORE;
-			in[push[k]].mk = 's';
-			in[push[k]].mb = s;
+			x = &in[push[k]];
+			sl[s].t = x->t;
+			sl[s].size = bytes((int)x->t);
+			x->op = STORE;
+			x->mk = 's';
+			x->mb = s;
 		}
 	c->body = f;
 	c->rest = ip;
 	c->end = newblk();
-	c->t = in[n].t;
+	c->t = i->t;
 	if (c->t != 'v') {
 		c->result = newslot();
 		sl[c->result].t = c->t;
@@ -228,7 +233,7 @@ static int enter(int n, struct body *f)
 /* The call n is at the end of its block. If its function is a small one, the next items are those of this function. */
 int entercall(int n)
 {
-	struct body *f;
+	register struct body *f;
 
 	for (f = bodies; f; f = f->next)
 		if (strcmp(f->name, syms[in[n].ms]) == 0) {
@@ -244,8 +249,8 @@ int entercall(int n)
 /* An access to an argument of such a function: its slot has the type of the call. */
 int argument(int b, int n)
 {
-	struct ins *i = &in[n];
-	int t = i->t, k;
+	register struct ins *i = &in[n];
+	register int t = i->t, k;
 
 	i->mk = 's';
 	i->mb = cur->args[i->mo / 2];

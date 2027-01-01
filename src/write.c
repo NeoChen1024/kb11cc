@@ -15,9 +15,9 @@ static int value(int v)		/* its new number */
 	return rep[v];
 }
 
-static void address(struct ins *i)
+static void address(register struct ins *i)
 {
-	char *s = i->ms ? syms[i->ms] : (char *)0;
+	register char *s = i->ms ? syms[i->ms] : (char *)0;
 
 	if (i->mk == 'v' && i->ms)
 		putaddress('g', s, 0, i->mo, value((int)i->mb));
@@ -27,7 +27,7 @@ static void address(struct ins *i)
 		putaddress(i->mk, s, i->mk == 'v' ? value((int)i->mb) : (int)i->mb, i->mo, 0);
 }
 
-static void newline(int n)
+static void newline(register int n)
 {
 	static u16 last;
 
@@ -39,10 +39,11 @@ static void newline(int n)
 	}
 }
 
-static void instruction(int n)
+static void instruction(register int n)
 {
-	struct ins *i = &in[n];
-	int k, j;
+	register struct ins *i = &in[n];
+	register int k;
+	int j;
 
 	switch (i->op) {
 	case NOP: case PHI:
@@ -163,15 +164,18 @@ static void instruction(int n)
 
 void writefunction(char *name)
 {
-	int b, n, k = 0;
+	register int n, k = 0;
+	int b;
+	register struct ins *i;
 
 	if (piece) {
 		/* block 1 is not a real one if it is still the switch */
-		k = in[bl[1].last].op == SW && in[bl[1].last].a == 0 ? in[bl[1].last].mo : 0;
+		i = &in[bl[1].last];
+		k = i->op == SW && i->a == 0 ? i->mo : 0;
 		putop(X_PIECE);
 		putnums(k ? pool[k] + 1 : 1, argalways);
 		putop(X_ENTRY);
-		putnums(places + piece, k ? in[bl[1].last].x : 1);
+		putnums(places + piece, k ? i->x : 1);
 		for (n = k ? pool[k] : 0; n > 0; n--) {
 			putop(X_ENTRY);
 			putnums(pool[k + 2 * n - 1], pool[k + 2 * n]);
@@ -187,8 +191,9 @@ void writefunction(char *name)
 		sl[n].fl &= ~NAMED;
 	for (n = 1; n < nin; n++) {
 		rep[n] = 0;
-		if (in[n].op != NOP && in[n].mk == 's')
-			sl[in[n].mb].fl |= NAMED;
+		i = &in[n];
+		if (i->op != NOP && i->mk == 's')
+			sl[i->mb].fl |= NAMED;
 	}
 	for (n = nshared; n < nsl; n++)
 		if (sl[n].fl & NAMED) {
@@ -203,9 +208,10 @@ void writefunction(char *name)
 				putop(X_LABEL);
 				putnum(b);
 			}
-			for (n = bl[b].first; n; n = in[n].next) {
-				if (in[n].line && in[n].op != NOP && in[n].op != PHI)
-					newline((int)in[n].line);
+			for (n = bl[b].first; n; n = i->next) {
+				i = &in[n];
+				if (i->line && i->op != NOP && i->op != PHI)
+					newline((int)i->line);
 				instruction(n);
 			}
 		}
@@ -216,7 +222,7 @@ void writefunction(char *name)
 void optimize(void)
 {
 	static int top;		/* the part of rep[] that the last function used; all of it if it was too large */
-	int n, k;
+	register int n, k;
 
 	if (rep == 0)
 		rep = (u16 *)table(maxin, 2);

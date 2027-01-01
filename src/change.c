@@ -16,7 +16,7 @@ int poolroom(int n)
 /* The places of dropped instructions can have new ones. No list can have their numbers any more. */
 void recycle(void)
 {
-	int n;
+	register int n;
 
 	nfree = 0;
 	for (n = nin - 1; n > 0; n--)
@@ -28,7 +28,7 @@ void recycle(void)
 
 /* ---- Lists of instructions ---- */
 
-void before(int at, int i)
+void before(register int at, register int i)
 {
 	struct blk *b = &bl[in[at].blk];
 
@@ -48,9 +48,9 @@ void append(int b, int i)
 	before(bl[b].last, i);
 }
 
-void after(int at, int i)
+void after(register int at, register int i)
 {
-	struct blk *b = &bl[in[at].blk];
+	register struct blk *b = &bl[in[at].blk];
 
 	in[i].line = in[at].line;
 	in[i].blk = in[at].blk;
@@ -63,9 +63,9 @@ void after(int at, int i)
 	in[at].next = i;
 }
 
-static void unlink_(int i)
+static void unlink_(register int i)
 {
-	struct blk *b = &bl[in[i].blk];
+	register struct blk *b = &bl[in[i].blk];
 
 	if (in[i].prev)
 		in[in[i].prev].next = in[i].next;
@@ -95,9 +95,9 @@ void moveto(int b, int i)
 	append(b, i);
 }
 
-void setsucc(int b, int n, int to)
+void setsucc(int b, int n, register int to)
 {
-	struct ins *i = &in[bl[b].last];
+	register struct ins *i = &in[bl[b].last];
 
 	if (n == 0)
 		i->x = to;

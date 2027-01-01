@@ -142,8 +142,12 @@ The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1
 Strict type-based aliasing from C89 is not assumed, because legacy 2.11BSD code violates it. So a store through a pointer
 can change every global, and a loop with such a store keeps the globals in memory.
 
-`k2` has the least room: its text is 64960 of 65536 bytes with 2.11BSD `cc -O`, which builds the first stage
-**[measured]** (2027-01-01).
+2.11BSD `cc -O` builds the first stage. With it, the text of `k4` is 55616 of 65536 bytes and that of `k2` is 53632 bytes.
+`klto` has the least room for data: 56882 of 65536 bytes **[measured]** (2027-01-01).
+
+`cc` keeps a variable in a register only if the source says `register`, and it calculates the address of `in[n]` at each use.
+So the sources of these passes name the register variables. They use a pointer for an instruction or a block that they access
+more than once.
 
 ## Target core rules
 

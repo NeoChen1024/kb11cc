@@ -15,7 +15,7 @@ int source;
 
 static void fill(void)
 {
-	int n = last - ip;
+	register int n = last - ip;
 
 	if (ended)
 		return;
@@ -42,7 +42,7 @@ int next(void)
 
 int num(void)
 {
-	int c = *ip++;
+	register int c = *ip++;
 
 	if (c < 224)
 		return c - 16;
@@ -54,7 +54,7 @@ int num(void)
 
 char *name_(void)
 {
-	char *s = (char *)ip;
+	register char *s = (char *)ip;
 
 	while (*ip++)
 		;
@@ -88,8 +88,8 @@ void newinput(void)
 
 int nextlabel(u16 *line)
 {
-	u8 *start;
-	int c, l;
+	register u8 *start;
+	register int c, l;
 
 	while ((c = next()) == X_BETWEEN || c == X_LINE)
 		if (c == X_LINE)
@@ -104,7 +104,7 @@ int nextlabel(u16 *line)
 
 char *textline(void)
 {
-	char *s;
+	register char *s;
 
 	next();
 	for (s = (char *)--ip; *ip != '\n'; ip++)
@@ -123,9 +123,9 @@ static char *parts[] = {"na", "an", "na", "an", "nnn", "nnn", "nnn", "nnn", "nnn
 	"s", "c", "s", "sn", "sn", "s", "b", "w", "sn", "n", "s", "nnn", "n", "f", "f", "nf"};
 void (*onname)(), (*onasm)();
 
-void skip(int c)
+void skip(register int c)
 {
-	char *q, *s;
+	register char *q, *s;
 	int k;
 
 	for (q = parts[c < X_PLAIN ? c >> 3 : c - X_PLAIN + X_RET + 1]; *q; q++)

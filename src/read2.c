@@ -33,7 +33,7 @@ static int leaving(int place)	/* a new one of them */
 	return b;
 }
 
-int labelblock(int l)
+int labelblock(register int l)
 {
 	if (l >= (piece ? places : MAXLABEL))
 		giveup();
@@ -50,9 +50,9 @@ int labelblock(int l)
  */
 static int changed;		/* bits for the variables of inreg[] that the piece changes */
 
-static void access_(int b, int op, int t, int kind, int s, int o, int v)
+static void access_(register int b, int op, int t, int kind, int s, int o, int v)
 {
-	int n = newins(op, t);
+	register int n = newins(op, t);
 
 	in[n].mk = kind;
 	in[n].mb = s;
@@ -68,7 +68,8 @@ static void access_(int b, int op, int t, int kind, int s, int o, int v)
 
 static int fromregisters(int to, int start)
 {
-	int b = newblk(), k, v, t, s;
+	register int b = newblk(), k, v;
+	int t, s;
 
 	jumpto(b, to);
 	for (k = 0; k < NREG; k++)
@@ -87,7 +88,7 @@ static int fromregisters(int to, int start)
 
 static void toregisters(void)
 {
-	int b, k, v;
+	register int b, k, v;
 
 	for (b = outs; b; b = bl[b].next)
 		for (k = 0; k < NREG; k++)
@@ -101,7 +102,8 @@ static void toregisters(void)
 /* The optimizer: all labels of the piece to which another one jumps. `first` is the block at its start. */
 static void enterlabels(int first)
 {
-	int l, n = 0, k, any = 0;
+	register int l, k, any = 0;
+	int n = 0;
 
 	for (k = 0; k < NREG; k++)
 		any |= inreg[k] && cur->slots[inreg[k]];
@@ -136,16 +138,16 @@ struct context *newcontext(int nvalues, int nslots, int nlabels)
 
 /* ---- A function ---- */
 
-static u16 *valueof(u16 *v)
+static u16 *valueof(register u16 *v)
 {
 	if (*v)
 		*v = cur->values[*v];
 	return v;
 }
 
-static void slotof(struct ins *i)
+static void slotof(register struct ins *i)
 {
-	int n;
+	register int n;
 
 	if (i->mk != 's')
 		return;
@@ -170,7 +172,7 @@ static void slotof(struct ins *i)
 /* The numbers of the values of a piece start at 1. */
 static void rebase(int n)
 {
-	struct ins *i = &in[n];
+	register struct ins *i = &in[n];
 
 	if (i->d)
 		i->d -= vbase;
@@ -187,9 +189,11 @@ static int callvalue[5], ncalls;	/* the value of each call that is a function in
 
 void readfunction(char *name)
 {
-	int c, n, k, d, b, ended = 0;
+	register int n, b;
+	int c, k, d, ended = 0;
 	unsigned mark;
 	u8 *from;
+	register struct ins *x;
 
 	tables();
 	source = 0;
@@ -249,8 +253,9 @@ void readfunction(char *name)
 			source = cur->body != 0;
 			if (k) {
 				n = newins(LOAD, d);
-				in[n].mk = 's';
-				in[n].mb = k;
+				x = &in[n];
+				x->mk = 's';
+				x->mb = k;
 				addlast(b, n);
 				cur->values[callvalue[--ncalls]] = n;
 			} else
@@ -293,45 +298,46 @@ void readfunction(char *name)
 		if (nin >= maxread)
 			longjmp(start, spent ? 1 : 2);	/* 2: also without the functions in it */
 		n = readins(c);
+		x = &in[n];
 		if (small_ && cur->body == 0)
 			keepitem(from, n, name);
 		if (piece && cur->body == 0) {
 			rebase(n);
-			if (in[n].op == COPY)
-				rebase((int)in[n].a);
-			if (in[n].mk == 'p' && (in[n].op == LOAD || in[n].op == STORE) && in[n].mo < 2 * ARGWORDS && info[ARGINFO + in[n].mo / 2].fl & INREG) {
-				in[n].mk = 's';
-				in[n].mb = ARGINFO + in[n].mo / 2;
-				in[n].mo = 0;
+			if (x->op == COPY)
+				rebase((int)x->a);
+			if (x->mk == 'p' && (x->op == LOAD || x->op == STORE) && x->mo < 2 * ARGWORDS && info[ARGINFO + x->mo / 2].fl & INREG) {
+				x->mk = 's';
+				x->mb = ARGINFO + x->mo / 2;
+				x->mo = 0;
 			}
-			if (in[n].op == STORE && in[n].mk == 's' && info[in[n].mb].fl & INREG)
-				changed |= 1 << (inreg[1] == (int)in[n].mb);
+			if (x->op == STORE && x->mk == 's' && info[x->mb].fl & INREG)
+				changed |= 1 << (inreg[1] == (int)x->mb);
 		}
-		slotof(&in[n]);
-		if (in[n].op == COPY) {
-			k = in[n].a;
+		slotof(x);
+		if (x->op == COPY) {
+			k = x->a;
 			slotof(&in[k]);
 			if (in[k].mk == 'v')
 				valueof(&in[k].mb);
 			addlast(b, k);
 		}
-		d = isvalue(n) ? in[n].d : 0;
+		d = isvalue(n) ? x->d : 0;
 		if (d > nval && cur->body == 0)
 			nval = d;
 		if (d >= MAXVALUE)
 			giveup();
 		if (d > cur->nvalues)
 			cur->nvalues = d;
-		if (in[n].op != COPY)
-			valueof(&in[n].a);
-		valueof(&in[n].b);
-		if (in[n].mk == 'v')
-			valueof(&in[n].mb);
-		if (cur->body && in[n].op == RET) {
-			if (in[n].t != 'v' && cur->result) {
-				in[n].op = STORE;
-				in[n].mk = 's';
-				in[n].mb = cur->result;
+		if (x->op != COPY)
+			valueof(&x->a);
+		valueof(&x->b);
+		if (x->mk == 'v')
+			valueof(&x->mb);
+		if (cur->body && x->op == RET) {
+			if (x->t != 'v' && cur->result) {
+				x->op = STORE;
+				x->mk = 's';
+				x->mb = cur->result;
 				addlast(b, n);
 			}
 			jumpto(b, cur->end);
@@ -339,13 +345,14 @@ void readfunction(char *name)
 			continue;
 		}
 		addlast(b, n);
-		if (cur->body && in[n].mk == 'p')
+		if (cur->body && x->mk == 'p')
 			n = argument(b, n);
 		if (d)
 			cur->values[d] = n;
-		if (in[n].op >= BR)
+		x = &in[n];
+		if (x->op >= BR)
 			ended = 1;
-		if (in[n].op == CALL && ncalls < 5) {
+		if (x->op == CALL && ncalls < 5) {
 			callvalue[ncalls] = d;
 			if (entercall(n))
 				ncalls++;
@@ -368,7 +375,7 @@ void readfunction(char *name)
 }
 
 /* The function name again, if it was too large: `first` without the functions in it, then in pieces, or it stays as it is. */
-void toolarge(char *name, int first)
+void toolarge(register char *name, int first)
 {
 	refuse(0);
 	if (first) {

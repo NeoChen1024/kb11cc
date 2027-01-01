@@ -16,7 +16,7 @@ void fatal(char *s)
 
 char *table(int n, int size)
 {
-	char *q = malloc((unsigned)n * size);
+	register char *q = malloc((unsigned)n * size);
 
 	if (q == 0)
 		fatal("no memory");
@@ -33,10 +33,10 @@ struct chunk {
 #define HEAD 16
 static struct chunk *chunks;
 
-char *alloc(int n)
+char *alloc(register int n)
 {
-	struct chunk *k = chunks;
-	char *q;
+	register struct chunk *k = chunks;
+	register char *q;
 	int want;
 
 	n = (n + ALIGN - 1) & ~(ALIGN - 1);
@@ -59,7 +59,7 @@ char *alloc(int n)
 /* The oldest chunk stays: a pass that works on one line at a time then needs no more calls of malloc(). */
 void release(void)
 {
-	struct chunk *k;
+	register struct chunk *k;
 
 	while ((k = chunks) != 0 && k->next) {
 		chunks = k->next;

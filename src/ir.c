@@ -49,8 +49,8 @@ static char *area;
 
 char *work_(int n, int size)
 {
-	unsigned need = ((unsigned)n * size + 7) & ~7;
-	char *q;
+	register unsigned need = ((unsigned)n * size + 7) & ~7;
+	register char *q;
 
 	if (area == 0)
 		area = table((int)worksize, 1);
@@ -63,7 +63,7 @@ char *work_(int n, int size)
 
 char *zeros(int n, int size)
 {
-	char *q = work_(n, size);
+	register char *q = work_(n, size);
 
 	memset(q, 0, n * size);
 	return q;
@@ -79,7 +79,7 @@ void workfree(unsigned mark)	/* all that is newer than the mark */
 	worked = mark;
 }
 
-void options(int argc, char **argv)
+void options(register int argc, register char **argv)
 {
 	for (; argc > 1; argc--)
 		if (strcmp(argv[argc - 1], "-big") == 0)
@@ -145,7 +145,7 @@ void tables(void)
 /* A new instruction that is in no block. */
 int newins(int op, int t)
 {
-	int n = nfree;
+	register int n = nfree;
 
 	if (n)
 		nfree = in[n].next;
@@ -199,7 +199,7 @@ int newdcon(void)
 	return ndcon++;
 }
 
-int poolget(int n)
+int poolget(register int n)
 {
 	if (npool + n > MAXPOOL)
 		giveup();
@@ -207,10 +207,10 @@ int poolget(int n)
 	return npool - n;
 }
 
-int sym(char *s, int n)
+int sym(char *s, register int n)
 {
-	int i;
-	char *r;
+	register int i;
+	register char *r;
 
 	for (i = 1; i < nsyms; i++)
 		if (strncmp(syms[i], s, n) == 0 && syms[i][n] == 0)
@@ -223,14 +223,14 @@ int sym(char *s, int n)
 	return nsyms++;
 }
 
-int bytes(int t)
+int bytes(register int t)
 {
 	return t == 'b' || t == 'u' ? 1 : t == 'w' ? 2 : t == 'l' || t == 'f' ? 4 : 8;
 }
 
 int isvalue(int n)
 {
-	struct ins *i = &in[n];
+	register struct ins *i = &in[n];
 
 	switch (i->op) {
 	case NOP: case STORE: case COPY: case CLEAR: case PUSH: case PUSHM: case BR: case JP: case SW: case RET: case RETM: case JX:
@@ -270,14 +270,14 @@ void addlast(int b, int i)	/* at the end */
 
 int nsucc(int b)
 {
-	struct ins *i = &in[bl[b].last];
+	register struct ins *i = &in[bl[b].last];
 
 	return i->op == JP ? 1 : i->op == BR ? 2 : i->op == SW ? pool[i->mo] + 1 : 0;
 }
 
 int succ(int b, int n)
 {
-	struct ins *i = &in[bl[b].last];
+	register struct ins *i = &in[bl[b].last];
 
 	return n == 0 ? i->x : i->op == BR ? i->mo : pool[i->mo + 2 * n];
 }
@@ -285,7 +285,9 @@ int succ(int b, int n)
 /* The order, and the lists of predecessors. Block 1 is the first one of the function. */
 void findorder(void)
 {
-	int n = 0, b, s, i, k, m, post = nbl;
+	register int n = 0, b, i;
+	int s, k, m, post = nbl;
+	struct blk *p;
 
 	for (b = 0; b < nbl; b++)
 		bl[b].order = bl[b].npred = 0;
@@ -297,8 +299,9 @@ void findorder(void)
 		b = stack[n - 1];
 		if ((int)at[n - 1] < nsucc(b)) {
 			s = succ(b, (int)at[n - 1]++);
-			if (bl[s].order == 0) {
-				bl[s].order = 1;
+			p = &bl[s];
+			if (p->order == 0) {
+				p->order = 1;
 				stack[n] = s;
 				at[n++] = 0;
 			}
@@ -322,15 +325,17 @@ void findorder(void)
 					;
 				if (m < n)
 					continue;
+				p = &bl[s];
 				if (k)
-					preds[bl[s].pred + bl[s].npred] = b;
-				bl[s].npred++;
+					preds[p->pred + p->npred] = b;
+				p->npred++;
 			}
 			if (k == 0 && i == nrpo)
 				for (post = 0, n = 1; n <= nrpo; n++) {
-					bl[rpo[n]].pred = post;
-					post += bl[rpo[n]].npred;
-					bl[rpo[n]].npred = 0;
+					p = &bl[rpo[n]];
+					p->pred = post;
+					post += p->npred;
+					p->npred = 0;
 					if (post > MAXPRED)
 						giveup();
 				}

@@ -4,9 +4,9 @@
 /* ---- PHI ---- */
 
 /* The arguments of a PHI are pairs in pool: a block and a value. x is their place, mo their number. */
-int newphi(int b, int t, int n)
+int newphi(register int b, int t, int n)
 {
-	int i = newins(PHI, t);
+	register int i = newins(PHI, t);
 
 	in[i].x = poolget(2 * n);
 	in[i].mo = 0;
@@ -16,7 +16,7 @@ int newphi(int b, int t, int n)
 	return i;
 }
 
-void phiarg(int i, int from, int v)
+void phiarg(register int i, int from, int v)
 {
 	pool[in[i].x + 2 * in[i].mo] = from;
 	pool[in[i].x + 2 * in[i].mo + 1] = v;
@@ -28,7 +28,7 @@ void phiarg(int i, int from, int v)
 /* rep[v] is the value that replaces v, or 0. */
 u16 *rep;
 
-int find(int v)
+int find(register int v)
 {
 	while (rep[v])
 		v = rep[v];
@@ -38,8 +38,8 @@ int find(int v)
 /* All operands get their final values. */
 void replace(void)
 {
-	int n, k;
-	struct ins *i;
+	register int n, k;
+	register struct ins *i;
 
 	for (n = 1; n < nin; n++) {
 		i = &in[n];
@@ -77,9 +77,11 @@ static u16 arglist[ARGS / 2], argend[ARGS / 2];
 
 static void lists(void)
 {
-	int i, k;
-	u16 *start, *end;
-	struct ins *x;
+	register int k;
+	int i;
+	register u16 *start;
+	u16 *end;
+	register struct ins *x;
 
 	list = (u16 *)work_(nin, 2);
 	slotlist = (u16 *)zeros(2 * nsl, 2);
@@ -109,7 +111,7 @@ static void lists(void)
 
 static int undefined(int t)
 {
-	int i = newins(UNDEF, t);
+	register int i = newins(UNDEF, t);
 
 	before((int)bl[1].first, i);
 	return i;
@@ -121,9 +123,9 @@ static int memory(int t)		/* the class of a value for a type in the memory */
 }
 
 /* The access k of a variable of the type t that has the value v goes away. The result is the value after it. */
-static int accessed(int k, int t, int v)
+static int accessed(int k, register int t, register int v)
 {
-	struct ins *x = &in[k];
+	register struct ins *x = &in[k];
 
 	if (x->op == STORE && x->k == 0 && (t == 'b' || t == 'u' || t == 'f')) {
 		/* the store of a small type is a conversion */
@@ -148,7 +150,8 @@ static int accessed(int k, int t, int v)
 /* If each block writes the variable before it reads it, no block needs a value of another one. */
 static int local(int start, int t)
 {
-	int k, b = 0, v = 0, next;
+	register int k, b = 0, v = 0;
+	int next;
 
 	for (k = start; k; k = list[k])
 		if ((int)in[k].blk != b) {
@@ -171,7 +174,8 @@ static int local(int start, int t)
 /* flag[]: the blocks at whose start a variable is alive. work[] is a stack of blocks. */
 static void livestarts(int start)
 {
-	int i, k, b, q, n = 0;
+	register int k, b, n = 0;
+	int i, q;
 
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
@@ -202,7 +206,8 @@ static void livestarts(int start)
 /* flag[]: a PHI at each join behind a definition. The result is their number; args gets the places that they need. */
 static int joins(int *args)
 {
-	int i, k, b, q, n = 0, w, phis = 0;
+	register int i, b, n = 0;
+	int k, q, w, phis = 0;
 
 	*args = 0;
 	for (i = 1; i <= nrpo; i++)
@@ -233,7 +238,9 @@ join:
 /* The variable s (> 0), or the argument at the distance -s - 1. */
 static void promote(int s, int t)
 {
-	int i, k, b, q, v, w, c = memory(t), first = 0, phis = 0, args = 0, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
+	register int i, b, start = s > 0 ? slotlist[s] : arglist[(-s - 1) / 2];
+	int k, q, v, w, c = memory(t), first = 0, phis = 0, args = 0;
+	struct blk *p;
 
 	if (local(start, t))
 		return;		/* a piece: the same is true in the others */
@@ -261,12 +268,13 @@ static void promote(int s, int t)
 	}
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
+		p = &bl[b];
 		if (flag[b] & JOIN)
-			for (k = 0; k < (int)bl[b].npred; k++) {
-				q = preds[bl[b].pred + k];
+			for (k = 0; k < (int)p->npred; k++) {
+				q = preds[p->pred + k];
 				if (now[q] == 0)
 					now[q] = undefined(c);
-				phiarg((int)bl[b].first, q, (int)now[q]);
+				phiarg((int)p->first, q, (int)now[q]);
 			}
 	}
 }
@@ -274,9 +282,9 @@ static void promote(int s, int t)
 /* The first distance of the arguments that a pointer can reach, or that a structure has. */
 static int reach;
 
-static void look(struct ins *i, int only)
+static void look(register struct ins *i, int only)
 {
-	int t = i->t;
+	register int t = i->t;
 
 	if (i->mk == 's') {
 		if (only || i->mo || t != sl[i->mb].t || (i->fl & VOLATILE))
@@ -289,7 +297,8 @@ static void look(struct ins *i, int only)
 static void arguments(void)
 {
 	static char types[ARGS + 8], sizes[ARGS + 8];	/* of the accesses at each byte; the type is 1 if there are different ones */
-	int n, off, t, k, size;
+	register int n, off, k;
+	int t, size;
 
 	memset(types, 0, sizeof(types));
 	memset(sizes, 0, sizeof(sizes));
@@ -319,8 +328,8 @@ static void arguments(void)
 
 void incoming(void)
 {
-	int n;
-	unsigned mark = workmark();
+	register int n;
+	register unsigned mark = workmark();
 
 	if (flag == 0)
 		flag = (u8 *)table(maxbl, 1);
@@ -338,20 +347,23 @@ void promoteall(void)
 {
 	int n;
 	unsigned mark = workmark();
+	struct ins *i;
+	struct slot *s;
 
 	if (flag == 0)
 		flag = (u8 *)table(maxbl, 1);
 	reach = 32767;
 	for (n = 1; n < nin; n++) {
-		if (in[n].op == CALL && (strcmp(syms[in[n].ms], "setjmp") == 0 || strcmp(syms[in[n].ms], "_setjmp") == 0))
+		i = &in[n];
+		if (i->op == CALL && (strcmp(syms[i->ms], "setjmp") == 0 || strcmp(syms[i->ms], "_setjmp") == 0))
 			return;		/* longjmp does not know what is in the registers */
-		if (in[n].mk)
-			look(&in[n], in[n].op != LOAD && in[n].op != STORE);
+		if (i->mk)
+			look(i, i->op != LOAD && i->op != STORE);
 	}
 	lists();
 	for (n = 1; n < nsl; n++)
-		if (slotlist[n] && sl[n].size && sl[n].t != 'm' && !(sl[n].fl & MEMORY))
-			promote(n, (int)sl[n].t);
+		if (slotlist[n] && (s = &sl[n])->size && s->t != 'm' && !(s->fl & MEMORY))
+			promote(n, (int)s->t);
 	if (!piece)
 		arguments();	/* they are in the memory at the start of each piece */
 	workfree(mark);
@@ -412,7 +424,8 @@ static void copies(int b, int at, int s)	/* for the way from b to s, at the end 
 
 void leavessa(void)
 {
-	int i, b, n, s, k, m, j;
+	register int i, b, m;
+	int n, s, k, j;
 
 	for (i = 1; i < nin; i++)
 		in[i].d = i;

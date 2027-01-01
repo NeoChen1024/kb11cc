@@ -8,9 +8,9 @@ extern jmp_buf start;		/* ir.c */
 
 int items, argalways;
 
-static void readaddr(struct ins *i)
+static void readaddr(register struct ins *i)
 {
-	int c = *ip++, n;
+	register int c = *ip++, n;
 	char *s;
 
 	i->mk = "spgv"[c & 3];
@@ -35,7 +35,7 @@ static void readaddr(struct ins *i)
 /* Block 1 gets the switch for `count` entries. The result is the place of the first one in pool[]. */
 int dispatch(int count, int first)
 {
-	int n = newins(SW, 0);
+	register int n = newins(SW, 0);
 
 	in[n].mo = poolget(2 * count + 1);
 	in[n].x = first;
@@ -46,17 +46,18 @@ int dispatch(int count, int first)
 
 void jumpto(int b, int to)
 {
-	int n = newins(JP, 0);
+	register int n = newins(JP, 0);
 
 	in[n].x = to;
 	addlast(b, n);
 }
 
 /* The instruction with this code. The result is its number. */
-int readins(int c)
+int readins(register int c)
 {
-	int n = newins(NOP, 0), k, j, t;
-	struct ins *i = &in[n];
+	register int t;
+	int n = newins(NOP, 0), k, j;
+	register struct ins *i = &in[n];
 	char *s;
 
 	if (c < X_PLAIN) {
@@ -195,7 +196,7 @@ int readins(int c)
 /* A length of 0 is the complete variable: its slot can come later than the item. */
 void lengths(void)
 {
-	int n;
+	register int n;
 
 	for (n = 1; n < nin; n++)
 		if (in[n].op == CLEAR && in[n].x == 0)
@@ -206,7 +207,7 @@ void lengths(void)
 
 static void copyitem(int c)
 {
-	u8 *from = ip - 1;
+	register u8 *from = ip - 1;
 
 	skip(c);
 	while (from < ip)
@@ -215,7 +216,7 @@ static void copyitem(int c)
 
 void copyfunction(void)
 {
-	int c;
+	register int c;
 
 	do {
 		c = next();

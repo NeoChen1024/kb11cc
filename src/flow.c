@@ -7,18 +7,24 @@
  */
 void dominators(void)
 {
-	int i, k, b, q, d, more = 1, n;
+	register int i;
+	int k, q, d, more = 1, n;
+	register struct blk *p, *o;
 
-	for (i = 1; i <= nrpo; i++)
-		bl[rpo[i]].idom = 0;
+	for (i = 1; i <= nrpo; i++) {
+		p = &bl[rpo[i]];
+		p->idom = 0;
+		p->out = 1;
+		p->depth = 1;	/* for now: the next free place below this block */
+	}
 	bl[1].idom = 1;
 	while (more) {
 		more = 0;
 		for (i = 2; i <= nrpo; i++) {
-			b = rpo[i];
+			p = &bl[rpo[i]];
 			d = 0;
-			for (k = 0; k < (int)bl[b].npred; k++) {
-				q = preds[bl[b].pred + k];
+			for (k = 0; k < (int)p->npred; k++) {
+				q = preds[p->pred + k];
 				if (bl[q].idom == 0)
 					continue;
 				if (d == 0) {
@@ -26,37 +32,36 @@ void dominators(void)
 					continue;
 				}
 				while (q != d) {
-					while (bl[q].order > bl[d].order)
-						q = bl[q].idom;
-					while (bl[d].order > bl[q].order)
-						d = bl[d].idom;
+					n = bl[d].order;
+					while ((int)(o = &bl[q])->order > n)
+						q = o->idom;
+					n = o->order;
+					while ((int)(o = &bl[d])->order > n)
+						d = o->idom;
 				}
 			}
-			if ((int)bl[b].idom != d) {
-				bl[b].idom = d;
+			if ((int)p->idom != d) {
+				p->idom = d;
 				more = 1;
 			}
 		}
 	}
 	/* out gets the number of blocks below each one; then in is the place in the walk */
-	for (i = 1; i <= nrpo; i++)
-		bl[rpo[i]].out = 1;
-	for (i = nrpo; i > 1; i--)
-		bl[bl[rpo[i]].idom].out += bl[rpo[i]].out;
+	for (i = nrpo; i > 1; i--) {
+		p = &bl[rpo[i]];
+		bl[p->idom].out += p->out;
+	}
 	bl[1].in = 1;
-	for (i = 1; i <= nrpo; i++)
-		bl[rpo[i]].depth = 1;	/* for now: the next free place below this block */
 	for (i = 2; i <= nrpo; i++) {
-		b = rpo[i];
-		d = bl[b].idom;
-		n = bl[d].in + bl[d].depth;
-		bl[d].depth += bl[b].out;
-		bl[b].in = n;
+		p = &bl[rpo[i]];
+		o = &bl[p->idom];
+		p->in = o->in + o->depth;
+		o->depth += p->out;
 	}
 	for (i = 1; i <= nrpo; i++) {
-		b = rpo[i];
-		bl[b].out += bl[b].in - 1;
-		bl[b].depth = 0;
+		p = &bl[rpo[i]];
+		p->out += p->in - 1;
+		p->depth = 0;
 	}
 }
 
@@ -68,7 +73,8 @@ int dominates(int a, int b)
 /* If a loop starts at the block h: at[b] is 1 for each block b of it, and 0 for the others. */
 int loopbody(int h)
 {
-	int k, b, q, n = 0;
+	register int k, q, n = 0;
+	int b;
 
 	for (k = 0; k < (int)bl[h].npred; k++) {
 		q = preds[bl[h].pred + k];
@@ -108,7 +114,7 @@ int loopbody(int h)
 /* bl[].depth: the number of loops around each block. */
 void loopdepth(void)
 {
-	int i, k;
+	register int i, k;
 
 	for (i = 1; i <= nrpo; i++)
 		bl[rpo[i]].depth = 0;
@@ -122,13 +128,13 @@ void loopdepth(void)
 
 int argtaken;			/* a pointer can have the address of an argument */
 
-int length(struct ins *i)
+int length(register struct ins *i)
 {
 	return i->op == COPY || i->op == CLEAR ? (u16)i->x : (u16)bytes((int)i->t);
 }
 
 /* If a store, copy or clear can change the memory of the load j, or both can be the same place. */
-int mayalias(struct ins *i, struct ins *j)
+int mayalias(register struct ins *i, register struct ins *j)
 {
 	int hidden;
 
@@ -141,7 +147,7 @@ int mayalias(struct ins *i, struct ins *j)
 	if (i->mk == 'v' && j->mk == 'v')
 		return 1;
 	if (j->mk == 'v') {
-		struct ins *k = i;
+		register struct ins *k = i;
 
 		i = j;
 		j = k;

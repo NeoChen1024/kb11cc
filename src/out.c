@@ -9,7 +9,7 @@ static char buffer[SIZE], *op = buffer;
 
 void flushout(void)
 {
-	int n = op - buffer;
+	register int n = op - buffer;
 
 	op = buffer;
 	if (write(1, buffer, n) != n)
@@ -28,7 +28,7 @@ int linestart(void)		/* nothing is behind the last end of a line */
 	return op == buffer || op[-1] == '\n';
 }
 
-void puttext(char *s)
+void puttext(register char *s)
 {
 	while (*s)
 		putop(*s++);

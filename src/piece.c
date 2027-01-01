@@ -19,10 +19,12 @@ static int weight;			/* of an access here */
 static int jumps_;			/* the function calls setjmp */
 
 /* The address in the item, for an access with the type t: 0 for one that is not a load or a store, and 1 for the address itself. */
-static void access_(int t)
+static void access_(register int t)
 {
-	struct slotinfo *i;
-	int c = *ip++, n = 0, off, arg = (c & 3) == X_P, k;
+	register struct slotinfo *i;
+	int c = *ip++;
+	register int n = 0;
+	int off, arg = (c & 3) == X_P, k;
 
 	if ((c & 3) == X_G)
 		name_();
@@ -156,7 +158,8 @@ static int numberof(int n)		/* the piece of an item */
 /* The second walk: the labels to which another piece jumps. */
 static void findentries(void)
 {
-	int n = 0, k = 1, l, c;
+	register int k = 1, l, c;
+	int n = 0;
 
 	for (;;) {
 		c = next();
@@ -194,8 +197,8 @@ static void write_(void)
 /* The variables with the most accesses of those that go from one piece to another one get registers. */
 static void chooseregisters(void)
 {
-	int n, k;
-	struct slotinfo *i;
+	register int n, k;
+	register struct slotinfo *i;
 
 	if (jumps_ || inmemory)
 		return;

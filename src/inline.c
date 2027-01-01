@@ -4,13 +4,17 @@
 /* The constant that the block b leaves in the slot s: 1 if it is known. */
 static int leaves(int b, int s, int *c)
 {
-	int n;
+	register int n;
+	register struct ins *i, *x;
 
-	for (n = bl[b].last; n; n = in[n].prev)
-		if (in[n].op == STORE && in[n].mk == 's' && (int)in[n].mb == s) {
-			*c = in[in[n].a].mo;
-			return in[in[n].a].op == CW && in[n].t == sl[s].t && in[n].mo == 0;
+	for (n = bl[b].last; n; n = i->prev) {
+		i = &in[n];
+		if (i->op == STORE && i->mk == 's' && (int)i->mb == s) {
+			x = &in[i->a];
+			*c = x->mo;
+			return x->op == CW && i->t == sl[s].t && i->mo == 0;
 		}
+	}
 	return 0;
 }
 
@@ -33,33 +37,36 @@ static int decided(int k, int a, int c)		/* the result of a comparison, or -1 */
  */
 static void copyblock(int b, int q, int to)
 {
-	int n, k, m, new_ = newblk();
+	register int n;
+	int k, m, new_ = newblk();
+	register struct ins *i;
+	register struct blk *p = &bl[new_];
+	u16 *o;
 
-	bl[new_].next = bl[q].next;
+	p->next = bl[q].next;
 	bl[q].next = new_;
 	for (n = bl[b].first; n; n = in[n].next) {
-		if (n == (int)bl[b].last) {
-			k = newins(JP, 0);
-			in[k].x = to;
-		} else {
-			k = newins(NOP, 0);
-			memcpy((char *)&in[k], (char *)&in[n], sizeof(struct ins));
+		k = newins(JP, 0);
+		i = &in[k];
+		if (n == (int)bl[b].last)
+			i->x = to;
+		else {
+			*i = in[n];
 			rep[n] = k;
 			for (m = 0; m < 3; m++) {
-				u16 *o = m == 0 ? &in[k].a : m == 1 ? &in[k].b : &in[k].mb;
-
-				if (*o && (m < 2 || in[k].mk == 'v') && in[*o].blk == (u16)b)
+				o = m == 0 ? &i->a : m == 1 ? &i->b : &i->mb;
+				if (*o && (m < 2 || i->mk == 'v') && in[*o].blk == (u16)b)
 					*o = rep[*o];
 			}
 		}
-		in[k].blk = new_;
-		in[k].prev = bl[new_].last;
-		in[k].next = 0;
-		if (bl[new_].last)
-			in[bl[new_].last].next = k;
+		i->blk = new_;
+		i->prev = p->last;
+		i->next = 0;
+		if (p->last)
+			in[p->last].next = k;
 		else
-			bl[new_].first = k;
-		bl[new_].last = k;
+			p->first = k;
+		p->last = k;
 	}
 	setsucc(q, 0, new_);
 }
@@ -67,11 +74,13 @@ static void copyblock(int b, int q, int to)
 void threads(void)
 {
 	int b, q, n, k, s, c, size, old = nbl, made = 0;
-	struct ins *i, *x;
+	register struct ins *i, *x, *u;
 
-	for (n = 1; n < nin; n++)
-		if (in[n].op != LOAD && in[n].op != STORE && in[n].mk == 's' || in[n].fl & VOLATILE && in[n].mk == 's')
-			sl[in[n].mb].fl |= MEMORY;
+	for (n = 1; n < nin; n++) {
+		u = &in[n];
+		if (u->mk == 's' && (u->op != LOAD && u->op != STORE || u->fl & VOLATILE))
+			sl[u->mb].fl |= MEMORY;
+	}
 	for (b = 2; b < old; b++) {
 		i = &in[bl[b].last];
 		if (i->op != BR || i->t != 'w' || in[i->b].op != CW || i->k > GE)
@@ -83,30 +92,37 @@ void threads(void)
 			continue;
 		s = x->mb;
 		size = 0;
-		for (n = bl[b].first; n; n = in[n].next) {
+		for (n = bl[b].first; n; n = u->next) {
+			u = &in[n];
 			size++;
-			if (in[n].op == STORE && in[n].mk == 's' && (int)in[n].mb == s || in[n].op == PUSH || in[n].op == PUSHM ||
-			    in[n].op == CALL && syms[in[n].ms][0] == '"')
+			if (u->op == STORE && u->mk == 's' && (int)u->mb == s || u->op == PUSH || u->op == PUSHM ||
+			    u->op == CALL && syms[u->ms][0] == '"')
 				size = 100;
 		}
 		if (size > 14)
 			continue;
 		/* its values must have no use in another block */
-		for (n = 1; n < nin; n++)
-			if (in[n].op != NOP && in[n].blk != (u16)b && (in[n].a && in[in[n].a].blk == (u16)b || in[n].b && in[in[n].b].blk == (u16)b ||
-			    in[n].mk == 'v' && in[in[n].mb].blk == (u16)b))
+		for (n = 1; n < nin; n++) {
+			u = &in[n];
+			if (u->op != NOP && u->blk != (u16)b && (u->a && in[u->a].blk == (u16)b || u->b && in[u->b].blk == (u16)b ||
+			    u->mk == 'v' && in[u->mb].blk == (u16)b))
 				break;
+		}
 		if (n < nin)
 			continue;
 		for (q = 1; q < old; q++) {
-			if (q == b || bl[q].last == 0 || in[bl[q].last].op != JP || in[bl[q].last].x != b || !leaves(q, s, &c))
+			if (q == b || bl[q].last == 0)
 				continue;
-			if (in[in[bl[b].last].a].op == CV)
-				c = in[in[bl[b].last].a].k == BW ? (c & 0377 ^ 0200) - 0200 : c & 0377;
-			k = decided((int)in[bl[b].last].k, c, in[in[bl[b].last].b].mo);
+			u = &in[bl[q].last];
+			if (u->op != JP || u->x != b || !leaves(q, s, &c))
+				continue;
+			x = &in[i->a];
+			if (x->op == CV)
+				c = x->k == BW ? (c & 0377 ^ 0200) - 0200 : c & 0377;
+			k = decided((int)i->k, c, in[i->b].mo);
 			if (k < 0 || !room(size + 100) || nbl + 40 >= maxbl || made++ > 20)
 				continue;
-			copyblock(b, q, k ? in[bl[b].last].x : in[bl[b].last].mo);
+			copyblock(b, q, k ? i->x : i->mo);
 		}
 	}
 	for (n = nshared; n < nsl; n++)

@@ -3,16 +3,16 @@
 
 u8 *uses;
 
-static void use(int v)
+static void use(register int v)
 {
 	if (v && uses[v] < 255)
 		uses[v]++;
 }
 
 /* Which slots and arguments a pointer can reach; uses[] has the number of uses of each LA. */
-static void taken(u8 *uses)
+static void taken(register u8 *uses)
 {
-	int n;
+	register int n;
 
 	argtaken = argalways;
 	for (n = 1; n < nsl; n++)
@@ -36,8 +36,8 @@ static void taken(u8 *uses)
 
 void countuses(void)
 {
-	int n, k;
-	struct ins *i;
+	register int n, k;
+	register struct ins *i;
 
 	memset((char *)uses, 0, nin);
 	for (n = 1; n < nin; n++) {
@@ -62,12 +62,12 @@ static u16 *heads, *chain;
 
 int pure(int n)
 {
-	int op = in[n].op;
+	register int op = in[n].op;
 
 	return op >= CW && op <= LA || op >= ADD && op <= CV || op == WMUL || op == HSB;
 }
 
-static int equal(struct ins *i, struct ins *j)
+static int equal(register struct ins *i, register struct ins *j)
 {
 	return i->op == j->op && i->t == j->t && i->k == j->k && i->a == j->a && i->b == j->b && i->mk == j->mk && i->mb == j->mb &&
 	    i->ms == j->ms && i->mo == j->mo && i->x == j->x;
@@ -90,7 +90,7 @@ static int common(int n)	/* the older value that is the same, or 0 */
 
 /* ---- Memory ---- */
 
-int callchanges(struct ins *j)
+int callchanges(register struct ins *j)
 {
 	return j->mk == 's' ? (sl[j->mb].fl & TAKEN) != 0 : j->mk == 'p' ? argtaken : 1;
 }
@@ -111,7 +111,7 @@ static void changes(struct ins *i)	/* the known values that a store, copy, clear
 
 static void remember(int n)
 {
-	int k;
+	register int k;
 
 	if (nknown == KNOWN) {
 		for (k = 1; k < KNOWN; k++)
@@ -124,8 +124,9 @@ static void remember(int n)
 /* The value of a load that is known, or 0. */
 static int loaded(int n)
 {
-	struct ins *i = &in[n], *j;
-	int k, v;
+	register struct ins *i = &in[n], *j;
+	register int k;
+	int v;
 
 	for (k = nknown - 1; k >= 0; k--) {
 		j = &in[known[k]];
@@ -153,8 +154,9 @@ static int loaded(int n)
 
 static int round_(void)
 {
-	int i, b, n, next, v, changed = 0, last = 0;
-	struct ins *x;
+	register int n, v;
+	int i, b, next, changed = 0, last = 0;
+	register struct ins *x;
 
 	countuses();
 	memset((char *)heads, 0, HASH * 2);
@@ -206,7 +208,7 @@ static int round_(void)
 
 static int nkeep;		/* the instructions that wait in chain[] */
 
-static void keep(int n)
+static void keep(register int n)
 {
 	if (n && !(in[n].fl & KEEP)) {
 		in[n].fl |= KEEP;
@@ -216,8 +218,8 @@ static void keep(int n)
 
 static void keepall(void)
 {
-	struct ins *i;
-	int k;
+	register struct ins *i;
+	register int k;
 
 	while (nkeep) {
 		i = &in[chain[--nkeep]];
@@ -233,7 +235,7 @@ static void keepall(void)
 
 static void dead(void)
 {
-	int n, i, next;
+	register int n, i, next;
 
 	for (i = 1; i <= nrpo; i++)
 		for (n = bl[rpo[i]].first; n; n = in[n].next)
@@ -258,8 +260,8 @@ static void dead(void)
 /* The arguments of the PHIs of the block s from the block `from` come from `to` now, or go away. */
 void phiway(int s, int from, int to)
 {
-	int n, k;
-	struct ins *i;
+	register int n, k;
+	register struct ins *i;
 
 	for (n = bl[s].first; n && in[n].op == PHI; n = in[n].next) {
 		i = &in[n];
@@ -284,7 +286,11 @@ static int empty(int b)		/* only a jump */
 
 static void flow(void)
 {
-	int i, k, b, s, n, q, j, joined = 0;
+	register int k, b;
+	int i, s, n, q, j, joined = 0;
+	register struct blk *r;
+	struct blk *p;
+	struct ins *x;
 
 	jumps = 0;
 	for (i = 1; i <= nrpo; i++) {
@@ -292,48 +298,53 @@ static void flow(void)
 		for (k = 0; k < nsucc(b); k++)
 			for (n = 0; n < 20 && empty(s = succ(b, k)) && in[bl[in[bl[s].last].x].first].op != PHI; n++)
 				setsucc(b, k, in[bl[s].last].x);
-		if (in[bl[b].last].op == BR && in[bl[b].last].x == in[bl[b].last].mo)
-			tojump((int)bl[b].last, in[bl[b].last].x);
+		x = &in[bl[b].last];
+		if (x->op == BR && x->x == x->mo)
+			tojump((int)bl[b].last, x->x);
 	}
 	findorder();
 	/* arguments from blocks that are not there any more */
 	for (i = 1; i <= nrpo; i++) {
 		b = rpo[i];
-		for (n = bl[b].first; n && in[n].op == PHI; n = in[n].next)
-			for (k = in[n].mo - 1; k >= 0; k--) {
-				q = pool[in[n].x + 2 * k];
-				for (j = 0; j < (int)bl[b].npred; j++)
-					if ((int)preds[bl[b].pred + j] == q)
+		p = &bl[b];
+		for (n = p->first; n && (x = &in[n])->op == PHI; n = x->next)
+			for (k = x->mo - 1; k >= 0; k--) {
+				q = pool[x->x + 2 * k];
+				for (j = 0; j < (int)p->npred; j++)
+					if ((int)preds[p->pred + j] == q)
 						break;
-				if (j == (int)bl[b].npred) {
+				if (j == (int)p->npred) {
 					phiway(b, q, 0);
-					k = in[n].mo;
+					k = x->mo;
 				}
 			}
 	}
 	/* a block with one way in, from a block with one way out, is a part of it */
 	for (i = 2; i <= nrpo; i++) {
 		s = rpo[i];
-		b = preds[bl[s].pred];
-		if (bl[s].npred != 1 || nsucc(b) != 1 || b == s || in[bl[s].first].op == PHI)
+		r = &bl[s];
+		b = preds[r->pred];
+		p = &bl[b];
+		if (r->npred != 1 || nsucc(b) != 1 || b == s || in[r->first].op == PHI)
 			continue;
 		joined = 1;
-		drop((int)bl[b].last);
-		for (n = bl[s].first; n; n = in[n].next)
+		drop((int)p->last);
+		for (n = r->first; n; n = in[n].next)
 			in[n].blk = b;
-		if (bl[b].last) {
-			in[bl[b].last].next = bl[s].first;
-			in[bl[s].first].prev = bl[b].last;
+		if (p->last) {
+			in[p->last].next = r->first;
+			in[r->first].prev = p->last;
 		} else
-			bl[b].first = bl[s].first;
-		bl[b].last = bl[s].last;
-		bl[s].first = bl[s].last = 0;
+			p->first = r->first;
+		p->last = r->last;
+		r->first = r->last = 0;
 		for (k = 0; k < nsucc(b); k++) {
 			q = succ(b, k);
 			phiway(q, s, b);
-			for (j = 0; j < (int)bl[q].npred; j++)
-				if ((int)preds[bl[q].pred + j] == s)
-					preds[bl[q].pred + j] = b;
+			r = &bl[q];
+			for (j = 0; j < (int)r->npred; j++)
+				if ((int)preds[r->pred + j] == s)
+					preds[r->pred + j] = b;
 		}
 	}
 	if (joined)
@@ -343,7 +354,7 @@ static void flow(void)
 
 void improve(void)
 {
-	int k;
+	register int k;
 
 	if (uses == 0) {
 		uses = (u8 *)table(maxin, 1);

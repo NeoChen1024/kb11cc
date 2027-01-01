@@ -20,7 +20,7 @@ static int log2_(int c)		/* or -1 */
 	return n;
 }
 
-static i32 longof(struct ins *i)
+static i32 longof(register struct ins *i)
 {
 	return (i32)((u32)(u16)i->x << 16 | (u16)i->mo);
 }
@@ -36,7 +36,7 @@ static void tow(int n, int c)	/* the instruction becomes a constant */
 	i->x = 0;
 }
 
-static void tol(int n, i32 c)
+static void tol(register int n, i32 c)
 {
 	tow(n, (int)(i16)c);
 	in[n].op = CL;
@@ -45,7 +45,7 @@ static void tol(int n, i32 c)
 
 static int newbefore(int n, int op, int t, int a, int b)
 {
-	int k = newins(op, t);
+	register int k = newins(op, t);
 
 	in[k].a = a;
 	in[k].b = b;
@@ -55,7 +55,7 @@ static int newbefore(int n, int op, int t, int a, int b)
 
 static int constbefore(int n, int c)
 {
-	int k = newbefore(n, CW, 0, 0, 0);
+	register int k = newbefore(n, CW, 0, 0, 0);
 
 	in[k].mo = c;
 	return k;
@@ -136,11 +136,12 @@ static u32 below(u32 m)		/* all bits up to the highest one of m */
 }
 
 /* The bits of the value v that can be 1. */
-static u32 ones(int v, int deep)
+static u32 ones(int v, register int deep)
 {
-	struct ins *i = &in[v];
+	register struct ins *i = &in[v];
 	u32 all = isvalue(v) == 'l' ? (u32)0xffffffffL : (u32)0xffffL, a, b, top = isvalue(v) == 'l' ? (u32)0x80000000L : (u32)0x8000L;
-	int c = i->b && isc((int)i->b) ? in[i->b].mo & 31 : -1, k;
+	register int c = i->b && isc((int)i->b) ? in[i->b].mo & 31 : -1;
+	int k;
 
 	if (i->op == CW)
 		return (u16)i->mo;
@@ -201,7 +202,7 @@ static u32 ones(int v, int deep)
 /* Values from 0 to 255, or a byte with sign. */
 static int isbyte(int v, int sign)
 {
-	struct ins *i = &in[v];
+	register struct ins *i = &in[v];
 
 	if (sign && (i->op == LOAD && i->t == 'b' || i->op == CV && i->k == BW || i->op == CW && i->mo >= -128 && i->mo < 0))
 		return 1;
@@ -209,10 +210,10 @@ static int isbyte(int v, int sign)
 }
 
 /* The word whose value is that of the long v, with sign, or 0. */
-static int asword(int n, int v)
+static int asword(int n, register int v)
 {
-	struct ins *i = &in[v];
-	int k;
+	register struct ins *i = &in[v];
+	register int k;
 
 	if (i->op == CV && i->k == WL)
 		return i->a;
@@ -226,9 +227,9 @@ static int asword(int n, int v)
 }
 
 /* A value whose low 8 bits are those of v. */
-static int lowbyte(int v)
+static int lowbyte(register int v)
 {
-	struct ins *i;
+	register struct ins *i;
 
 	for (;;) {
 		i = &in[v];
@@ -239,10 +240,36 @@ static int lowbyte(int v)
 	}
 }
 
+/* A load of the type t at the place of the load a, or d bytes behind it. */
+static int loadat(int a, int t, int d)
+{
+	register struct ins *x = &in[a], *i;
+	register int k = newins(LOAD, t);
+
+	i = &in[k];
+	i->mk = x->mk;
+	i->mb = x->mb;
+	i->ms = x->ms;
+	i->mo = x->mo + d;
+	after(a, k);
+	uses[k] = 1;
+	return k;
+}
+
+static int lowhalf(int n, int a)	/* the low word of the long a, before n */
+{
+	a = newbefore(n, CV, 0, a, 0);
+	in[a].k = LW;
+	uses[a] = 1;
+	return a;
+}
+
 static int simplecv(int n)
 {
-	struct ins *i = &in[n], *x = &in[i->a];
-	int k, a = i->a, b;
+	register struct ins *i = &in[n], *x = &in[i->a];
+	int k;
+	register int a = i->a;
+	int b;
 
 	switch (i->k) {
 	case BW:
@@ -259,17 +286,8 @@ static int simplecv(int n)
 			i->a = b;
 			return simplecv(n);
 		}
-		if (x->op == LOAD && (x->t == 'b' || x->t == 'u') && uses[a] == 1 && !(x->fl & VOLATILE)) {
-			/* the other type of the same byte */
-			k = newins(LOAD, i->k == BW ? 'b' : 'u');
-			in[k].mk = x->mk;
-			in[k].mb = x->mb;
-			in[k].ms = x->ms;
-			in[k].mo = x->mo;
-			after(a, k);
-			uses[k] = 1;
-			return k;
-		}
+		if (x->op == LOAD && (x->t == 'b' || x->t == 'u') && uses[a] == 1 && !(x->fl & VOLATILE))
+			return loadat(a, i->k == BW ? 'b' : 'u', 0);	/* the other type of the same byte */
 		return 0;
 	case WL:
 	case UL:
@@ -283,46 +301,36 @@ static int simplecv(int n)
 		}
 		if (x->op == CV && (x->k == WL || x->k == UL))
 			return x->a;
-		if (uses[a] == 1 && (x->op == WMUL || x->op == ADD || x->op == SUB || x->op == MUL || x->op == AND || x->op == OR || x->op == XOR)) {
-			k = x->op == WMUL ? MUL : x->op;
+		if (uses[a] != 1)
+			return 0;
+		k = x->op;
+		b = x->b;
+		switch (k) {
+		case LOAD:
+			return x->fl & VOLATILE ? 0 : loadat(a, 'w', 2);
+		case WMUL:
+			k = MUL;
 			a = x->a;
-			b = x->b;
-			if (x->op != WMUL) {
-				a = newbefore(n, CV, 0, a, 0);
-				b = newbefore(n, CV, 0, b, 0);
-				in[a].k = in[b].k = LW;
-				uses[a] = uses[b] = 1;
-			}
-			i->op = k;
-			i->t = 'w';
-			i->k = 0;
-			i->a = a;
-			i->b = b;
+			break;
+		case SHL:
+			if (!isc(b) || in[b].mo >= 16)
+				return 0;
+			/* fall through */
+		case NEG: case COM:
+			a = lowhalf(n, (int)x->a);
+			break;
+		case ADD: case SUB: case MUL: case AND: case OR: case XOR:
+			a = lowhalf(n, (int)x->a);
+			b = lowhalf(n, b);
+			break;
+		default:
 			return 0;
 		}
-		if (uses[a] == 1 && (x->op == NEG || x->op == COM || x->op == SHL && isc((int)x->b) && in[x->b].mo < 16)) {
-			k = x->op;
-			b = x->b;
-			a = newbefore(n, CV, 0, (int)x->a, 0);
-			in[a].k = LW;
-			uses[a] = 1;
-			i->op = k;
-			i->t = 'w';
-			i->k = 0;
-			i->a = a;
-			i->b = b;
-			return 0;
-		}
-		if (x->op == LOAD && uses[a] == 1 && !(x->fl & VOLATILE)) {
-			k = newins(LOAD, 'w');
-			in[k].mk = x->mk;
-			in[k].mb = x->mb;
-			in[k].ms = x->ms;
-			in[k].mo = x->mo + 2;
-			after(a, k);
-			uses[k] = 1;
-			return k;
-		}
+		i->op = k;
+		i->t = 'w';
+		i->k = 0;
+		i->a = a;
+		i->b = b;
 		return 0;
 	case DW:
 		return x->op == CV && x->k == WD ? x->a : 0;
@@ -338,7 +346,7 @@ static int simplecv(int n)
 /* A comparison of two values of the class l that are words. */
 static void narrow(int n)
 {
-	struct ins *i = &in[n], *x = &in[i->a], *y = &in[i->b];
+	register struct ins *i = &in[n], *x = &in[i->a], *y = &in[i->b];
 	int c;
 
 	if (x->op != CV || x->k != WL && x->k != UL)
@@ -362,7 +370,7 @@ int jumps;
 
 void tojump(int n, int to)
 {
-	struct ins *i = &in[n];
+	register struct ins *i = &in[n];
 
 	jumps = 1;
 	i->op = JP;
@@ -375,8 +383,10 @@ void tojump(int n, int to)
 static void branch(int n)
 {
 	static char swapped[] = {EQ, NE, GT, GE, LT, LE, HI, HS, LO, LS};
-	struct ins *i = &in[n];
-	int k, c;
+	register struct ins *i = &in[n], *x;
+	struct ins *y;
+	register int k;
+	int c;
 
 	if (i->x == i->mo) {
 		tojump(n, i->x);
@@ -384,15 +394,20 @@ static void branch(int n)
 	}
 	if (i->t == 'l')
 		narrow(n);
-	i = &in[n];
-	if ((in[i->a].op == CW || in[i->a].op == CL) && in[i->b].op != in[i->a].op) {
+	x = &in[i->a];
+	y = &in[i->b];
+	if ((x->op == CW || x->op == CL) && y->op != x->op) {
 		k = i->a;
 		i->a = i->b;
 		i->b = k;
 		i->k = swapped[i->k];
+		x = &in[i->a];
+		y = &in[k];
 	}
-	if (i->t == 'l' && in[i->a].op == CL && in[i->b].op == CL) {
-		k = compare((int)i->k, (u32)longof(&in[i->a]), (u32)longof(&in[i->b]), longof(&in[i->a]), longof(&in[i->b]));
+	if (i->t == 'l' && x->op == CL && y->op == CL) {
+		i32 a = longof(x), b = longof(y);
+
+		k = compare((int)i->k, (u32)a, (u32)b, a, b);
 		tojump(n, k ? i->x : i->mo);
 		return;
 	}
@@ -404,15 +419,14 @@ static void branch(int n)
 	}
 	if (!isc((int)i->b))
 		return;
-	c = in[i->b].mo;
-	if (i->k <= NE && uses[i->a] == 1 && c == 0 && (in[i->a].op == SUB || in[i->a].op == XOR)) {
-		k = i->a;
-		i->a = in[k].a;
-		i->b = in[k].b;
+	c = y->mo;
+	if (i->k <= NE && uses[i->a] == 1 && c == 0 && (x->op == SUB || x->op == XOR)) {
+		i->a = x->a;
+		i->b = x->b;
 		return;
 	}
 	if (isc((int)i->a)) {
-		k = in[i->a].mo;
+		k = x->mo;
 		tojump(n, compare((int)i->k, (u32)(u16)k, (u32)(u16)c, (i32)k, (i32)c) ? i->x : i->mo);
 		return;
 	}
@@ -434,9 +448,9 @@ static void branch(int n)
 		return;
 	}
 	i->k = k;
-	if (c != in[i->b].mo) {
+	if (c != y->mo) {
 		c = constbefore(n, c);
-		in[n].b = c;
+		i->b = c;
 	}
 }
 
@@ -445,10 +459,10 @@ static void branch(int n)
  * If x is `p + c`, for example the next value of the variable p of a loop, and the block b is another one: p must not be alive
  * there because of `p + c - c`, as in `while (*p++) ; return p - 1;`.
  */
-static int nextvalue(struct ins *x, int b)
+static int nextvalue(register struct ins *x, int b)
 {
-	struct ins *p = &in[x->a];
-	int k;
+	register struct ins *p = &in[x->a];
+	register int k;
 
 	if (p->op == PHI && (int)x->blk != b)
 		for (k = 0; k < p->mo; k++)
@@ -459,10 +473,9 @@ static int nextvalue(struct ins *x, int b)
 
 static void address(int n)
 {
-	struct ins *i, *x;
+	register struct ins *i = &in[n], *x, *y;
 
 	for (;;) {
-		i = &in[n];
 		if (i->mk != 'v')
 			return;
 		x = &in[i->mb];
@@ -477,14 +490,10 @@ static void address(int n)
 				return;
 			i->mo += in[x->b].mo;
 			i->mb = x->a;
-		} else if (x->op == ADD && i->ms == 0 && in[x->b].op == LA && in[x->b].mk == 'g') {
-			i->ms = in[x->b].ms;
-			i->mo += in[x->b].mo;
-			i->mb = x->a;
-		} else if (x->op == ADD && i->ms == 0 && in[x->a].op == LA && in[x->a].mk == 'g') {
-			i->ms = in[x->a].ms;
-			i->mo += in[x->a].mo;
-			i->mb = x->b;
+		} else if (x->op == ADD && i->ms == 0 && ((y = &in[x->b])->op == LA && y->mk == 'g' || (y = &in[x->a])->op == LA && y->mk == 'g')) {
+			i->ms = y->ms;
+			i->mo += y->mo;
+			i->mb = y == &in[x->b] ? x->a : x->b;
 		} else if (x->op == CW && i->ms) {
 			i->mk = 'g';
 			i->mo += x->mo;
@@ -498,9 +507,13 @@ static void address(int n)
  * A division with sign by 2**k: a negative number gets 2**k - 1 first, so that the shift goes to 0. For the rest, this is
  * subtracted again.
  */
-static void shiftdiv(int n, int k)
+static void shiftdiv(register int n, int k)
 {
-	int a = in[n].a, t = in[n].t, op = in[n].op, m, s, c, top;
+	int a = in[n].a;
+	register int t = in[n].t;
+	int op = in[n].op, m;
+	register int s;
+	int c, top;
 
 	top = t == 'l' ? 31 : 15;
 	if (ones(a, DEEP) & (t == 'l' ? (u32)0x80000000L : (u32)0x8000L)) {
@@ -528,9 +541,10 @@ static void shiftdiv(int n, int k)
 }
 
 /* The value of a PHI whose arguments are all the same, or 0. */
-static int samevalue(struct ins *i, int n)
+static int samevalue(register struct ins *i, int n)
 {
-	int k, a = 0, b;
+	register int k, a = 0;
+	int b;
 
 	for (k = 0; k < i->mo; k++) {
 		b = pool[i->x + 2 * k + 1];
@@ -553,8 +567,12 @@ static int samevalue(struct ins *i, int n)
 
 static int longs(int n)
 {
-	struct ins *i = &in[n], *x = &in[i->a], *y = &in[i->b];
-	int op = i->op, a = i->a, b = i->b, c, k;
+	register struct ins *i = &in[n];
+	struct ins *x = &in[i->a];
+	register struct ins *y = &in[i->b];
+	register int op = i->op;
+	int a = i->a, b = i->b, c, k;
+	i32 l;
 
 	if (op >= SHL && op <= SHR || op == USR) {
 		if (y->op != CW)
@@ -568,33 +586,34 @@ static int longs(int n)
 	if (y->op != CL) {
 		/* a product of two words with sign has its own instruction */
 		if (op == MUL && (k = asword(n, a)) != 0 && (c = asword(n, b)) != 0) {
-			in[n].op = WMUL;
-			in[n].a = k;
-			in[n].b = c;
+			i->op = WMUL;
+			i->a = k;
+			i->b = c;
 		}
 		return 0;
 	}
+	l = longof(y);
+	c = l == 0;
 	if (x->op == CL) {
-		if (op < DIV || op == AND || op == OR || op == XOR || longof(y))
-			tol(n, fold(op, 'l', longof(x), longof(y)));
+		if (op < DIV || op == AND || op == OR || op == XOR || !c)
+			tol(n, fold(op, 'l', longof(x), l));
 		return 0;
 	}
-	c = longof(y) == 0;
 	if (c && (op == ADD || op == SUB || op == OR || op == XOR))
 		return a;
 	if (c && (op == MUL || op == AND))
 		return b;
-	if (longof(y) == 1 && (op == MUL || op == DIV || op == UDV) || longof(y) == -1 && op == AND)
+	if (l == 1 && (op == MUL || op == DIV || op == UDV) || l == -1 && op == AND)
 		return a;
-	if (op == MUL && (longof(y) & (longof(y) - 1)) && longof(y) == (i32)y->mo && (k = asword(n, a)) != 0) {
-		c = constbefore(n, in[b].mo);
-		in[n].op = WMUL;
-		in[n].a = k;
-		in[n].b = c;
+	if (op == MUL && (l & (l - 1)) && l == (i32)y->mo && (k = asword(n, a)) != 0) {
+		c = constbefore(n, y->mo);
+		i->op = WMUL;
+		i->a = k;
+		i->b = c;
 		return 0;
 	}
 	if (op == AND) {
-		u32 m = ones(a, DEEP), want = (u32)longof(y);
+		u32 m = ones(a, DEEP), want = (u32)l;
 
 		if ((m & ~want) == 0)
 			return a;
@@ -602,9 +621,8 @@ static int longs(int n)
 			/* only the low words are necessary */
 			k = newbefore(n, CV, 0, a, 0);
 			in[k].k = LW;
-			c = constbefore(n, in[b].mo);
+			c = constbefore(n, y->mo);
 			k = newbefore(n, AND, 'w', k, c);
-			i = &in[n];
 			i->op = CV;
 			i->t = 0;
 			i->k = UL;
@@ -613,8 +631,8 @@ static int longs(int n)
 			return 0;
 		}
 	}
-	if ((op == MUL || op == UDV || op == URM || op == DIV || op == REM) && longof(y) && (longof(y) & (longof(y) - 1)) == 0) {
-		for (k = 0; (longof(y) >> k & 1) == 0; k++)
+	if ((op == MUL || op == UDV || op == URM || op == DIV || op == REM) && !c && (l & (l - 1)) == 0) {
+		for (k = 0; (l >> k & 1) == 0; k++)
 			;
 		if (op == DIV || op == REM) {
 			if (k > 0 && k < 31)
@@ -624,13 +642,14 @@ static int longs(int n)
 		if (op == URM) {
 			i->op = AND;
 			c = newbefore(n, CL, 0, 0, 0);
-			in[c].x = (i16)((longof(&in[b]) - 1) >> 16);
-			in[c].mo = (i16)(longof(&in[b]) - 1);
+			l--;
+			in[c].x = (i16)(l >> 16);
+			in[c].mo = (i16)l;
 		} else {
 			i->op = op == MUL ? SHL : USR;
 			c = constbefore(n, k);
 		}
-		in[n].b = c;
+		i->b = c;
 	}
 	return 0;
 }
@@ -855,8 +874,11 @@ static int constdouble(int n, int first)	/* the other words are 0 */
 /* An operation on doubles. Only what has exactly the same result: this format has no infinity, no NaN and no second 0. */
 static int doubles(int n)
 {
-	struct ins *i = &in[n];
-	int a = i->a, b = i->b, op = i->op, e;
+	register struct ins *i = &in[n];
+	register int a = i->a;
+	int b = i->b, op = i->op;
+	register int e;
+	i16 *w;
 	u16 c;
 
 	if ((op == ADD || op == MUL) && in[a].op == CD) {
@@ -873,11 +895,12 @@ static int doubles(int n)
 	}
 	if (in[b].op != CD)
 		return 0;
-	c = dcon[in[b].x][0];
+	w = dcon[in[b].x];
+	c = w[0];
 	if (c == 0)		/* a division by 0 stays */
 		return op == MUL ? b : op == DIV ? 0 : a;
 	e = c >> 7 & 0377;
-	if (op != MUL && op != DIV || c & 0177 || e == 0 || dcon[in[b].x][1] || dcon[in[b].x][2] || dcon[in[b].x][3])
+	if (op != MUL && op != DIV || c & 0177 || e == 0 || w[1] || w[2] || w[3])
 		return 0;
 	/* a power of 2 */
 	if (e == ONE) {
@@ -898,8 +921,10 @@ static int doubles(int n)
 /* The result is the value that is the same as n, or 0. The instruction can change. */
 int simplify(int n)
 {
-	struct ins *i = &in[n], *x, *y;
-	int op = i->op, t = i->t, a = i->a, b = i->b, k;
+	register struct ins *i = &in[n], *x;
+	struct ins *y;
+	register int op = i->op;
+	int t = i->t, a = i->a, b = i->b, k;
 
 	switch (op) {
 	case LOAD: case CLEAR: case PUSHM: case RETM:

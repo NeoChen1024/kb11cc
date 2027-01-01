@@ -4,7 +4,7 @@
 char xcodes[] = {4, 0, 2, 0, 3, 0, 0, 0, 0, 0, 1, 7, 0, 0, 0, 0, 0, 0, 0, 5, 6, 0};	/* from the letters b to w to XTYPES */
 
 /* -16 to 207: one byte; up to 4095: two; or 240 and the number. */
-void putnum(int n)
+void putnum(register int n)
 {
 	n = (i16)n;
 	if (n >= -16 && n < 208) {
@@ -26,16 +26,16 @@ void putnums(int a, int b)
 	putnum(b);
 }
 
-void putname(char *s)
+void putname(register char *s)
 {
 	do
 		putop(*s);
 	while (*s++);
 }
 
-void putaddress(int kind, char *name, int n, int off, int index)
+void putaddress(register int kind, char *name, register int n, int off, int index)
 {
-	int c = kind == 's' ? X_S : kind == 'p' ? X_P : kind == 'g' ? X_G : X_V;
+	register int c = kind == 's' ? X_S : kind == 'p' ? X_P : kind == 'g' ? X_G : X_V;
 
 	if (off)
 		c |= X_OFFSET;
