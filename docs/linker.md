@@ -155,8 +155,8 @@ NeoPDP's `kdb` calculates stack depth from machine code.
 
 | Metric | `-O` | `-O -priv` | `-O -lto` |
 |---|---|---|---|
-| Speed (geometric mean of 14 programs) | 1.22 | 1.28 | 1.30 |
-| Total text of the four `kb11cc` passes (bytes) | 171392 | 175104 | 166592 |
+| Speed (geometric mean of 14 programs) | 1.22 | 1.28 | 1.28 |
+| Total text of the four `kb11cc` passes (bytes) | 174144 | 177920 | 168576 |
 
 With `-lto`, all 2.11BSD programs fit within memory and overlay limits.
 

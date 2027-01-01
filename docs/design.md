@@ -142,7 +142,7 @@ The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1
 Strict type-based aliasing from C89 is not assumed, because legacy 2.11BSD code violates it. So a store through a pointer
 can change every global, and a loop with such a store keeps the globals in memory.
 
-`k2` has the least room: its text is 64832 of 65536 bytes with 2.11BSD `cc -O`, which builds the first stage
+`k2` has the least room: its text is 64896 of 65536 bytes with 2.11BSD `cc -O`, which builds the first stage
 **[measured]** (2027-01-01).
 
 ## Target core rules
@@ -176,22 +176,22 @@ same.
 
 | Program | GCC 16 `-O2` | `-O` | `-O -priv` | `-O -lto` |
 |---|---|---|---|---|
-| CoreMark | 3.89 | 4.01 | 4.21 | 4.15 |
-| `mnist` | 1.86 | 1.46 | 1.51 | 1.57 |
-| `col` | 1.62 | 1.32 | 1.40 | 1.48 |
+| CoreMark | 3.89 | 4.02 | 4.22 | 4.09 |
+| `mnist` | 1.86 | 1.46 | 1.51 | 1.51 |
+| `col` | 1.62 | 1.31 | 1.40 | 1.48 |
 | `diffh` | 1.26 | 1.20 | 1.19 | 1.22 |
 | `deroff` | 1.21 | 1.11 | 1.11 | 1.18 |
-| `sort` | 1.08 | 1.01 | 1.09 | 1.11 |
+| `sort` | 1.08 | 1.01 | 1.09 | 1.09 |
 | `grep` | 1.07 | 0.98 | 1.12 | 1.06 |
 | `tr` | 1.06 | 1.17 | 1.17 | 1.17 |
-| `expand` | 1.03 | 0.93 | 0.98 | 0.98 |
-| `compress` | 1.02 | 1.14 | 1.16 | 1.17 |
+| `expand` | 1.03 | 0.93 | 0.98 | 0.93 |
+| `compress` | 1.02 | 1.14 | 1.17 | 1.15 |
 | `wc` | 0.94 | 1.09 | 1.09 | 1.09 |
-| `od` | 0.92 | 1.11 | 1.18 | 1.18 |
-| `diff` | | 1.05 | 1.09 | 1.12 |
-| First pass of `cc` | | 1.02 | 1.23 | 1.22 |
+| `od` | 0.92 | 1.11 | 1.18 | 1.20 |
+| `diff` | | 1.05 | 1.09 | 1.13 |
+| First pass of `cc` | | 1.02 | 1.23 | 1.21 |
 
-The geometric mean across these 14 programs is 1.22 with `-O`, 1.28 with `-O -priv`, and 1.30 with `-O -lto` (see
+The geometric mean across these 14 programs is 1.22 with `-O`, 1.28 with `-O -priv`, and 1.28 with `-O -lto` (see
 [`linker.md`](linker.md)). `expand` is slower than with `cc -O` for all three sets of options, and `grep` with `-O` alone. The
 two empty fields are programs for which GCC gives no correct result.
 
@@ -201,7 +201,7 @@ CoreMark. For example, the hand-written main loop of `wc` reaches 1.31 times `cc
 benchmarks and 2.11BSD utilities therefore benefit from different optimizations.
 
 **[measured]** 2027-01-01, sum across 519 programs of `/usr/src` with their libraries, relative to `cc -O`: `kb11cc -O` produces
-0.994 times the text and 1.03 times the data, and `kb11cc -O -lto` 0.927 times the text and 0.989 times the data.
+0.994 times the text and 1.03 times the data, and `kb11cc -O -lto` 0.913 times the text and 0.989 times the data.
 
 ## Source layout
 

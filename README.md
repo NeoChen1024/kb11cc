@@ -28,7 +28,7 @@ output runs on any PDP-11 with separate I/D space, EIS, and FP11 floating point.
 * **Self-hosting and full system builds:** compiles itself through three identical generations on 2.11BSD, along with
   the 2.11BSD kernel and the entire `/usr/src` userland.
 * **Speed:** 1.22x geometric mean speedup over 2.11BSD `cc -O` across 14 programs on the NeoKB11 RTL core model (1.28x
-  with `-priv`, 1.30x with `-lto`; CoreMark reaches 4.01x over `cc -O` with `-O`, ahead of GCC 16 `-O2` at 3.89x).
+  with `-priv`, 1.28x with `-lto`; CoreMark reaches 4.02x over `cc -O` with `-O`, ahead of GCC 16 `-O2` at 3.89x).
 * **Overlays:** with `-lto`, all 2.11BSD overlay programs (`csh`, `ex`, `jove`, `uucico`, `warp`, and `f77`) fit within
   the 8 KiB overlay limits.
 
