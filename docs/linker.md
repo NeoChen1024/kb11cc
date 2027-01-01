@@ -38,9 +38,22 @@ the calling convention per function across the whole program.
 2.11BSD `/bin/ld`. Given identical input objects, `kld` writes byte-for-byte identical outputs and diagnostics.
 
 `kld` reads each object twice. Pass 1 resolves symbols and computes segment sizes. Pass 2 writes relocated text, data,
-and symbols directly to their final file offsets, avoiding temporary files and an on-disk symbol table. Its in-memory
-symbol table holds up to 1900 symbols and 17000 bytes of names; the largest 2.11BSD program has 996 symbols
-**[measured]**.
+and symbols directly to their final file offsets. Its symbol table holds up to 2300 symbols and 64 KiB of names; the largest
+2.11BSD program has 996 symbols **[measured]**.
+
+Objects are assembled with `as -V`, like those of `cc`. A reference to a global function then always names its symbol, also
+inside the file that defines the function. For a function in an overlay, `kld` resolves an address to the thunk in the base
+segment, so a table of function pointers works whichever overlay is mapped.
+
+### Names outside of memory
+
+The names of all symbols are a large part of the tables of `kld` and `klto`. `src/tmpmem.c` keeps them in 512-byte pages, of
+which `kld` has 12 in memory and `klto` has 10. If a program has more, full pages go to an unlinked file in `/tmp`, and the
+least recently used page makes room. Small programs never create the file. Each symbol has 8 more bits of the hash of its
+name in memory, so only names that are almost certainly equal are read for a comparison.
+
+**[measured]** 2027-01-01, instructions on 2.11BSD, compared with all names in memory: for the kernel, 6.6 % more for `kld`
+and 3.7 % more for `klto`. For `sort`, 4 % and 1 % more.
 
 **[measured]** 2026-12-31, instructions executed on 2.11BSD (`kld` compiled with `kb11cc -O -priv`):
 
@@ -76,7 +89,8 @@ inside library members alone does not trigger it, so programs compiled without `
 4. `kld` links the resulting unit objects together with any plain objects.
 
 Colliding `static` names across files receive a numeric suffix (`NAME.N`) in the units. If a program exceeds `klto`'s
-table limits (1450 named definitions, 180 input objects), `kld` falls back to a normal link.
+table limits (1700 named definitions, 1600 unnamed objects, 180 input objects), `kld` prints a warning and falls back to a
+normal link. The largest 2.11BSD program is `tcsh` with 1324 named definitions **[measured]** (2027-01-01).
 
 Because 2.11BSD overlays are limited to 8 KiB, overlay programs compile units with `-size`. If a non-overlay program
 overflows its memory limit, `kld` automatically retries the link with `-size`.
@@ -146,6 +160,26 @@ With `-lto`, all 2.11BSD programs fit within memory and overlay limits.
 - **Inlining single-caller functions:** 15 % to 38 % of functions across 11 programs have one call site, but calls to
   eligible functions represent at most 0.2 % of clocks in the compiler passes **[measured]**.
 
-## Open question
+## The default
 
-- Whether `-lto` should become the default mode.
+When `kb11cc` is installed as `cc`, `-O` implies `-lto` (a design decision of 2027-01-01), so the Makefiles of 2.11BSD build
+optimized programs without a change. `cc -O -nlto` disables it. Under its own name, `kb11cc` needs the option.
+
+The cost is build time: code generation runs once for the object and once more in the link. **[measured]** 2027-01-01,
+instructions to compile and link `sort.c` on 2.11BSD: 37.7 million with the original `cc -O`, 67.3 million with
+`kb11cc -O`, and 133.6 million with `kb11cc -O -lto`.
+
+## The kernel
+
+The kernel Makefiles pass the output of `cc -S` through `sed`, which drops the embedded IR, so the 2.11BSD kernel is built
+without `-lto`. A trial build with `klto` ran all NeoPDP network and terminal tests. It needs three additions:
+
+- The `sed` script that turns `splN()` calls into instructions must run on the assembly of each unit.
+- The functions that the other half of the kernel (`unix` or `netnix`) calls, the `attach` and `probe` functions that
+  `autoconfig` looks up by name, and the variables that `ps` and similar programs read must stay (`-u`).
+- `netbind` needs the addresses of the final layout, so the units must exist before its first link.
+
+**[measured]** 2027-01-01, 19 NeoPDP workloads on the NeoKB11 RTL core model, 48 samples each: 0.8 % fewer clocks in total
+(geometric mean), and 4 % fewer for the workload that starts the most processes. The text of `unix` is 1.5 KB smaller. The
+normal build does not use it.
+

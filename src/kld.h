@@ -3,9 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "port.h"
+#include "tmpmem.h"
 
-#define MAXSYM 1900		/* symbols that more than one file can see */
-#define NAMES 17000		/* the characters of their names */
+#define MAXSYM 2300		/* symbols that more than one file can see */
 #define MAXNAME 32		/* longer names are cut, as as and ld do */
 #define MAXMEMBER 450		/* files that come from libraries */
 #define MAXOV 15
@@ -83,6 +83,7 @@ void startcontents(void);		/* the symbols in its table of contents */
 int nextentry(char *name, i32 done);
 extern i32 entryplace;
 int hash(char *s);			/* of a name, below 512 */
+extern u8 mark;				/* 8 other bits of it. So only equal names are compared, because they can be in a file */
 #define HASTEXT(c) ((c) == 'o' || (c) == 'u' || (c) == 'e' || (c) == 'D')	/* the next argument belongs to this option */
 #define MAXDIR 25
 extern char *dirs[MAXDIR];
@@ -97,11 +98,11 @@ void adddir(char *s);
 /* ---- The symbols ---- */
 
 struct sym {
-	char *name;
+	u16 name;		/* in `names` */
 	u16 value;
 	u16 place;		/* of a function in an overlay: its address there. `value` is that of its thunk */
 	u16 next;		/* with the same hash */
-	u8 type, ov;
+	u8 type, ov, mark;
 };
 extern struct sym sym[MAXSYM];
 extern int nsym;

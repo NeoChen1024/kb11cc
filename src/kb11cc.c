@@ -35,8 +35,9 @@ static int failed, verbose;
 static int optimize;		/* 1: only k2; 2: all */
 static int ownabi;		/* no frames of csv */
 static int profile;
-static int second;		/* -lto: the objects also have the output of the front end, for kld */
+static int second = -1;		/* -lto: the objects also have the output of the front end, for kld. -1: the default */
 static int old;			/* the C of before C89 */
+static int iscc;		/* it has the name `cc`, in the place of the compiler of 2.11BSD */
 static int debugging;		/* -g: a table of the lines of the source */
 static int written;		/* each access to the memory stays, as if all of it was volatile */
 static int simpler;		/* the optimizer: 1: large functions without variables in registers, 2: none in pieces */
@@ -241,6 +242,7 @@ static int compile(char *file, int last, char *output)
 	nargs = 0;
 	add(join(passes, "kas"));
 	add("-u");
+	add("-V");		/* as cc: only the linker knows the address of a function in an overlay */
 	if (debugging && kind(file) == 'c')
 		add("-g");
 	add("-o");
@@ -378,6 +380,12 @@ static void arguments(int argc, char **argv)
 			else
 				files[nfiles++] = s;
 			break;
+		case 'n':
+			if (strcmp(s, "-nlto") == 0) {
+				second = 0;
+				break;
+			}
+			/* or -n of ld */
 		default:
 			files[nfiles++] = s;	/* for ld, in its order */
 		}
@@ -426,13 +434,14 @@ int main(int argc, char **argv)
 	int i, k;
 	char *s, *base;
 
-	/* in the place of the compiler of 2.11BSD */
 	s = strrchr(argv[0], '/');
-	old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
+	iscc = old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
 	argv = options(&argc, argv);
 	if (argc > MAXARG)
 		fatal("too many arguments", "");
 	arguments(argc, argv);
+	if (second < 0)
+		second = iscc && optimize > 1;	/* the Makefiles of the system do not know -lto */
 	base = "/tmp/";
 #ifndef pdp11
 	base = "";

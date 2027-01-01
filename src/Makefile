@@ -9,8 +9,8 @@ K2=	ir.o read.o read2.o change.o calls.o mem.o irin.o irout.o out.o flow.o ssa.o
 	piece.o write.o
 K3=	k3.o tails.o mem.o asm.o irin.o
 K4=	ir.o read.o read4.o mem.o asm.o irin.o out.o flow.o fold.o sel.o ra.o emit.o
-KLD=	kld.o ldfile.o ldout.o ldlto.o
-KLTO=	klto.o ldfile.o irin.o irout.o xout.o
+KLD=	kld.o ldfile.o ldout.o ldlto.o tmpmem.o
+KLTO=	klto.o ldfile.o irin.o irout.o xout.o tmpmem.o
 ALL=	kcpp k1 k2 k3 k4 kas kld klto kb11cc
 
 all:	${ALL}
@@ -42,8 +42,8 @@ ${K1}:	k1.h irfile.h port.h
 ${K2}:	k2.h ir.h read.h irin.h irfile.h port.h
 ${K3}:	ir.h irin.h irfile.h port.h
 ${K4}:	k4.h ir.h read.h irin.h irfile.h port.h
-${KLD}:	kld.h port.h
-klto.o:	kld.h irin.h irfile.h port.h
+${KLD}:	kld.h tmpmem.h port.h
+klto.o:	kld.h tmpmem.h irin.h irfile.h port.h
 kas.o kb11cc.o:	port.h
 
 install: all

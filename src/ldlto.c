@@ -149,6 +149,7 @@ static int compile(int n)
 	k = 0;
 	args[k++] = join(passes, "kas");
 	args[k++] = "-u";
+	args[k++] = "-V";		/* only the linker knows the address of a function in an overlay */
 	args[k++] = "-g";		/* only the output of k1 -g has lines */
 	args[k++] = "-o";
 	args[k++] = temporary(n, ".o");
@@ -248,8 +249,9 @@ char **lto(int argc, char **argv)
 	filename = 0;
 	k = run(args, (char *)0, (char *)0);
 	if (k == 2) {
+		error(WARN, "no optimization of the program: it has too many names");
 		prefix[0] = 0;
-		return argv;		/* the program is too large for its tables */
+		return argv;
 	}
 	f = open(temporary(-1, "p"), 0);
 	if (k || f < 0) {

@@ -13,10 +13,11 @@
 
 #define MAXMOD 180		/* files with a second form */
 #define MAXFILE 120
-#define MAXDEF 1450		/* functions and objects with a name */
-#define MAXNONE 1200		/* objects without one */
+#define MAXDEF 1700		/* functions and objects with a name */
+#define NAMEPAGES 10		/* of these names, in the memory */
+#define MAXNONE 1600		/* objects without one */
 #define NONE 8192		/* the number of the first of them */
-#define MAXREF 1200
+#define MAXREF 1600
 #define FULL 14000		/* bytes of a unit */
 
 static char *files[MAXFILE];
@@ -39,15 +40,16 @@ static int nmods;
 #define NEEDED 16
 #define VISITED 32
 #define LISTED 64
-#define FAR 128			/* another unit uses it. Before the units: a function of an overlay whose address another file takes */
+#define FAR 128			/* another unit uses it */
 struct def {
-	char *name;
+	u16 name;		/* in `names` */
 	u16 at;			/* in its module */
 	u16 size;
 	u16 next;		/* with the same hash */
 	u8 mod, flags;
 	u8 unit, kind;
 	u8 regs;		/* a function: the words of its arguments that are in registers */
+	u8 mark;		/* of the name */
 };
 #define COMMON_ 1		/* in `kind`: an object without a value at the start, which other files can have too */
 #define FOREIGN 2		/* its definition has no second form */
@@ -61,8 +63,8 @@ static u16 noneat[MAXNONE];
 static u8 noneflags[MAXNONE], noneunit[MAXNONE];
 static int nnone;
 static u16 heads[512];
-static char names[12500];
-static unsigned nnames;
+static struct pool names;
+static char nameroom[NAMEPAGES * TMPAGE];
 
 static u16 order[MAXDEF + MAXNONE];
 static int norder;
@@ -96,12 +98,16 @@ static void full(void)		/* no message: kld makes the program from the usual form
 	exit(2);
 }
 
-static char *keep(char *s)
+void tmfail(char *text)
 {
-	char *t = names + nnames;
+	error(FATAL, text);
+}
 
-	nnames += strlen(s) + 1;
-	if (nnames > sizeof names)
+static char *keep(char *s)		/* the name of a file */
+{
+	char *t = malloc((unsigned)strlen(s) + 1);
+
+	if (t == 0)
 		full();
 	return strcpy(t, s);
 }
@@ -114,7 +120,7 @@ static int known(char *s, int m)
 	int n, all = 0;
 
 	for (n = heads[hash(s)]; n; n = def[n].next)
-		if (strcmp(def[n].name, s) == 0) {
+		if (def[n].mark == mark && strcmp(tmget(&names, def[n].name), s) == 0) {
 			if (!(def[n].flags & STATIC))
 				all = n;
 			else if ((int)def[n].mod == m)
@@ -130,7 +136,8 @@ static int newdef(char *s)
 	if (ndefs == MAXDEF)
 		full();
 	n = ++ndefs;
-	def[n].name = keep(s);
+	def[n].name = tmput(&names, s);
+	def[n].mark = mark;
 	def[n].next = heads[h];
 	heads[h] = n;
 	return n;
@@ -332,7 +339,7 @@ static void addmodule(i32 at, i32 len, int ov)
 			d->kind |= COMMON_;
 		} else {
 			if (d->flags & DEFINED && !(d->kind & COMMON_)) {
-				fprintf(stderr, "%s: ", d->name);
+				fprintf(stderr, "%s: ", tmget(&names, d->name));
 				fatal("multiply defined");
 			}
 			d->kind &= ~COMMON_;
@@ -394,11 +401,8 @@ static void refer(char *s, int c)
 	int n;
 
 	n = look(s, from);
-	if ((c >= X_PLAIN || c >> 3 != X_CALL) && n < NONE) {
+	if ((c >= X_PLAIN || c >> 3 != X_CALL) && n < NONE)
 		def[n].kind |= ADDRESS;
-		if (def[n].flags & FUNC && mod[def[n].mod].ov && (int)def[n].mod != from)
-			def[n].flags |= FAR;
-	}
 	if (c == X_ASM)
 		set(n, NATIVE);
 	if (flagsof(n) & (VISITED | LISTED))
@@ -569,30 +573,25 @@ static int search(int l)
 
 static u16 bytes_[MAXUNIT];
 static u8 unitov[MAXUNIT];
-static int unitkey[MAXUNIT], nunits;
+static int nunits;
 
-/* A function of an overlay whose address another file takes must not be in the unit of that file: only then ld gives its thunk. */
 static void units(void)
 {
-	int k, n, u, ov, key;
+	int k, n, u, ov;
 	struct def *d;
 
 	for (k = 0; k < norder; k++) {
 		n = order[k];
 		d = n < NONE ? &def[n] : (struct def *)0;
 		ov = mod[moduleof(n)].ov;
-		key = d && d->flags & FAR ? d->mod + 1 : 0;
-		if (d)
-			d->flags &= ~FAR;
 		for (u = nunits - 1; u >= 0; u--)
-			if ((int)unitov[u] == ov && unitkey[u] == key)
+			if ((int)unitov[u] == ov)
 				break;
 		if (u < 0 || bytes_[u] > FULL) {
 			if (nunits == MAXUNIT)
 				full();
 			u = nunits++;
 			unitov[u] = ov;
-			unitkey[u] = key;
 		}
 		if (d) {
 			bytes_[u] += d->flags & FUNC ? d->size : 20;
@@ -765,14 +764,19 @@ static void overlays(void)
 	} while (changed);
 }
 
-/* It needs the frame of `csv`, and its arguments on the stack. */
+/*
+ * It needs the frame of `csv`, and its arguments on the stack. A function of an overlay whose address is in use is one of them:
+ * the linker gives the address of its thunk, as in the usual link. If it is static, the source takes care of the overlay.
+ */
 static int usual(int n)
 {
 	struct def *d = &def[n];
 
-	if (!(d->flags & FUNC))
+	if (d->flags & NATIVE || !(d->flags & FUNC))
 		return d->flags & NATIVE;
-	return d->flags & NATIVE || (mod[d->mod].ov ? d->flags & FAR : d->kind & CHANGES && d->kind & (CALLED | ADDRESS));
+	if (mod[d->mod].ov)
+		return d->flags & FAR || d->kind & ADDRESS && !(d->flags & STATIC);
+	return d->kind & CHANGES && d->kind & (CALLED | ADDRESS);
 }
 
 /* All of this after the units: then FAR shows which functions of an overlay need their usual form. */
@@ -805,11 +809,11 @@ static char *newname(int n)
 	}
 	if (def[n].regs)
 		*t++ = def[n].regs;
-	strcpy(t, def[n].name);
+	strcpy(t, tmget(&names, def[n].name));
 	if (!(def[n].flags & STATIC) || def[n].flags & NATIVE)
 		return s;
-	for (k = heads[hash(def[n].name)]; k; k = def[k].next)
-		same += strcmp(def[k].name, def[n].name) == 0;
+	for (k = heads[hash(t)]; k; k = def[k].next)
+		same += def[k].mark == def[n].mark && strcmp(tmget(&names, def[k].name), t) == 0;
 	if (same == 1 && !(def[n].flags & FAR) && !usual(n))
 		return s;
 	t[MAXNAME - 7] = 0;
@@ -855,7 +859,7 @@ static void writeone(int n)
 	if (d && d->kind & COMMON_) {
 		/* another file without a second form can have it too */
 		putop(X_COMMON);
-		putname(d->name);
+		putname(tmget(&names, d->name));
 		putnum((int)d->size);
 		return;
 	}
@@ -972,6 +976,7 @@ int main(int argc, char **argv)
 	int i, k, n, withov;
 
 	filename = 0;
+	tmstart(&names, nameroom, NAMEPAGES);
 	withov = arguments(argc - 2, argv + 2);
 	/* first all files, and then once more from the start, so that each function comes behind those that it calls */
 	do {

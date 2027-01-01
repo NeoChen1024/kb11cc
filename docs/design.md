@@ -208,6 +208,7 @@ the data of `cc -O`.
 | `src/kas.c` | PDP-11 assembler (`kas`), including `-g` line and type table generation ([`debug.md`](debug.md)) |
 | `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | Linker (`kld`): pass-1 symbol resolution and layout, object/archive I/O, pass-2 relocation, and `.kdbg` output |
 | `src/klto.c`, `src/ldlto.c` | Whole-program optimization: `klto` builds reachable units and calling conventions; `ldlto.c` drives unit compilation from `kld` |
+| `src/tmpmem.h`, `src/tmpmem.c` | A table of strings that pages to a file in `/tmp` ([`linker.md`](linker.md), "Names outside of memory") |
 | `src/three.sh`, `src/Makefile` | Native 2.11BSD build and 3-stage self-hosting verification |
 | `tests/run.py`, `tests/c/`, `tests/cpp/`, `tests/random_*.py` | Host and 2.11BSD test suite, plus random generators for C, macros, and assembly |
 

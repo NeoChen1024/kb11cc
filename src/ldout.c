@@ -15,7 +15,7 @@ static u16 written;			/* symbols */
 static i32 end;				/* of the names in the file */
 
 /* The symbols of the object that have a number in its relocation: their number there, and in the table. */
-#define EXTERNALS 900
+#define EXTERNALS 1700		/* a table in a unit of klto can have all the strings of the program (MAXNONE there) */
 static u16 number[EXTERNALS], which[EXTERNALS];
 static int nexternals;
 

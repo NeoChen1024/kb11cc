@@ -12,8 +12,8 @@ K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/show.
 K2 = src/ir.c src/read.c src/read2.c src/change.c src/calls.c src/mem.c src/irin.c src/irout.c src/out.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
 K4 = src/ir.c src/read.c src/read4.c src/mem.c src/asm.c src/irin.c src/out.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
 K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c
-LD = src/kld.c src/ldfile.c src/ldout.c src/ldlto.c
-LTO = src/klto.c src/ldfile.c src/irin.c src/irout.c src/xout.c
+LD = src/kld.c src/ldfile.c src/ldout.c src/ldlto.c src/tmpmem.c
+LTO = src/klto.c src/ldfile.c src/irin.c src/irout.c src/xout.c src/tmpmem.c
 
 all: build/kcpp build/k1 build/k2 build/k3 build/k4 build/kas build/kld build/klto build/kb11cc build/irtext
 build/kcpp: $(CPP_) src/kcpp.h src/port.h
@@ -38,10 +38,10 @@ build/irtext: src/irtext.c src/irin.c src/irin.h src/irfile.h src/port.h
 build/kas: src/kas.c src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ src/kas.c
-build/kld: $(LD) src/kld.h src/port.h
+build/kld: $(LD) src/kld.h src/tmpmem.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(LD)
-build/klto: $(LTO) src/kld.h src/irin.h src/irfile.h src/port.h
+build/klto: $(LTO) src/kld.h src/tmpmem.h src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(LTO)
 build/kb11cc: src/kb11cc.c

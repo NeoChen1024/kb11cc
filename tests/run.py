@@ -4,7 +4,6 @@ run.py [--seeds FIRST,COUNT] [PART...]
 """
 
 import os
-import random
 import re
 import shutil
 import subprocess
@@ -44,8 +43,8 @@ SOURCES = {
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
     "kas": ["kas"],
-    "kld": ["kld", "ldfile", "ldout", "ldlto"],
-    "klto": ["klto", "ldfile", "irin", "irout", "xout"],
+    "kld": ["kld", "ldfile", "ldout", "ldlto", "tmpmem"],
+    "klto": ["klto", "ldfile", "irin", "irout", "xout", "tmpmem"],
     "kb11cc": ["kb11cc"],
 }
 
@@ -554,22 +553,40 @@ def linker(options):
     return one, LINKS
 
 
+@Part("a table in a file", needs_guest=False)
+def table(options):
+    """The texts of src/tmpmem.c, of which only some pages are in the memory, are those of a table in the memory."""
+    where = OUT / "table"
+    where.mkdir(exist_ok=True)
+    flags = ["-std=gnu89", "-fwrapv", "-g", "-fsanitize=address,undefined"]
+    subprocess.run(["cc", *flags, "-o", where / "tmpmem", HERE / "tmpmem.c", HERE.parent / "src/tmpmem.c"], check=True)
+
+    def one(job):
+        pages, seed = job
+        r = run([where / "tmpmem", str(pages), str(seed)], where)
+        return f"{(r.stdout + r.stderr).decode()[:300]}" if r.returncode or r.stdout != b"a file\n" else None
+
+    return one, [(pages, seed) for pages in (3, 4, 7, 16, 32) for seed in range(1, 7)]
+
+
 # ---- Complete programs ----
 
-# Files with equal names, code that nothing uses, a library, a table of functions, and jumps over other functions. The table is not
-# in an overlay: the address of a function of the same file would be that in the overlay. `between` and `through` return from
-# an overlay to another one through the base.
+# Files with equal names, code that nothing uses, a library, two tables of functions, and jumps over other functions. `between` and
+# `through` return from an overlay to another one through the base. `own_table` is in the same file as its functions: an address
+# there is right only if the linker gives it, because that of the overlay has other code when another file calls it.
 WHOLE = {
     "main": """#include <setjmp.h>
-extern int first(), second(), third(), fourth(); int (*table[])() = { first, second, third, fourth }; extern int count, big[]; int common; jmp_buf env; static int own() { return 1; } int nobody() { return 5; }
+extern int first(), second(), third(), fourth(), (*own_table[])(); int (*table[])() = { first, second, third, fourth }; extern int count, big[]; int common; jmp_buf env; static int own() { return 1; } int nobody() { return 5; }
 int back(n) { if (n == 0) longjmp(env, 7); return back(n - 1) + n; }
 main() { register int i = 3, k; k = setjmp(env); if (k == 0) back(4); for (i = 0; i < 4; i++) count += (*table[i])(i, 2);
+for (i = 0; i < 2; i++) count += (*own_table[i])(i, 5);
 printf("%d %d %d %d %d\\n", k, own(), count, common, big[3]); return 0; }""",
     "one": """extern int common; static int own(a, b) { return a * 3 + b; } static char *text[] = { "same", "text" };
 int first(a, b) { static int calls; common += strlen(text[a & 1]); return own(a, b) + calls++; } int second(a, b) { return first(b, a) - own(a, b); }
 int between(a) { extern int third(); return third(a) + 1; } int through(f, a) int (*f)(); { return (*f)(a) + 2; }""",
     "two": """int third(); static int own(n) { return n ? own(n - 1) + 2 : 0; } int count = 5, unused[300] = { 1 };
-int fourth(a, b) { return third(a) + between(a) + through(third, b) + own(b); }""",
+int fourth(a, b) { return third(a) + between(a) + through(third, b) + own(b); } int fifth_(a, b) { return own(a) + b * 7; }
+int sixth_(a, b) { return third(b) - fifth_(a, b); } int (*own_table[])() = { fifth_, sixth_ };""",
     "lib1": """int common, big[9], shared; int third(a) { extern int deep(); double x = a; big[3] = byasm(1, a + 1); common++;
 if (a > 1) printf("%.3f\\n", x / 7); return deep(a, a); }""",
     "asm": 'int byasm(a, b) { asm("mov 6(r5),r0"); asm("sub 4(r5),r0"); }',  # it needs the frame
@@ -1065,7 +1082,46 @@ def sizes(options):
         r = f(place(f"size-{f.__name__}-{argument}"), argument)
         return r and f"{f.__name__}: {r}"
 
-    return one, [(floating, None), (floating, "main"), (large, None), (broken, "klto"), (broken, "k4")]
+    def many(where, _):
+        """More names than the tables of klto have room for: a warning and a usual program."""
+        files, each = [f"part{k}.c" for k in range(6)], 290
+        for k, f in enumerate(files):
+            some = range(each * k, each * (k + 1))
+            text = "".join(f"int f{n}() {{ return {n}; }}\n" for n in some)
+            text += f"int (*t{k}[])() = {{ " + ",\n".join(f"f{n}" for n in some) + " };\n"
+            text += f"long s{k}() {{ long s = 0; int n; for (n = 0; n < {each}; n++) s += (*t{k}[n])(); return s; }}\n"
+            (where / f).write_text(text)
+        calls = [f"s{k}()" for k in range(len(files))]
+        (where / "main.c").write_text(
+            f'extern long {", ".join(calls)};\nmain() {{ printf("%ld\\n", {" + ".join(calls)}); return 0; }}\n'
+        )
+        r = kb11cc(where, "-O", "-lto", "-trad", "-i", "-o", "p", "main.c", *files)
+        out = guest(["./p"], where)
+        if b"it has too many names" not in r.stdout or out.stdout != b"%d\n" % sum(range(each * len(files))):
+            return f"{r}, {out}"
+
+    def strings(where, _):
+        """A table of strings, which are in other units than the table: an object with a large number of outside names."""
+        texts = [f"text number {n}" for n in range(1450)]
+        (where / "main.c").write_text(
+            "char *table[] = { " + ",\n".join(f'"{t}"' for t in texts) + " };\n"
+            f"main() {{ long s = 0; int n; for (n = 0; n < {len(texts)}; n++) s += strlen(table[n]) * (long)table[n][13];"
+            ' printf("%ld\\n", s); return 0; }\n'
+        )
+        r = kb11cc(where, "-O", "-lto", "-trad", "-i", "-o", "p", "main.c")
+        out = guest(["./p"], where)
+        if r.stdout or r.stderr or out.stdout != b"%d\n" % sum(len(t) * ord((t + "\0\0")[13]) for t in texts):
+            return f"{r}, {out}"
+
+    return one, [
+        (floating, None),
+        (floating, "main"),
+        (large, None),
+        (many, None),
+        (strings, None),
+        (broken, "klto"),
+        (broken, "k4"),
+    ]
 
 
 # ---- The compiler on 2.11BSD ----
@@ -1151,7 +1207,15 @@ def command(options):
         # as `cc`: an object two times is there one time, and the object of a single source stays if there are others
         r = guest(["bin/kb11cc", "-Bbin/", "-o", "again", "one.c", "two.o", "two.o"], where)
         r = result(guest(["./again"], where)) if r.returncode == 0 else r.stdout + r.stderr
-        return None if r == b"42\nexit 3\n" and (where / "one.o").exists() else f"two times the same object: {r}"
+        if r != b"42\nexit 3\n" or not (where / "one.o").exists():
+            return f"two times the same object: {r}"
+        # in the place of `cc`, -O is for the complete program
+        shutil.copy(where / "bin/kb11cc", where / "bin/cc")
+        for line, second in {"cc -O": True, "cc": False, "cc -O -nlto": False, "kb11cc -O": False, "kb11cc -lto": True}.items():
+            name, *options_ = line.split()
+            r = guest([f"bin/{name}", "-Bbin/", *options_, "-c", "one.c"], where)
+            if r.returncode or (b"klto" in (where / "one.o").read_bytes()) != second:
+                return f"{line}: {r}"
 
     return one, [0]
 

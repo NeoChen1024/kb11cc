@@ -321,12 +321,15 @@ int nextentry(char *name, i32 done)
 
 /* ---- Names ---- */
 
+u8 mark;
+
 int hash(char *s)
 {
-	unsigned h = 0;
+	u16 h = 0;
 
 	while (*s)
 		h = h * 5 + *s++;
+	mark = h >> 8;
 	return (h ^ h >> 7) & 511;
 }
 

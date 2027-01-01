@@ -12,8 +12,9 @@
 struct sym sym[MAXSYM];
 int nsym, last;
 struct symbol cur;
-static char names[NAMES];
-static unsigned nnames;
+#define NAMEPAGES 12			/* in the memory */
+static struct pool names;
+static char nameroom[NAMEPAGES * TMPAGE];
 static u16 heads[512];			/* 1 + the number of the last symbol with this hash */
 
 static i32 members[MAXMEMBER];		/* the places of the members, and -1 behind those of each library */
@@ -71,6 +72,11 @@ void error(int how, char *text)
 		leave();
 }
 
+void tmfail(char *text)
+{
+	error(FATAL, text);
+}
+
 static u16 add(u16 a, u16 b, char *text)
 {
 	if ((u16)(a + b) < a) {
@@ -88,7 +94,7 @@ int find(char *name)
 	int n;
 
 	for (n = heads[hash(name)]; n; n = sym[n - 1].next)
-		if (strcmp(sym[n - 1].name, name) == 0)
+		if (sym[n - 1].mark == mark && strcmp(tmget(&names, sym[n - 1].name), name) == 0)
 			return n - 1;
 	return -1;
 }
@@ -96,24 +102,22 @@ int find(char *name)
 int enter(void)
 {
 	struct sym *y;
-	int h, n;
+	int h;
 
 	last = find(cur.name);
 	if (last >= 0)
 		return 0;
-	n = strlen(cur.name) + 1;
-	if (nsym == MAXSYM || nnames + n > NAMES)
+	if (nsym == MAXSYM)
 		error(FATAL, "symbol table overflow");
 	last = nsym++;
 	y = &sym[last];
-	y->name = names + nnames;
-	strcpy(y->name, cur.name);
-	nnames += n;
+	y->name = tmput(&names, cur.name);
 	y->type = cur.type;
 	y->value = cur.value;
 	if (y->type == EXT + TXT)
 		y->ov = overlay;
 	h = hash(cur.name);
+	y->mark = mark;
 	y->next = heads[h];
 	heads[h] = nsym;
 	return 1;
@@ -121,11 +125,13 @@ int enter(void)
 
 void forget(int n)
 {
+	if (nsym <= n)
+		return;
 	while (nsym > n) {
 		nsym--;
-		heads[hash(sym[nsym].name)] = sym[nsym].next;
-		nnames = sym[nsym].name - names;
+		heads[hash(tmget(&names, sym[nsym].name))] = sym[nsym].next;
 	}
+	tmback(&names, sym[n].name);
 }
 
 static int undefined(char *name)	/* the program needs this symbol */
@@ -265,7 +271,7 @@ static void own(int n, u16 value, int type)
 	if (n < 0)
 		return;
 	if (sym[n].type != EXT + UNDEF || sym[n].value) {
-		printf("%s: ", sym[n].name);
+		printf("%s: ", tmget(&names, sym[n].name));
 		error(WRONG, "attempt to redefine loader-defined symbol");
 		return;
 	}
@@ -339,7 +345,7 @@ static void addresses(struct header *h)
 			if ((!rgiven || dflag) && y->value == 0 && n != etext && n != edata && n != end && !quiet) {
 				if (!unknown++)
 					printf("Undefined:\n");
-				printf("%s\n", y->name);
+				printf("%s\n", tmget(&names, y->name));
 			}
 			break;
 		case EXT + DAT:
@@ -637,6 +643,7 @@ int main(int argc, char **argv)
 
 	if (argc == 1)
 		return 4;
+	tmstart(&names, nameroom, NAMEPAGES);
 	for (k = 1; k < argc; k++)
 		if (argv[k][0] == '-' && argv[k][1] == 'L') {
 			if (argv[k][2] == 0)
@@ -656,7 +663,7 @@ int main(int argc, char **argv)
 	filename = 0;
 	if (!sflag)
 		for (k = 0; k < nsym; k++)
-			outsymbol(sym[k].name, (int)sym[k].type, (int)sym[k].ov, sym[k].value);
+			outsymbol(tmget(&names, sym[k].name), (int)sym[k].type, (int)sym[k].ov, sym[k].value);
 	outend(&h, noverlays ? ovhead : (u16 *)0);
 	if (rgiven ? !sflag : hastypes) {
 		nextone = 0;
