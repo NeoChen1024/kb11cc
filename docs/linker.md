@@ -202,6 +202,11 @@ inlining the array can stay in registers. The 14 programs of [`design.md`](desig
   `kb11cc` passes by -3 % to +1 % while increasing text by 4 % **[measured]** (2026-12-31). Raising `k2`'s inlining
   limits increased instructions by up to 42 % on two passes because larger functions spilled registers and split into
   pieces.
+- **Code aligned to the fetch block:** the core fetches 8 bytes that start at a multiple of 8, so the place of each jump target
+  counts. Alignment of the innermost loops gives 0.5 % fewer clocks with a standard error of 0.6 %. Together with padding
+  behind unconditional jumps, it gives 0.9 % with a standard error of 0.4 %, for 1.0 % more text. This is not worth the
+  changes in `k4`, `kas` and `kld` (design decision, 2027-01-01) **[measured]** (2027-01-01, RTL model, 14 programs,
+  Dhrystone and Whetstone with `-O -lto`, each at four start addresses, without alignment of the library).
 
 ## The default
 
