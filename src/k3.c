@@ -72,6 +72,7 @@ static struct addr *addr(void)
 #define MAXSLOT 400
 static u16 slots[MAXSLOT];	/* the place of each variable: the number of bytes below r5 */
 static int frame;
+static u16 srcline;		/* X_LINE of the next instruction */
 static i16 *places, *last;	/* of each value, and the number of the item with its last use */
 static char *types;
 static int nvalues;
@@ -393,7 +394,7 @@ static void branch(struct ins *i)
 	static char *jumps[] = {"jeq", "jne", "jlt", "jle", "jgt", "jge", "jlo", "jlos", "jhi", "jhis"};
 	static int not[] = {1, 0, 5, 4, 3, 2, 9, 8, 7, 6}, swap[] = {0, 1, 4, 5, 2, 3, 8, 9, 6, 7}, low[] = {0, 1, 6, 7, 8, 9, 6, 7, 8, 9};
 	int k = i->w[0], a = i->d, b = i->a, yes = i->b, no = i->c;
-	int n = nextlabel();
+	int n = nextlabel(&srcline);
 
 	if (n && n == yes) {
 		k = not[k];
@@ -605,7 +606,7 @@ static void item(struct ins *i)
 		branch(i);
 		return;
 	case 'j' << 8 | 'p':
-		if (nextlabel() != i->d)
+		if (nextlabel(&srcline) != i->d)
 			jump("jbr", i->d);
 		return;
 	case 's' << 8 | 'w':
@@ -794,7 +795,6 @@ static int defines(struct ins *i)
 
 static u16 sizes[MAXSLOT];
 static i32 start;		/* of the function in the input */
-static u16 srcline;		/* X_LINE of the next instruction */
 
 static u16 shown;		/* and that of the last one */
 
@@ -836,11 +836,14 @@ static void function(char *name)
 
 	start = place();
 	shown = 0;
-	if (next() == X_LINE)
+	argregs = INREGS(name);
+	if (next() == X_LINE) {
 		mark((u16)num());
+		if (argregs)
+			printf("/#r%d\n", argregs);
+	}
 	goback(start);
 	printf(".text\n.even\n%s:", symbol(name, (int)strlen(name)));
-	argregs = INREGS(name);
 	printf("~~%s:", PLAINNAME(name));
 	if (argregs)
 		printf("%s", ownframe);

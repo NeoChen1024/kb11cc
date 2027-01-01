@@ -30,6 +30,7 @@ enum {
 #define NUMBER 1		/* its value follows */
 #define LINE 2			/* -g: the line of the source for the next instructions follows */
 #define NAME 3			/* and the characters of the name of its file, and -1 */
+#define REGS 6			/* and the words of the arguments of the next function that are in registers */
 #define END 4
 #define START 5			/* of a file: the characters of its name and -1 follow */
 #define SHL 035
@@ -379,8 +380,9 @@ static int inquotes(void)	/* a character of a string or behind a quote */
 }
 
 /*
- * With -g, two comments of the compiler are more than that: `/#NUMBER` is the line of the source for the next instructions, and
- * `/#"NAME"` behind a function is the file of these lines. The result is the next character.
+ * With -g, some comments of the compiler are more than that: `/#NUMBER` is the line of the source for the next instructions,
+ * `/#"NAME"` behind a function is the file of these lines, and `/#rNUMBER` before one says how many words of its arguments are in
+ * registers. The result is the next character.
  */
 static int debugging;
 
@@ -394,10 +396,12 @@ static int linemark(void)
 		while ((c = character()) != '"' && c != '\n' && c != END)
 			put(c);
 		put(-1);
-	} else if (c >= '0' && c <= '9') {
+	} else if (c >= '0' && c <= '9' || c == 'r') {
+		put(c == 'r' ? REGS : LINE);
+		if (c == 'r')
+			c = character();
 		for (; c >= '0' && c <= '9'; c = character())
 			n = n * 10 + c - '0';
-		put(LINE);
 		put((int)n);
 	} else if (c > ' ') {
 		if (typefile < 0)
@@ -486,6 +490,7 @@ static int lex(void)
 }
 
 static void sourceline(u16 n);
+static void inregisters(int n);
 static char *sourcefile(void);
 
 static void next(void)
@@ -507,6 +512,10 @@ static void next(void)
 		if (tp == te)
 			fill();
 		tok = *tp++;
+		if (tok == REGS) {
+			inregisters(get());
+			continue;
+		}
 		if (tok > START)
 			return;
 		if (tok == NUMBER) {
@@ -546,6 +555,7 @@ static void word(struct stream *s, int w)
 #define L_CODE 1		/* the codes of the table: the address and the line of the next instructions */
 #define L_FUNCTION 2		/* the address behind a function */
 #define L_FILE 3		/* the name of a file of this function */
+#define L_REGS 4		/* plus 1 or 2: the words of the arguments of this function that come in registers */
 #define L_SHORT 16		/* from here on: L_MOST words more than the last address, and L_BACK lines back or more */
 #define L_BACK 3
 #define L_LINES 10
@@ -617,6 +627,15 @@ static void sourceline(u16 n)
 		putline();
 	newplace = textplace();
 	newline = n;
+}
+
+static void inregisters(int n)
+{
+	if (pass != 1)
+		return;
+	if (nnames)
+		putfiles();
+	byte(&table, L_REGS + n);
 }
 
 /* The place for the name of a file. The first one is at the end of the function. */

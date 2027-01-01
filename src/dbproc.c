@@ -1,0 +1,604 @@
+/* kdb: the process, its registers, and where it stops */
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/param.h>
+#include <sys/user.h>
+#include <sys/wait.h>
+#include <sys/ptrace.h>
+#include <machine/reg.h>
+#undef PC
+#undef R0
+#undef R1
+#undef R2
+#undef R3
+#undef R4
+#undef R5
+#undef R6
+#undef R7
+#include "kdb.h"
+
+int pid, alive, overlay, signal_;
+int moment;
+u16 reg[8], ps;
+static struct file core;
+static u16 stackstart;
+static i32 coredata, corestack;
+
+/* In the user structure, from the place of R0 on: /usr/include/machine/reg.h */
+static int places[] = { 0, -3, -11, -10, -9, -7, -4, 1, 2 };
+#define OVERLAY ((u16)&((struct user *)0)->u_ovdata.uo_curov)
+#define AR0 ((u16)&((struct user *)0)->u_ar0)
+#define INUSER(at) ((u16)(at) - 0140000)	/* the address of the structure in the kernel */
+
+extern int errno;
+
+static u16 ask(int request, u16 at, u16 data)
+{
+	u16 word;
+
+	errno = 0;
+	word = ptrace(request, pid, (int *)at, (int)data);
+	return word;
+}
+
+static u16 userword(u16 at)
+{
+	if (pid)
+		return ask(PT_READ_U, at, (u16)0);
+	seek_(&core, (i32)at);
+	return getword(&core);
+}
+
+static void readregs(void)
+{
+	u16 r0 = INUSER(userword(AR0));
+	int k;
+
+	for (k = 0; k < 8; k++)
+		reg[k] = userword((u16)(r0 + 2 * places[k]));
+	ps = userword((u16)(r0 + 2 * places[8]));
+	overlay = ovbase ? userword(OVERLAY) : 0;
+	alive = 1;
+	moment++;
+}
+
+static void pokereg(int n, u16 word)
+{
+	ask(PT_WRITE_U, (u16)(INUSER(userword(AR0)) + 2 * places[n]), word);
+	reg[n] = word;
+}
+
+void opencore(char *name)
+{
+	u16 size;
+
+	core.fd = -1;
+	if (!opened(&core, name)) {
+		perror(name);
+		exit(1);
+	}
+	signal_ = 0;
+	readregs();
+	/* the user structure, the data and the stack */
+	coredata = ctob((i32)USIZE);
+	size = ctob(userword((u16)&((struct user *)0)->u_dsize));
+	corestack = coredata + size;
+	stackstart = -ctob(userword((u16)&((struct user *)0)->u_ssize));
+	dataend = database + size;
+}
+
+int peek(u16 at, u16 *word)
+{
+	at &= ~1;
+	if (kernel)
+		return kernelword(at, word);
+	if (pid) {
+		*word = ask(PT_READ_D, at, (u16)0);
+		return errno == 0;
+	}
+	if (!alive || at < database)
+		return filedata(at, word);
+	if (at >= stackstart)
+		seek_(&core, corestack + (at - stackstart));
+	else if (at < dataend)
+		seek_(&core, coredata + (at - database));
+	else
+		return 0;
+	*word = getword(&core);
+	return 1;
+}
+
+void nobody(void)
+{
+	fail(kernel ? "no process is selected: give `bt PID`" : "there is no process: give `run`", "");
+}
+
+void here(struct place *p)
+{
+	if (!alive)
+		nobody();
+	p->at = reg[PC];
+	p->ov = ovbase && p->at >= ovbase ? overlay : 0;
+}
+
+/* ---- Breakpoints ---- */
+
+#define MOST 20
+#define BPT 3
+static struct stop {
+	struct place p;
+	u16 word;		/* of the code there */
+	u8 used, on, once;
+	u16 sp;			/* only with SP from here on, or 0 */
+	char *condition;
+} stops[MOST + 2];		/* the last two are for the steps */
+static int inserted;
+static int late;		/* a step stopped in the handler of a signal: its own trap comes after the handler */
+
+/* A word of the code of the process. The overlay must be there. */
+static void setcode(struct place *p, u16 word)
+{
+	if (p->ov && p->ov != overlay)
+		ask(PT_WRITE_U, OVERLAY, (u16)p->ov);
+	ask(PT_WRITE_I, p->at, word);
+	if (errno) {
+		if (p->ov && p->ov != overlay)
+			ask(PT_WRITE_U, OVERLAY, (u16)overlay);
+		fail("the code cannot change: another process runs this program, or its file has the sticky bit", "");
+	}
+	if (p->ov && p->ov != overlay)
+		ask(PT_WRITE_U, OVERLAY, (u16)overlay);
+}
+
+static void insert(int all)
+{
+	struct stop *s;
+
+	for (s = stops; s < stops + MOST + 2; s++)
+		if (s->used && (s->on || !all)) {
+			if (all && !code(&s->p, &s->word))
+				continue;
+			setcode(&s->p, all ? BPT : s->word);
+		}
+	inserted = all;
+}
+
+static struct stop *stopat(struct place *p)
+{
+	struct stop *s;
+
+	for (s = stops; s < stops + MOST + 2; s++)
+		if (s->used && s->on && s->p.at == p->at && s->p.ov == p->ov)
+			return s;
+	return 0;
+}
+
+void addbreak(char *text, int once)
+{
+	struct stop *s;
+	char name[80], *rest, *dot;
+	struct line l;
+	struct place p;
+	u16 word;
+	int k, n;
+
+	for (k = 0; text[k] && text[k] != ' ' && k < 79; k++)
+		name[k] = text[k];
+	name[k] = 0;
+	for (rest = text + k; *rest == ' '; rest++)
+		;
+	if (strncmp(rest, "if ", 3) == 0)
+		rest += 3;
+	else if (*rest)
+		fail("`if CONDITION` expected: ", rest);
+	p.ov = 0;
+	dot = strrchr(name, ':');
+	if (*name == '*') {
+		p.at = addressof(name + 1);
+		if (ovbase && p.at >= ovbase)
+			p.ov = overlay;
+	} else if (dot || *name >= '0' && *name <= '9') {
+		n = atoi(dot ? dot + 1 : name);
+		if (dot)
+			*dot = 0;
+		else {
+			nearline(&l);
+			strcpy(name, l.file);
+		}
+		if (!findline(name, n, &p))
+			fail("no code of this line in ", name);
+	} else {
+		dot = strchr(name, '+');
+		if (dot)
+			*dot++ = 0;
+		if (!findcode(name, &p))
+			fail("no function with the name ", name);
+		if (dot) {
+			for (n = 0; *dot >= '0' && *dot <= '7'; dot++)
+				n = n * 8 + *dot - '0';
+			if (*dot)
+				fail("an octal number after + expected: ", dot);
+			p.at += n;
+		} else
+			afterframe(&p);
+	}
+	if (p.at & 1 || !code(&p, &word))
+		fail("no instruction at ", octal(p.at));
+	for (s = stops; s < stops + MOST && s->used; s++)
+		;
+	if (s == stops + MOST)
+		fail("too many breakpoints", "");
+	s->p = p;
+	s->sp = 0;
+	s->once = once;
+	s->on = s->used = 1;
+	s->condition = *rest ? strcpy(malloc((unsigned)strlen(rest) + 1), rest) : 0;
+	printf("breakpoint %d: %s%s%s%s\n", (int)(s - stops) + 1, where(&p), linetext(&p), *rest ? " if " : "", rest);
+}
+
+void showbreaks(void)
+{
+	struct stop *s;
+
+	for (s = stops; s < stops + MOST; s++)
+		if (s->used) {
+			printf("%d: %s%s", (int)(s - stops) + 1, where(&s->p), linetext(&s->p));
+			if (s->condition)
+				printf(" if %s", s->condition);
+			printf("%s\n", s->on ? "" : " (off)");
+		}
+}
+
+static struct stop *numbered(int n)
+{
+	static char text[8];
+
+	if (n < 1 || n > MOST || !stops[n - 1].used) {
+		sprintf(text, "%d", n);
+		fail("no breakpoint ", text);
+	}
+	return &stops[n - 1];
+}
+
+void delbreak(int n)
+{
+	struct stop *s;
+
+	if (n == 0) {
+		for (s = stops; s < stops + MOST; s++)
+			s->used = 0;
+		return;
+	}
+	numbered(n)->used = 0;
+}
+
+void onbreak(int n, int on)
+{
+	numbered(n)->on = on;
+}
+
+/* ---- The process ---- */
+
+static char *signals[] = {
+	"", "hangup", "interrupt", "quit", "illegal instruction", "trap", "IOT", "EMT", "floating point", "kill", "bus error",
+	"segmentation violation", "wrong system call", "broken pipe", "alarm clock", "terminated"
+};
+
+static char *signalname(int n)
+{
+	static char text[20];
+
+	if (n < sizeof signals / sizeof *signals)
+		return signals[n];
+	sprintf(text, "signal %d", n);
+	return text;
+}
+
+/* Waits for the next stop. 0: the process ended. */
+static int waits(void)
+{
+	int status, n;
+	void (*old)() = signal(SIGINT, SIG_IGN);
+
+	do
+		n = wait(&status);
+	while (n != pid && n != -1);
+	signal(SIGINT, old);
+	if (n == -1 || (status & 0377) != 0177) {
+		pid = alive = inserted = 0;
+		stops[MOST].used = stops[MOST + 1].used = 0;
+		if (n != -1 && status & 0177)
+			printf("the program ended: %s\n", signalname(status & 0177));
+		else if (n != -1)
+			printf("the program ended with the code %d\n", status >> 8 & 0377);
+		return 0;
+	}
+	signal_ = status >> 8 & 0377;
+	readregs();
+	return 1;
+}
+
+static void needs(void)			/* a process that can run */
+{
+	if (kernel)
+		fail("kdb -k only reads", "");
+	if (!pid)
+		nobody();
+}
+
+/* Behind a SIGTRAP: the breakpoint that it was, or 0. `counts`: it is a place to stop. */
+static struct stop *reached(int *counts)
+{
+	struct stop *s;
+	struct place p;
+
+	reg[PC] -= 2;
+	here(&p);
+	s = stopat(&p);
+	if (s == 0) {
+		reg[PC] += 2;		/* the end of a step, or BPT in the program itself */
+		return 0;
+	}
+	pokereg(PC, reg[PC]);
+	*counts = reg[SP] >= s->sp && (!s->condition || truth(s->condition));
+	if (*counts && s->once)
+		s->used = 0;
+	return s;
+}
+
+/* An instruction. 0: another stop, or the end. */
+static int one(void)
+{
+	struct stop *s, *own;
+	struct place p;
+	int counts, n = signal_ == SIGTRAP ? 0 : signal_, request = PT_STEP;
+
+	needs();
+	if (n == 0) {
+		ask(PT_STEP, (u16)1, (u16)0);
+		return waits() && signal_ == SIGTRAP;
+	}
+	/* first comes the handler of the signal, which the kernel does not step: it needs the breakpoints, but not the one here */
+	here(&p);
+	own = stopat(&p);
+	for (;;) {
+		if (own)
+			own->on = 0;
+		insert(1);
+		ask(request, (u16)1, (u16)n);
+		n = waits();
+		if (n)
+			insert(0);
+		s = n && signal_ == SIGTRAP ? reached(&counts) : 0;
+		if (own)
+			own->on = 1;
+		if (!n || signal_ != SIGTRAP)
+			return 0;
+		if (s == 0)
+			return 1;
+		if (counts) {
+			late = 1;
+			if (s < stops + MOST)
+				printf("breakpoint %d\n", (int)(s - stops) + 1);
+			return 0;
+		}
+		ask(PT_STEP, (u16)1, (u16)0);
+		if (!waits() || signal_ != SIGTRAP)
+			return 0;
+		n = 0;
+		request = PT_CONTINUE;
+	}
+}
+
+/* Runs to a breakpoint or to another stop. 0: the process ended. The result is its number, or -1 for another stop. */
+static int run(void)
+{
+	struct stop *s;
+	struct place p;
+	int n, counts;
+
+	needs();
+	here(&p);
+	if (stopat(&p) && !one())
+		return pid ? -1 : 0;
+	for (;;) {
+		insert(1);
+		n = signal_ == SIGTRAP ? 0 : signal_;
+		ask(PT_CONTINUE, (u16)1, (u16)n);
+		if (!waits())
+			return 0;
+		insert(0);
+		if (signal_ != SIGTRAP)
+			return -1;
+		s = reached(&counts);
+		if (s == 0) {
+			if (!late)
+				return -1;
+			late = 0;
+			continue;
+		}
+		if (counts)
+			return (int)(s - stops) + 1;
+		if (!one())
+			return pid ? -1 : 0;
+	}
+}
+
+/* A temporary stop behind a call: SP is there as it was, so that a deeper call of the same function does not count. */
+static void mark(int k, struct place *p, u16 sp)
+{
+	struct stop *s = &stops[MOST + k];
+
+	s->p = *p;
+	s->sp = sp;
+	s->once = 0;
+	s->on = s->used = 1;
+	s->condition = 0;
+}
+
+static int runto(void)			/* 1: at one of these, 0: another stop, or the end */
+{
+	int n = run();
+
+	stops[MOST].used = stops[MOST + 1].used = 0;
+	if (n > 0 && n <= MOST)
+		printf("breakpoint %d\n", n);
+	return n > MOST;
+}
+
+void killit(void)
+{
+	if (pid == 0)
+		return;
+	ask(PT_KILL, (u16)1, (u16)0);
+	while (wait((int *)0) != pid)
+		;
+	pid = alive = inserted = 0;
+}
+
+/* The shell starts the program, so that it can have patterns and other files for its input and output. */
+void start(char *arguments)
+{
+	char *line = malloc((unsigned)(strlen(program) + strlen(arguments) + 12));
+	int k;
+
+	if (kernel)
+		needs();
+	if (pid)
+		killit();
+	late = 0;
+	sprintf(line, "exec %s%s %s", strchr(program, '/') ? "" : "./", program, arguments);
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		signal(SIGINT, SIG_DFL);
+		ptrace(PT_TRACE_ME, 0, (int *)0, 0);
+		execl("/bin/sh", "sh", "-c", line, (char *)0);
+		_exit(127);
+	}
+	free(line);
+	if (pid < 0) {
+		pid = 0;
+		fail("no process", "");
+	}
+	/* the first stop is that of the shell, which can need its signals */
+	for (k = 0; k < 2; ) {
+		if (!waits())
+			fail("the program did not start", "");
+		if (signal_ == SIGTRAP && ++k == 2)
+			break;
+		ask(PT_CONTINUE, (u16)1, (u16)(signal_ == SIGTRAP ? 0 : signal_));
+	}
+}
+
+/* ---- Steps ---- */
+
+void showplace(int number)
+{
+	struct place p;
+	struct line l;
+
+	if (number > 0 && number <= MOST)
+		printf("breakpoint %d\n", number);
+	if (!alive)
+		return;
+	if (pid && signal_ != SIGTRAP)
+		printf("%s\n", signalname(signal_));
+	here(&p);
+	printf("%s%s\n", where(&p), linetext(&p));
+	if (lineat(&p, &l))
+		showsource(l.file, l.line, l.line, 0);
+}
+
+void go(int n)
+{
+	needs();
+	if (n >= 0)
+		signal_ = n;
+	showplace(run());
+}
+
+/* The next instruction. A call runs to its end, or stops in its function if `in` and its lines are known. 0: another stop. */
+static int next(int in)
+{
+	struct place p, back, to;
+	struct line l;
+	u16 word, sp;
+	int k;
+
+	here(&p);
+	if (!code(&p, &word) || word >> 6 != 0047)	/* JSR PC */
+		return one();
+	back = p;
+	k = word >> 3 & 7;
+	back.at += k >= 6 || (word & 7) == 7 && k >= 2 ? 4 : 2;
+	sp = reg[SP];
+	if (!one())
+		return 0;
+	if (in) {
+		here(&to);
+		if (thunk(to.at, &p))
+			to = p;
+		if (lineat(&to, &l)) {
+			here(&p);
+			if (!afterframe(&to) && to.at == p.at)
+				return 1;
+			mark(1, &to, (u16)0);
+		}
+	}
+	mark(0, &back, sp);
+	return runto();
+}
+
+void step(int lines, int over, int count)
+{
+	struct place p, first;
+	struct line l, now;
+	char *name;
+	int k;
+
+	needs();
+	while (count-- > 0) {
+		here(&p);
+		first.at = 0;
+		name = function(&p);
+		if (name)
+			first = fstart;
+		if (!lines || !lineat(&p, &l)) {
+			if (!next(!over && lines))
+				break;
+			continue;
+		}
+		for (;;) {
+			if (!next(!over)) {
+				showplace(0);
+				return;
+			}
+			here(&p);
+			k = p.at >= l.from && p.at < l.to;
+			if (k && p.ov == first.ov)
+				continue;
+			name = function(&p);
+			if (lineat(&p, &now) && (now.line != l.line || name && (fstart.at != first.at || fstart.ov != first.ov)))
+				break;
+		}
+	}
+	showplace(0);
+}
+
+void finish(void)
+{
+	struct call c, caller;
+	int there;
+
+	needs();
+	firstcall(&c);
+	caller = c;
+	if (!nextcall(&caller) || caller.place.at == 0)
+		fail("the return address of this function is not known", "");
+	mark(0, &caller.place, (u16)(caller.sp));
+	there = runto();
+	showplace(0);
+	if (there)
+		printf("r0 = %s (%d)\n", octal(reg[0]), (i16)reg[0]);
+}

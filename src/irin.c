@@ -86,13 +86,16 @@ void newinput(void)
 	ended = 0;
 }
 
-int nextlabel(void)
+int nextlabel(u16 *line)
 {
 	u8 *start;
 	int c, l;
 
 	while ((c = next()) == X_BETWEEN || c == X_LINE)
-		skip(c);
+		if (c == X_LINE)
+			*line = num();
+		else
+			skip(c);
 	start = ip - 1;
 	l = c == X_LABEL ? num() : 0;
 	ip = start;

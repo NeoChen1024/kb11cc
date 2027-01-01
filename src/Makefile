@@ -11,7 +11,8 @@ K3=	k3.o tails.o mem.o asm.o irin.o
 K4=	ir.o read.o read4.o mem.o asm.o irin.o out.o flow.o fold.o sel.o ra.o emit.o
 KLD=	kld.o ldfile.o ldout.o ldlto.o tmpmem.o
 KLTO=	klto.o ldfile.o irin.o irout.o xout.o tmpmem.o
-ALL=	kcpp k1 k2 k3 k4 kas kld klto kb11cc
+KDB=	kdb.o dbfile.o dblines.o dbtypes.o dbproc.o dbkern.o dbcalls.o dbexpr.o
+ALL=	kcpp k1 k2 k3 k4 kas kld klto kb11cc kdb
 
 all:	${ALL}
 
@@ -31,6 +32,8 @@ kld:	${KLD}
 	${CC} ${CFLAGS} -i -o kld ${KLD}
 klto:	${KLTO}
 	${CC} ${CFLAGS} -i -o klto ${KLTO}
+kdb:	${KDB}
+	${CC} ${CFLAGS} -i -o kdb ${KDB}
 kb11cc:	kb11cc.o
 	${CC} ${CFLAGS} -i -o kb11cc kb11cc.o
 
@@ -44,6 +47,7 @@ ${K3}:	ir.h irin.h irfile.h port.h
 ${K4}:	k4.h ir.h read.h irin.h irfile.h port.h
 ${KLD}:	kld.h tmpmem.h port.h
 klto.o:	kld.h tmpmem.h irin.h irfile.h port.h
+${KDB}:	kdb.h port.h
 kas.o kb11cc.o:	port.h
 
 install: all
@@ -57,6 +61,7 @@ install: all
 	install -c -s -m 755 kld ${DEST}/lib/kb11cc
 	install -c -s -m 755 klto ${DEST}/lib/kb11cc
 	install -c -s -m 755 kb11cc ${DEST}/bin
+	install -c -s -m 755 kdb ${DEST}/bin
 
 clean:
 	rm -rf *.o ${ALL} two three

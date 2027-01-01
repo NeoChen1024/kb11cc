@@ -233,6 +233,10 @@ void tails(void)
 		}
 		if (*p == 0)
 			continue;
+		if (*p == '/' && p[1] == '#' && p[2] == 'r') {
+			puts(p);		/* it belongs to the complete function */
+			continue;
+		}
 		if (*p == '/' && p[1] == '#') {
 			if (marks == 0)
 				marks = (u16 *)table(MAXLINES, 2);

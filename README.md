@@ -20,6 +20,8 @@ output runs on any PDP-11 with separate I/D space, EIS, and FP11 floating point.
   conventions.
 * **Debug tables** (`-g`, [docs/debug.md](docs/debug.md)): writes source-line and C-type tables to a sidecar
   `PROGRAM.kdbg` file without altering the program's text or data (so `strip` and `install -s` leave them intact).
+* **`kdb`** ([docs/kdb.md](docs/kdb.md)): a source-level debugger for 2.11BSD with breakpoints, steps, backtraces without
+  frame pointers, C expressions, overlays, and core files. `kdb -k` shows the running kernel and its processes.
 
 ## Highlights
 
@@ -103,6 +105,7 @@ Inline assembly uses `asm("text");`, passing `text` directly to the assembler.
 | [docs/assembler.md](docs/assembler.md) | `kas` passes, branch relaxation, and `/bin/as` differences |
 | [docs/linker.md](docs/linker.md) | `kld`, `-lto` whole-program optimization, calling conventions, and measurements |
 | [docs/debug.md](docs/debug.md) | `-g` pipeline and binary/text layout of `PROGRAM.kdbg` (`klin` and `klty`) |
+| [docs/kdb.md](docs/kdb.md) | Commands, expressions, and limits of `kdb` |
 
 ## License
 

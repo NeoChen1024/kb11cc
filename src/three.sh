@@ -15,7 +15,7 @@ for i in *.o
 do
 	cmp two/$i three/$i || bad=1
 done
-for i in kcpp k1 k2 k3 k4 kld klto kb11cc
+for i in kcpp k1 k2 k3 k4 kas kld klto kb11cc kdb
 do
 	cmp two/$i three/$i || bad=1
 done

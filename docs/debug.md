@@ -28,7 +28,7 @@ working directory.
 |---|---|
 | `k1 -g` | Emits `ln` before each statement, `f` after each function, and `ty` lines for types ([`ir.md`](ir.md)). Under `-O0`, receives `-g0` and also emits `pl` records for local variable slots |
 | `k2`, `k4` | Store per-function line numbers in a side table indexed from each instruction, keeping pass memory limits and generated code unchanged |
-| `k3` | Formats `/#LINE`, `/#"FILE"`, and `/#TYPE` assembly comments (ignored by `/bin/as`), and resolves `-O0` local variable frame offsets |
+| `k3` | Formats `/#LINE`, `/#"FILE"`, `/#rWORDS`, and `/#TYPE` assembly comments (ignored by `/bin/as`), and resolves `-O0` local variable frame offsets |
 | `kas -g` | Parses those comments into the object's `klin` and `klty` trailing sections |
 | `klto` | Preserves `ln` and `f` items across LTO units. Omits `ty` items; `kld` reads `klty` from the original object files |
 | `kld` | Collects `klin` and `klty` into `PROGRAM.kdbg`, deduplicating identical header structures. With `-r`, appends them after the symbol table of the relocatable output (omitted for `-r` with overlays) |
@@ -71,6 +71,7 @@ and a packed line value.
 | `0` | No operation (padding) |
 | `1` | Followed by two 16-bit words: new address offset and new packed line value |
 | `2` | End of function; followed by one 16-bit word giving its end address offset. Resets line to `0` |
+| `5`, `6` | `1` or `2` words of the arguments of the next function come in `r0` and `r1` (`-lto`). The parameter offsets in `klty` then start that many words before the first stack argument. Comes before the first line of the function |
 | `3` | NUL-terminated source file name for the function that just ended. If none follow `2`, the function reuses the previous function's file list |
 | `16` to `255` | Adds `(code - 16) / 10` words to the address offset and `(code - 16) % 10 - 3` to the line |
 

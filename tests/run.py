@@ -4,6 +4,7 @@ run.py [--seeds FIRST,COUNT] [PART...]
 """
 
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -46,6 +47,7 @@ SOURCES = {
     "kld": ["kld", "ldfile", "ldout", "ldlto", "tmpmem"],
     "klto": ["klto", "ldfile", "irin", "irout", "xout", "tmpmem"],
     "kb11cc": ["kb11cc"],
+    "kdb": "kdb dbfile dblines dbtypes dbproc dbkern dbcalls dbexpr".split(),
 }
 
 
@@ -746,9 +748,11 @@ def linetable(program):
                 last = table.index(0, k)
                 new.append(table[k:last].decode())
                 k = last + 1
-            elif c:
+            elif c >= 16:
                 at, line = at + (c - 16) // 10 * 2, line + (c - 16) % 10 - 3 & 0xFFFF
-            if c and c != 3:
+            else:
+                assert c in (0, 5, 6) and (c == 0 or not lines), f"the code {c}"
+            if c in (1, 2) or c >= 16:
                 lines.append((at, line))
         k = end
     return sorted(entries, key=lambda e: e[:2])
@@ -1180,6 +1184,250 @@ def generation(options, name, compiler, table=()):
 def native(options):
     """The `cc` of 2.11BSD compiles the compiler."""
     return generation(options, "native", lambda where, *arguments: guest(["cc", *arguments], where))
+
+
+# ---- The debugger ----
+
+VALUES = """struct in { char c; long l; }; struct s { int a; unsigned b; unsigned low : 3, mid : 7, high : 6; struct in in; struct s *next; char text[6]; };
+char c = -5; unsigned char uc = 200; short h = -300; unsigned short uh = 60000; int i = -1234; unsigned u = 50000; long l = -100000; unsigned long ul = 3000000000;
+int table[4][3] = { 1, 2, 3, -4, 5, 6, 7, 8, -9, 10, 11, 12 }; int *p = &table[1][1]; double d = 1234.5; float f = -2.25;
+struct s one = { 7, 40000, 5, 100, 33, { 'x', 70000 }, 0, "abc" }, all[3], *sp = &one; static long mine[2] = { 5, -6 };
+"""
+LEAVES = """c uc h uh i u l ul table[1][2] table[2][0] *p p[-2] *(p+3) one.a one.b one.low one.mid one.high one.in.c one.in.l sp->a sp->b sp->mid
+    sp->in.l all[2].a mine[1] one.text[1] (int)d (long)f (char)u (unsigned)c (long)u (unsigned)i sizeof(one) sizeof(struct_in) sizeof(p[0])
+    1 7 077 0x7f 40000 100000 5L 'a' &table[3][0]-p (int)sp->next""".split()
+
+
+def expression(r, depth):
+    """A random expression without a division by 0 and without a shift by more than the bits of an int."""
+    if depth == 0 or r.random() < 0.15:
+        return r.choice(LEAVES).replace("struct_in", "struct in")
+    kind = r.random()
+    if kind < 0.15:
+        return f"{r.choice('-~!')}({expression(r, depth - 1)})"
+    left = expression(r, depth - 1)
+    if kind < 0.3:
+        return f"({left}) {r.choice(['/', '%', '<<', '>>'])} {r.choice([1, 2, 3, 7])}"
+    return f"({left}) {r.choice('+ - * & | ^ == != < <= > >='.split())} ({expression(r, depth - 1)})"
+
+
+# Each call writes its line before it, and removes it behind it. So the program knows the lines that `bt` must show. Some of the
+# functions have no frame.
+CHAIN = """int at[20], n, result; long total; double real = 2.5;
+#define CALL(f) (at[n++] = __LINE__, result = (f), n--, result)
+last(a, b) char *b; { if (a < -30000) last(a + 1, b); total += a + n; return *b; }
+static int few(a) { int k = a * 3; return CALL(last(k, "text")); }
+int quiet(a, b, d, c) double d; { int k; for (k = 0; k < c; k++) total += b; return a + b + (d > total); }
+int sum(a, b, d, c) double d; { total ^= 1; return a + CALL(few(b)) + (d > c); }
+int lone(d, k) double d; { return CALL(sum(k, 1, d * 2.0, k)) + 1; }
+int many(a, l, d, b) long l; double d; char *b; { char room[300]; room[a] = l; total += (long)d;
+    if (a & 1) a = quiet(a, CALL(few(a + room[a])), real, a);
+    return CALL(few(a)); }
+int again(k) { register int j; for (j = k; j > 5; j--) total++; switch (k) { case 0: return CALL(many(1, 2L, real + 1, "b")); case 1: total = 0; default: total++; break;
+    case 2: CALL(few(k)); total -= 2; break; case 3: total -= 3; break; case 4: total *= 5; break; case 5: total ^= 9; }
+    return CALL(again(k - 1)); }
+int pointer(f, k) int (*f)(); { if (k < -30000) pointer(f, k + 1); return CALL((*f)(k)); }
+main() { int k = CALL(pointer(again, 3));
+    return CALL(few(k)) + CALL(lone(1.5, 3)) & 0; }
+"""
+# The statements with T tell their line, so that the steps must show the same lines.
+STEPS = """int at[200], n; extern int strlen();
+#define T at[n++] = __LINE__;
+int inner(k)
+{
+	int j;
+	for (j = 0; j < k; j++)
+		T
+	T return j;
+}
+main()
+{
+	int i, sum = 0;
+	T sum = strlen("one");
+	for (i = 0; i < 3; i++) {
+		T if (i == 1) {
+			T continue;
+		}
+		T sum += inner(i);
+	}
+	T sum += inner(1) + inner(2);
+	T last();
+	return 0;
+}
+last() { ; }
+"""
+
+
+# Overlays, static functions with one name, and a signal. The expected lines are in PARTS_SAID: an expression for each part of the
+# output, in this order.
+PARTS = {
+    "p": """#include <signal.h>
+int total, got; extern int first(), second(), list[]; extern char word[]; int (*table[2])() = { first, second }; struct far { int x; struct far *next; } far = { 7 };
+hand(s) { got += s; }
+main() { int i; signal(SIGINT, hand);
+    for (i = 0; i < 2; i++) total += (*table[i])(i + 1);
+    kill(getpid(), SIGINT); kill(getpid(), SIGINT);
+    return total > 99 ? list[1] + word[0] : total + got - 2; }""",
+    "one": """static int own(few) { return few * 3; } int list[3] = { 4, 5, 5 }; char word[] = "two";
+int first(n)
+{
+    return own(n) + second(n);
+}""",
+    "two": """static int own(text, k) char *text; { return text[k]; }
+int second(n)
+{
+    return own("abc", n) - 'b';
+}""",
+}
+PARTS_SAID = [
+    ("what table", r"int \(\*\[2\]\)\(\)"),
+    ("what first", r"int \(\)"),
+    ("p table", r"\{0\d+ <_first>, 0\d+ <_second>\}"),
+    ("p list", r"\{4, 5 <2 times>\}"),
+    ("p word", r'"two"'),
+    ("what word", r"char \[4\]"),
+    ("p far.next->x + nothing", "no such name: nothing"),
+    ("p far.y", "no such member: y"),
+    ("p total++", r"no operator of `p`: \+\+"),
+    ("b own", r"breakpoint 1: _own\S*  overlay \d  \w+\.c:1"),
+    ("b two.c:4", r"breakpoint 2: _second\S*  overlay 2  two\.c:4"),
+    ("b hand if s == 2", r"breakpoint 3: _hand\S*  p\.c:3 if s == 2"),
+    ("run", r"breakpoint 1\n_own\S*  overlay 1  one\.c:1\n"),
+    ("bt", r">0 .*_own\S*\(few=1\)  overlay 1  one\.c:1\n#1 .*_first\S*\(n=1\)  overlay 1  one\.c:4\n#2 .*_main\S*\(\)  p\.c:5\n"),
+    ("p few", "1"),
+    ("f", r"_first\S*  overlay 1  one\.c:4\n.*\nr0 = 0*3 "),
+    ("p few", "no such name: few"),
+    ("p n", "1"),
+    ("c", r"breakpoint 2\n_second\S*  overlay 2  two\.c:4\n"),
+    ("bt", r">0 .*_second\S*\(n=1\)  overlay 2  two\.c:4\n#1 .*_first\S*\(n=1\)  overlay 1  one\.c:4\n#2 .*_main\S*\(\)  p\.c:5\n"),
+    ("s", r"_own\S*  overlay 2  two\.c:1\n"),
+    ("bt", r'>0 .*_own\S*\(text=0\d+ "abc", k=1\)  overlay 2  two\.c:1\n#1 .*_second'),
+    ("frame 2", r"#2 .*_first\S*  overlay 1  one\.c:4"),
+    ("p n", r"1"),
+    ("del 2", r""),
+    ("c", r"interrupt\n"),
+    ("c", r"breakpoint 3\n_hand\S*  p\.c:3\n"),
+    ("bt", r">0 .*_hand\S*\(s=2\)  p\.c:3\n(?:#\d .*\n)*#\d .*_main\S*\(\)  p\.c:6\n"),
+    ("c", r"interrupt\n"),
+    ("n", r"breakpoint 3\n_hand\S*  p\.c:3\n"),
+    ("p got", "2"),
+    ("c", r"the program ended with the code 6"),
+]
+
+
+def session(where, program, commands, *more):
+    """What the debugger says to these commands, without the lines of the source."""
+    text = "".join(f"{c}\n" for c in commands).encode()
+    (where / "commands").write_bytes(text)
+    r = guest(["sh", "-c", f"./kdb {program} {' '.join(more)} <commands 2>&1"], where)
+    return r.stdout.decode(errors="replace")
+
+
+@Part("the debugger")
+def debugger(options):
+    """kdb on 2.11BSD: the values, the calls and the steps are those that the program tells."""
+    compiler = place("kdb")
+    for name in SOURCES["kdb"]:
+        r = kb11cc(compiler, "-O", "-c", HERE.parent / f"src/{name}.c")
+        if r.returncode:
+            return lambda _: (r.stdout + r.stderr).decode()[:500], [0]
+    r = kb11cc(compiler, "-i", "-o", "kdb", *(f"{n}.o" for n in SOURCES["kdb"]))
+    if r.returncode:
+        return lambda _: (r.stdout + r.stderr).decode()[:500], [0]
+
+    def build(name, text, *more):
+        where = place(f"kdb-{name}")
+        shutil.copy(compiler / "kdb", where)
+        (where / "p.c").write_text(text)
+        r = kb11cc(where, "-g", "-i", *more, "-o", "p", "p.c")
+        return where, (r.stdout + r.stderr).decode()[:500] if r.returncode else None
+
+    def values(seed):
+        r = random.Random(seed)
+        known = [expression(r, k % 4) for k in range(150)]
+        prints = "".join(f'printf("%ld\\n", (long)({e}));\n' for e in known)
+        where, wrong = build(f"values{seed}", VALUES + "stop() { ; }\nmain() { all[2].a = 99; stop();\n" + prints + "return 0; }\n")
+        if wrong:
+            return wrong
+        expected = guest(["./p"], where).stdout.decode().split()
+        out = session(where, "p", ["b stop", "run >/dev/null", *(f"p/d (long)({e})" for e in known)]).splitlines()
+        found = out[-len(known) :]
+        bad = [(e, a, b) for e, a, b in zip(known, expected, found) if a != b]
+        return f"{len(bad)} of {len(known)}: {bad[:4]}" if bad or len(expected) != len(known) else None
+
+    def calls(way):
+        where, wrong = build("calls" + way.replace(" ", ""), CHAIN, *way.split())
+        if wrong:
+            return wrong
+        out = session(where, "p", ["b last", "run", *["p n", "p at", "bt", "c"] * 7])
+        groups = re.findall(r"^(\d+)\n\{([^}]*)\}\n((?:[>#].*\n)+)", out, re.M)
+        if len(groups) != 5 or "a call can be missing" in out or "ended with the code 0" not in out:
+            return out[:3000]
+        for count, lines, chain in groups:
+            # again() calls itself, and its lines are equal
+            full = [x for line, n in re.findall(r"(\d+)(?: <(\d+) times>)?", lines) for x in [line] * int(n or 1)][: int(count)]
+            found = re.findall(r"p\.c:(\d+)", chain)[1:]
+            values = re.match(r'>0  \d+  _last\S*\(a=(\d+), b=0\d+ "text"\)', chain)
+            outer = re.search(r"_few\S*\(a=(\d+|\?)\)", chain)
+            if not values or not outer or outer[1] != "?" and 3 * int(outer[1]) != int(values[1]):
+                return f"the arguments: {chain}"
+            if found != full[::-1]:
+                return f"the program had the calls in {full[::-1]}, and bt has {found}: {chain}"
+
+    def steps(way):
+        where, wrong = build("steps" + way.replace(" ", ""), STEPS, *way.split())
+        if wrong:
+            return wrong
+        told = re.search(r"^(\d+)\n\{(.*)\}$", session(where, "p", ["b last", "run", "p n", "p at"]), re.M)
+        full = [x for line, n in re.findall(r"(\d+)(?: <(\d+) times>)?", told[2]) for x in [line] * int(n or 1)][: int(told[1])]
+        marked = {str(n) for n, line in enumerate(STEPS.splitlines(), 1) if "T" in line and n != 2}
+        out = session(where, "p", ["b main", "b last", "run", *["s"] * 60]).split("\nbreakpoint 2\n")[0]
+        found, before = [], "main"
+        for function, line in re.findall(r"^_(\w+)\S* +p\.c:(\d+)$", out, re.M):
+            # after the end of a function, the step stops in the middle of the line with the call
+            if line in marked and (before, function) != ("inner", "main"):
+                found.append(line)
+            before = function
+        if len(full) < 15 or found != full:
+            return f"the program had the lines {full}, and the steps {found}"
+
+    def nexts(way):
+        """`n` goes over a call of the same function, which comes to the same places before its end."""
+        where, wrong = build("nexts" + way.replace(" ", ""), CHAIN, *way.split())
+        if wrong:
+            return wrong
+        out = session(where, "p", ["b again if k == 3", "run", *["n", "r", "p n"] * 12])
+        depths = [int(n) for n in re.findall(r"^_again\S* .*\n(?: +\d+\t.*\n)?(\d+)$", out, re.M)]
+        others = set(re.findall(r"^_(\w+)", out, re.M)) - {"again", "pointer", "main"}
+        if set(depths) != {2} or others or "ended with the code 0" not in out:
+            return f"the calls that wait: {depths}: {out[:3000]}"
+
+    def parted(way):
+        where = place("kdb-parts" + way.replace(" ", ""))
+        shutil.copy(compiler / "kdb", where)
+        for name, text in PARTS.items():
+            (where / f"{name}.c").write_text(text)
+            r = kb11cc(where, "-g", *way.split(), "-c", f"{name}.c")
+            if r.returncode:
+                return (r.stdout + r.stderr).decode()[:500]
+        r = kb11cc(where, "-g", *way.split(), "-i", "-o", "p", "p.o", "-Z", "one.o", "-Z", "two.o", "-Y")
+        if r.returncode:
+            return (r.stdout + r.stderr).decode()[:500]
+        out = session(where, "p", [command for command, _ in PARTS_SAID])
+        at = 0
+        for command, text in PARTS_SAID:
+            found = re.compile(text).search(out, at)
+            if not found:
+                return f"{command!r}: no {text!r} in {out[at:at + 1500]!r}"
+            at = found.end()
+
+    jobs = [(values, seed) for seed in range(1, 9)]
+    jobs += (
+        [(calls, way) for way in ("-O0", "-O", "-O -priv", "-O -lto")]
+        + [(nexts, way) for way in ("-O0", "-O -priv")]
+        + [(steps, "-O0"), (parted, "-O0")]
+    )
+    return lambda job: (r := job[0](job[1])) and f"{job[0].__name__} {job[1]}: {r}", jobs
 
 
 @Part("compiled by itself")
