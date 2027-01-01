@@ -254,7 +254,19 @@ void (v[2]);
 int f(char (*p)[], char (*q)[]) { return p - q; }
 struct s { struct s a; } x = { 1 };
 void f(void) { int x = f(); }
-int f(void) { return 100000000000; }""".split("\n")
+int f(void) { return 100000000000; }
+int a[3] = { 1, 2, [0] = 3 };
+int a[2] = { [2] = 1 };
+int a[2] = { [-1] = 1 };
+int n; int a[2] = { [n] = 1 };
+int a[2] = { .x = 1 };
+int a[2] = { [1] 1 };
+int a = { .x = 1 };
+struct s { int a; } x = { .b = 1 };
+struct s { int a; } x = { [0] = 1 };
+struct s { int a; } x = { .a.b = 1 };
+_Bool b; int f(void) { _Bool *p = &b; return *p * "a"; }
+unsigned char c; extern _Bool c;""".split("\n")
 
 
 @Part("wrong programs", needs_guest=False)
@@ -1071,7 +1083,7 @@ def lines(options):
     def same(where, file, level):
         out = []
         for option in [], ["-g"]:
-            old = [] if file == ["modern.c"] else ["-trad"]
+            old = [] if file[0] in ("modern.c", "c99.c") else ["-trad"]
             r = kb11cc(where, *level.split(), *option, *old, "-i", "-o", "p", *file)
             if r.returncode:
                 return (r.stdout + r.stderr).decode()[:500]

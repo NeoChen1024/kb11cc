@@ -103,6 +103,15 @@ struct node *cast(struct node *n, struct type *t)
 	u16 w[4];
 
 	t = plain(t);
+	if (t->q & Q_BOOL && !(f->q & Q_BOOL)) {
+		/* a comparison has the values 0 and 1 already */
+		if (n->op < O_EQ || n->op > O_NOT)
+			n = binary(O_NE, n, con((i32)0, &tint));
+		if (n->op == O_CON)
+			return con(n->v, t);
+		n->t = t;
+		return n;
+	}
 	if (t->k == K_VOID || f->k == t->k && f->k != K_PTR)
 		return t->k == K_VOID ? mk(O_CAST, t, n, (struct node *)0) : n->t == t || !(f->q & 3) ? n : mk(O_CAST, t, n, (struct node *)0);
 	if (!isscalar(f) || !isscalar(t)) {
@@ -147,7 +156,7 @@ static int isnull(struct node *n)
 struct node *convert(struct node *n, struct type *t, char *where)
 {
 	n = value(n);
-	if (isarith(n->t) && isarith(t))
+	if (isarith(t) && (isarith(n->t) || t->q & Q_BOOL && isscalar(n->t)))
 		return cast(n, t);
 	if (t->k == K_STRUCT && same(n->t, t))
 		return n;
@@ -375,6 +384,47 @@ static int truth(struct node *n)	/* 0, 1, or -1 if it is not known */
 
 static struct node *unary(void);
 
+static struct node *temporary(struct type *t)
+{
+	struct sym *s = newsym((struct name *)0, t, C_AUTO);
+
+	s->off = newslot(t);
+	return nameof(s);
+}
+
+static struct node *then(struct node *l, struct node *r)
+{
+	return l ? mk(O_COMMA, r->t, l, r) : r;
+}
+
+/* n op= r for a _Bool, where each value but 0 becomes 1. With post, the result is the old value. */
+static struct node *changebool(int op, struct node *n, struct node *r, int post)
+{
+	struct node *o = n->op == O_FIELD ? n->l : n, *first = 0, *old = 0, *p;
+
+	/* the address of the object can have effects */
+	if (o->op != O_NAME) {
+		p = temporary(ptrto(o->t));
+		first = mk(O_ASSIGN, p->t, p, mk(O_ADDR, p->t, o, (struct node *)0));
+		o = mk(O_DEREF, o->t, p, (struct node *)0);
+		if (n->op == O_FIELD) {
+			p = mk(O_FIELD, n->t, o, (struct node *)0);
+			p->s = n->s;
+			o = p;
+		}
+		n = o;
+	}
+	o = cast(value(n), &tint);
+	if (post) {
+		old = temporary(&tint);
+		first = then(first, mk(O_ASSIGN, &tint, old, o));
+		o = old;
+	}
+	n = mk(O_ASSIGN, plain(n->t), n, cast(binary(op, o, r), n->t));
+	n = then(first, n);
+	return post ? then(n, old) : n;
+}
+
 static struct node *step(int op, struct node *n, int post)
 {
 	struct node *r;
@@ -384,6 +434,8 @@ static struct node *step(int op, struct node *n, int post)
 		return n;
 	}
 	r = con((i32)(n->t->k == K_PTR ? size(n->t->to) : 1), &tint);
+	if (n->t->q & Q_BOOL)
+		return changebool(op, n, r, post);
 	n = mk(post ? O_POST : O_ASGOP, plain(n->t), n, r);
 	n->sub = op;
 	return n;
@@ -797,6 +849,8 @@ struct node *assignment(void)
 		error("a wrong type for an operator", (char *)0);
 		return l;
 	}
+	if (l->t->q & Q_BOOL)
+		return changebool(op, l, r, 0);
 	l = mk(O_ASGOP, plain(l->t), l, r);
 	l->sub = op;
 	return l;

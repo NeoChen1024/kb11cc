@@ -13,7 +13,7 @@ enum {
 	/* the words of the language */
 	T_ASM, T_AUTO, T_BREAK, T_CASE, T_CHAR, T_CONST, T_CONTINUE, T_DEFAULT, T_DO, T_DOUBLE, T_ELSE, T_ENUM, T_EXTERN,
 	T_FLOAT, T_FOR, T_GOTO, T_IF, T_INLINE, T_INT, T_LONG, T_REGISTER, T_RESTRICT, T_RETURN, T_SHORT, T_SIGNED, T_SIZEOF,
-	T_STATIC, T_STRUCT, T_SWITCH, T_TYPEDEF, T_UNION, T_UNSIGNED, T_VOID, T_VOLATILE, T_WHILE
+	T_STATIC, T_STRUCT, T_SWITCH, T_TYPEDEF, T_UNION, T_UNSIGNED, T_VOID, T_VOLATILE, T_WHILE, T_BOOL
 };
 
 /* The types. The order is important: all integers, then the floating point, then the others. */
@@ -22,6 +22,7 @@ enum { K_CHAR, K_UCHAR, K_SHORT, K_USHORT, K_INT, K_UINT, K_LONG, K_ULONG, K_FLO
 #define Q_VOLATILE 2
 #define Q_OLD 4			/* a function whose arguments are not known */
 #define Q_DOTS 8		/* a function with "..." */
+#define Q_BOOL 32		/* a K_UCHAR that is _Bool */
 #define Q_LATER 16		/* the type around a declarator in parentheses, which is not known yet */
 
 struct type {
@@ -137,7 +138,7 @@ void startblock(void);		/* what alloc() and intern() give from now on is only fo
 void freeblock(void);
 
 /* type.c */
-extern struct type tchar, tuchar, tint, tuint, tlong, tulong, tfloat, tdouble, tvoid;
+extern struct type tbool, tchar, tuchar, tint, tuint, tlong, tulong, tfloat, tdouble, tvoid;
 extern struct type *basic[];
 struct type *newtype(int k, struct type *to);
 struct type *ptrto(struct type *t);

@@ -147,7 +147,7 @@ int isdecl(void)
 		return tokname->sym && tokname->sym->sc == C_TYPEDEF;
 	case T_AUTO: case T_CHAR: case T_CONST: case T_DOUBLE: case T_ENUM: case T_EXTERN: case T_FLOAT: case T_INLINE: case T_INT:
 	case T_LONG: case T_REGISTER: case T_SHORT: case T_SIGNED: case T_STATIC: case T_STRUCT: case T_TYPEDEF: case T_UNION:
-	case T_UNSIGNED: case T_VOID: case T_VOLATILE:
+	case T_UNSIGNED: case T_VOID: case T_VOLATILE: case T_BOOL:
 		return 1;
 	}
 	return 0;
@@ -155,6 +155,7 @@ int isdecl(void)
 
 static struct type *specs(int *sc)
 {
+	static int told;
 	struct type *t = 0, *u;
 	int q = 0, c = C_NONE, k = -1, uns = 0, sgn = 0, lng = 0, shrt = 0, any = 0;
 
@@ -187,10 +188,20 @@ static struct type *specs(int *sc)
 		case T_FLOAT: k = K_FLOAT; break;
 		case T_DOUBLE: k = K_DOUBLE; break;
 		case T_VOID: k = K_VOID; break;
-		case T_LONG: lng = 1; break;
+		case T_LONG:
+			if (lng && !told) {
+				told = 1;
+				warn("long long has only 32 bits", (char *)0);
+			}
+			lng = 1;
+			break;
 		case T_SHORT: shrt = 1; break;
 		case T_SIGNED: sgn = 1; break;
 		case T_UNSIGNED: uns = 1; break;
+		case T_BOOL:
+			t = &tbool;
+			k = 100;
+			break;
 		case T_STRUCT:
 		case T_UNION:
 			k = tok;
@@ -514,6 +525,56 @@ static int address(struct node *n, struct node **base, i32 *off)
 	return 0;
 }
 
+/*
+ * Values with a place ({ [5] = 1, .name = 2 }) can come in any order. They wait in this list, in the order of the places, until
+ * their braces end.
+ */
+struct item {
+	struct item *next;
+	struct type *t;
+	struct sym *field;
+	struct node *n;
+	u16 off;
+};
+static struct item *items, *lastitem;
+static int collecting;
+static struct mark start;
+#define isplace(k) ((k) == '.' || (k) == '[')
+
+/* A later value for the same place replaces the first one. */
+static void later(struct type *t, struct sym *field, u16 off, struct node *n)
+{
+	struct item **p = lastitem && lastitem->off < off ? &lastitem->next : &items, *i;
+
+	while (*p && ((*p)->off < off || (*p)->off == off && field && (*p)->field && (*p)->field->bit_ < field->bit_))
+		p = &(*p)->next;
+	i = *p;
+	if (i == 0 || i->off != off || i->field != field) {
+		i = (struct item *)nalloc((int)sizeof(struct item));
+		i->next = *p;
+		*p = i;
+		if (i->next == 0)
+			lastitem = i;
+	}
+	i->t = t;
+	i->field = field;
+	i->off = off;
+	i->n = n;
+}
+
+/* A new value for a complete object: the values of its parts are not necessary. */
+static void drop(u16 off, u16 bytes)
+{
+	struct item **p = &items;
+
+	lastitem = 0;
+	while (*p)
+		if ((u16)((*p)->off - off) < bytes)
+			*p = (*p)->next;
+		else
+			p = &(*p)->next;
+}
+
 static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 {
 	struct node *base = 0, *l;
@@ -521,6 +582,10 @@ static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 	int k;
 
 	n = convert(n, plain(t), "the value at the start");
+	if (collecting) {
+		later(t, field, off, n);
+		return;
+	}
 	if (autovar) {
 		l = mk(O_ADDR, ptrto(t), nameof(autovar), (struct node *)0);
 		if (off)
@@ -561,13 +626,46 @@ static void put(struct type *t, struct sym *field, u16 off, struct node *n)
 		error("this needs a constant", (char *)0);
 }
 
+/* At the first [ or . of some braces. The result is 0 if outer braces had one before. */
+static int collect(void)
+{
+	if (collecting)
+		return 0;
+	mark(&start);
+	items = lastitem = 0;
+	return collecting = 1;
+}
+
+static void putitems(void)
+{
+	struct item *i;
+
+	collecting = 0;
+	for (i = items; i; i = i->next) {
+		if (autovar == 0 && i->off < pos)
+			error("this place has a value from before the first [ or .", (char *)0);
+		put(i->t, i->field, i->off, i->n);
+	}
+	release(&start);
+}
+
+/* After [n] or .name: the next part of the place, or the = before the value. */
+static void place(struct type *t, u16 off)
+{
+	if (isplace(tok))
+		return;
+	need('=');
+	if (tok == '{')
+		drop(off, size(t));
+}
+
 /* The values for an object of the type t at the distance `off`. The braces of an inner object can be missing. */
 static void initial(struct type *t, struct sym *field, u16 off)
 {
 	struct sym *s;
 	struct mark m;
-	int brace, i;
-	u16 n = 0;
+	int brace, i, mine = 0;
+	u16 n = 0, most = 0;
 
 	if (t->k == K_ARRAY) {
 		if (t->to->k <= K_UCHAR && (tok == T_STR || tok == '{' && peek() == T_STR)) {
@@ -580,7 +678,8 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			for (i = 0; i < toklen && (u16)i < t->u.n; i++)
 				if (autovar == 0 || tokstr[i]) {
 					put(t->to, (struct sym *)0, off + i, con((i32)tokstr[i], &tint));
-					release(&m);
+					if (!collecting)
+						release(&m);
 				}
 			next();
 			if (brace) {
@@ -593,19 +692,29 @@ static void initial(struct type *t, struct sym *field, u16 off)
 		if (!brace && t->u.n == 0)
 			only("this needs {", (char *)0);
 		while (tok != '}' && tok != T_EOF) {
+			if (tok == '[') {
+				mine |= collect();
+				next();
+				n = (u16)constant();
+				need(']');
+				place(t->to, off + n * size(t->to));
+			}
 			if (t->u.n && n >= t->u.n) {
 				error("too many values", (char *)0);
 				break;
 			}
 			initial(t->to, (struct sym *)0, off + n * size(t->to));
-			n++;
-			if (!brace && n >= t->u.n)
+			if (++n > most)
+				most = n;
+			if (!brace && (n >= t->u.n || tok == ',' && isplace(peek())))
 				break;
 			if (!accept(','))
 				break;
 		}
 		if (t->u.n == 0)
-			t->u.n = n;
+			t->u.n = most;
+		if (mine)
+			putitems();
 		if (brace)
 			need('}');
 		return;
@@ -614,7 +723,7 @@ static void initial(struct type *t, struct sym *field, u16 off)
 		struct node *e;
 
 		brace = accept('{');
-		if (!brace && autovar) {
+		if (!brace && autovar && !isplace(tok)) {
 			/* a structure can come from an expression */
 			e = assignment();
 			if (e->t->k == K_STRUCT) {
@@ -624,14 +733,32 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			error("this needs {", (char *)0);
 			return;
 		}
-		for (s = t->u.tag->mem; s && tok != '}' && tok != T_EOF; ) {
+		for (s = t->u.tag->mem; tok != '}' && tok != T_EOF; ) {
+			if (tok == '.') {
+				mine |= collect();
+				next();
+				for (s = t->u.tag->mem; s && s->name != tokname; s = s->next)
+					;
+				if (tok != T_NAME || s == 0) {
+					error("this needs a member", (char *)0);
+					break;
+				}
+				next();
+				if (t->u.tag->flags & F_UNION)
+					drop(off, size(t));
+				place(s->type, off + s->off);
+			}
+			if (s == 0)
+				break;
 			initial(s->type, s->bits_ ? s : (struct sym *)0, off + s->off);
 			s = t->u.tag->flags & F_UNION ? 0 : s->next;
-			if (!brace && s == 0)
+			if (!brace && (s == 0 || tok == ',' && isplace(peek())))
 				return;
 			if (!accept(','))
 				break;
 		}
+		if (mine)
+			putitems();
 		if (brace) {
 			if (tok != '}')
 				error("too many values", (char *)0);
@@ -642,7 +769,8 @@ static void initial(struct type *t, struct sym *field, u16 off)
 	brace = accept('{');
 	mark(&m);
 	put(t, field, off, assignment());
-	release(&m);
+	if (!collecting)
+		release(&m);
 	if (brace) {
 		accept(',');
 		need('}');

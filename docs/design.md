@@ -26,8 +26,9 @@ source files **[measured]** (2026-12-31, compiled with `kb11cc -O -priv`).
    Whole-program optimization (`-lto`) applies frame omission and register arguments per function automatically
    ([`linker.md`](linker.md)).
 6. **C89 plus targeted C99 and legacy support.** The language is C89 with K&R definitions plus C99 `//` comments,
-   mixed declarations, declarations in `for`, `inline`, and `restrict`. `long double` is `double`. `-trad` enables the
-   pre-C89 extensions required by 2.11BSD sources.
+   mixed declarations, declarations in `for`, `inline`, `restrict`, `_Bool`, and designated initializers. `long double`
+   is `double`, and `long long` is the 32-bit `long`, with a warning. `-trad` enables the pre-C89 extensions required by
+   2.11BSD sources.
 7. **Host-independent constant folding.** Constant evaluation uses explicit 16-bit and 32-bit integer arithmetic and
    software PDP-11 D-float routines (`dfloat.c`).
 8. **Identical table limits on host and target.** Both builds use the same table sizes by default so their outputs
@@ -48,6 +49,7 @@ Derived from the output of 2.11BSD `cc` (patch level 500) and from `csv.s`, `set
 | FP11 modes | Default is `double` and `int`. Code using 32-bit integer conversions switches to `long` and restores `int` |
 | `long` layout | High word at the lower address |
 | Structures | 2-byte alignment except for `char`; total size is always even |
+| `_Bool` | One byte with the value 0 or 1, unsigned. Passed and returned as a word, like `char` |
 | Bit fields | Packed from the least significant bit, always unsigned. A field does not cross a word boundary, and a `char` bit field does not cross a byte boundary. A `char` after bit fields may occupy the second byte of their word |
 
 Two system mechanisms rely on the `csv` frame:
@@ -243,6 +245,9 @@ and the kernel with `kb11cc` and compares their outputs against `cc`-built binar
 the newly compiled shell, `make`, compiler, assembler, and linker.
 
 ## Known limits
+
+- In a static object, a designator cannot go back to a place that got a value before the first designator of the same
+  braces: `{ 1, 2, [0] = 3 }` is an error. All other orders work, and a later value replaces an earlier one.
 
 Several 2.11BSD programs sit right at the PDP-11 memory boundary, where small code-size differences matter:
 

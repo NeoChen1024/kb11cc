@@ -1,7 +1,7 @@
 /* The types, and the names in the blocks. */
 #include "k1.h"
 
-struct type tchar = {K_CHAR}, tuchar = {K_UCHAR}, tshort = {K_SHORT}, tushort = {K_USHORT}, tint = {K_INT}, tuint = {K_UINT},
+struct type tbool = {K_UCHAR, Q_BOOL}, tchar = {K_CHAR}, tuchar = {K_UCHAR}, tshort = {K_SHORT}, tushort = {K_USHORT}, tint = {K_INT}, tuint = {K_UINT},
 	tlong = {K_LONG}, tulong = {K_ULONG}, tfloat = {K_FLOAT}, tdouble = {K_DOUBLE}, tvoid = {K_VOID};
 struct type *basic[] = {
 	&tchar, &tuchar, &tshort, &tushort, &tint, &tuint, &tlong, &tulong, &tfloat, &tdouble, &tvoid
@@ -84,7 +84,7 @@ struct type *plain(struct type *t)
 	if ((t->q & (Q_CONST | Q_VOLATILE)) == 0)
 		return t;
 	if (t->k <= K_VOID)
-		return basic[t->k];
+		return t->q & Q_BOOL ? &tbool : basic[t->k];
 	u = newtype(t->k, t->to);
 	*u = *t;
 	u->ptr = 0;
@@ -121,7 +121,7 @@ int same(struct type *a, struct type *b)
 
 	if (a == b)
 		return 1;
-	if (a->k != b->k)
+	if (a->k != b->k || (a->q ^ b->q) & Q_BOOL)
 		return 0;
 	switch (a->k) {
 	case K_PTR:
