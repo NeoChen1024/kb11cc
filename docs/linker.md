@@ -201,7 +201,8 @@ instructions to compile and link `sort.c` on 2.11BSD: 37.7 million with the orig
 ## The kernel
 
 The kernel Makefiles pass the output of `cc -S` through `sed`, which drops the embedded IR, so the 2.11BSD kernel is built
-without `-lto`. A trial build with `klto` ran all NeoPDP network and terminal tests. It needs three additions:
+without `-lto`. NeoPDP also builds a kernel with `klto`, only as a stress test (`make kernel-lto-pdp11`). It needs three
+additions:
 
 - The `sed` script that turns `splN()` calls into instructions must run on the assembly of each unit.
 - The functions that the other half of the kernel (`unix` or `netnix`) calls, the `attach` and `probe` functions that
