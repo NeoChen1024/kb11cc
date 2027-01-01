@@ -188,7 +188,7 @@ static int pass(char *name, char *in, char *out)
 	if (written && strcmp(name, "k1") == 0)
 		add("-vol");
 	if (debugging && strcmp(name, "k1") == 0)
-		add(optimize ? "-g" : "-g0");
+		add(optimize || second ? "-g" : "-g0");		/* -lto does not keep the places of the variables */
 	if (profile && (strcmp(name, "k3") == 0 || strcmp(name, "k4") == 0))
 		add("-p");
 	if (ownabi && strcmp(name, "k4") == 0)

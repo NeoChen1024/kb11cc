@@ -396,8 +396,8 @@ i32 nextvariable(i32 from, struct type *of, struct member *m, int *local)
 	return 0;
 }
 
-/* A variable in this part. */
-static int inpart(char *name, int n, struct type *t)
+/* A variable in this part. `kind`: only an external one (`v`), only a static one (`w`), or 0 for both. */
+static int inpart(char *name, int n, int kind, struct type *t)
 {
 	int c, outside = 0;
 	i32 here;
@@ -412,7 +412,7 @@ static int inpart(char *name, int n, struct type *t)
 		here = tell_(&table);
 		if (c == 'e')
 			outside = 1;
-		if (outside && (c == 'v' || c == 'w') && isname(name, here)) {
+		if (outside && (c == 'v' || c == 'w') && (kind == 0 || c == kind) && isname(name, here)) {
 			t->stars = t->basic = 0;
 			t->at = tell_(&table);
 			t->part = n;
@@ -428,27 +428,32 @@ static int inpart(char *name, int n, struct type *t)
 	return 0;
 }
 
-/* That of the file of `from`, or the first one. `extern int x[]` in one file says less than the definition in another one. */
+/* `extern int x[]` in one file says less than the definition in another one. */
+static int complete(struct type *t)
+{
+	return kindof(t) != '[' || elements(t);
+}
+
+/* That of the file of `from`, or the external one, or the first static one: as findobject(). */
 int findvariable(char *name, struct type *from, struct type *t)
 {
 	struct type other;
-	int n, some = 0;
+	int n, k, some = 0;
 
-	if (from->part >= 0 && inpart(name, from->part, t)) {
-		if (kindof(t) != '[' || elements(t))
+	if (from->part >= 0 && inpart(name, from->part, 0, t)) {
+		if (complete(t))
 			return 1;
 		some = 1;
 	}
-	for (n = 0; n < nparts; n++)
-		if (parts[n].types && inpart(name, n, &other)) {
-			if (!some)
-				*t = other;
-			some = 1;
-			if (kindof(&other) != '[' || elements(&other)) {
-				*t = other;
-				break;
+	for (k = 0; k < 2 && (k == 0 || !some); k++)
+		for (n = 0; n < nparts; n++)
+			if (parts[n].types && inpart(name, n, "vw"[k], &other)) {
+				if (!some || complete(&other))
+					*t = other;
+				some = 1;
+				if (complete(t))
+					return 1;
 			}
-		}
 	return some;
 }
 

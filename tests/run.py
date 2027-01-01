@@ -1515,6 +1515,122 @@ TRICKS_SAID = [
 ]
 
 
+# Small sessions: the files with the options of each one, the arguments of the link, and the commands.
+SESSIONS = {
+    # dummy() is one instruction before target(): a breakpoint there is not the end of the step into target()
+    "signal": (
+        {
+            "p": (
+                """#include <signal.h>
+int flag;
+void hand(s) { flag = 1; }
+void dummy() { }
+void target() { flag += 10; }
+main() {
+    signal(SIGUSR1, hand);
+    target();
+    return flag;
+}""",
+                "-g -O -ninl -priv",
+            )
+        },
+        "-i p.o",
+        [
+            ("b dummy", r"breakpoint 1: _dummy"),
+            ("b p.c:8", r"breakpoint 2: _main"),
+            ("run", r"breakpoint 2\n_main\S*  p\.c:8\n"),
+            ("p (int)target - (int)dummy", r"\n2\n"),
+            ("c 30", r"^the program ended with the code 11\n"),
+        ],
+    ),
+    # a second signal comes in the function of the first one, and then the program goes on without a stop
+    "signals": (
+        {
+            "p": (
+                """#include <signal.h>
+int x;
+void hand(s) { if (s == SIGUSR1) kill(getpid(), SIGUSR2); x++; }
+main() {
+    signal(SIGUSR1, hand); signal(SIGUSR2, SIG_IGN); kill(getpid(), SIGUSR1); x += 10;
+    x += 20;
+    signal(SIGINT, hand); kill(getpid(), SIGINT); x += 100;
+    return x; }""",
+                "-g",
+            )
+        },
+        "-i p.o",
+        [
+            ("run", r"signal 30\n_kill"),
+            ("si", r"signal 31\n_kill\S*\n"),
+            ("c 0", r"^interrupt\n_kill\S*\n"),
+            ("b hand", r"breakpoint 1: _hand"),
+            ("c", r"breakpoint 1\n_hand\S*  p\.c:3\n"),
+            ("n", r"_main\S*  p\.c:7\n.*\n"),
+            ("c", r"^the program ended with the code 132\n"),
+        ],
+    ),
+    # framed() has arguments in registers and the usual frame, with a word for the first argument
+    "words": (
+        {
+            "p": (
+                """#include <setjmp.h>
+jmp_buf env; extern int quiet(); int framed(a) { if (setjmp(env)) return 0; return quiet(a, 7); } main() { return framed(5); }""",
+                "-g -O -lto",
+            ),
+            "q": ("int quiet(a, b) { return a + b; }", "-O"),
+        },
+        "-i p.o q.o",
+        [("b quiet", "breakpoint 1"), ("run", "breakpoint 1"), ("bt", r">0 .*_quiet\S*\(000005, 000007\)\n#1 .*_framed")],
+    ),
+    # the static function and the static object of another file have the same names
+    "names": (
+        {
+            "a": ("extern int foo(), bar(); int (*fp)() = foo; main() { return (*fp)() + bar(); }", "-g -O"),
+            "b": ("static long x = 1; int foo() { return 1 + (int)x++; }", "-g -O"),
+            "c": ("static int foo() { return 2; } int x = 42; int bar() { x++; return foo(); }", "-g -O"),
+        },
+        "-i a.o -Z b.o -Z c.o -Y",
+        [
+            ("b main", "breakpoint 1"),
+            ("run", "breakpoint 1"),
+            ("p fp", r"0\d+ <_foo>"),
+            ("p fp == foo", r"\n1\n"),
+            ("what x", r"^int\n"),
+            ("p x", r"^42\n"),
+            ("b bar", "breakpoint 2"),
+            ("c", "breakpoint 2"),
+            ("p fp == foo", r"\n0\n"),
+        ],
+    ),
+    "statics": (
+        {
+            "a": ("static int mine = 11; int fa() { return mine; }", "-O"),
+            "b": ("static int mine = 22; int fb() { return mine; }", "-O"),
+            "c": ("extern int fa(), fb(); main() { return fa() + fb(); }", "-O"),
+        },
+        "-i a.o b.o c.o",
+        [("b fb", "breakpoint 1"), ("run", "breakpoint 1"), ("p *(int *)&mine", r"\n22\n")],
+    ),
+    # the places of the variables are those of -O0, and the code of the program is another one
+    "places": (
+        {"p": ("main(argc) { int i, s = 0; for (i = 0; i < 3; i++) s += argc; return s; }", "-g -lto")},
+        "-i p.o",
+        [("b main", "breakpoint 1"), ("run", "breakpoint 1"), ("p i", "no such name: i"), ("p argc", r"\n1\n")],
+    ),
+    # both breakpoints at one place count, and a breakpoint at the end of `f`
+    "ends": (
+        {"p": ("int two(a) { return a + 2; } main() { int k = two(1); k += two(k); return k; }", "-g")},
+        "-i p.o",
+        [
+            ("b two", "breakpoint 1"),
+            ("tb two", "breakpoint 2"),
+            ("run", "breakpoint 1"),
+            ("b main+26", "breakpoint 2"),
+            ("f", r"breakpoint 2\n_main\+26 .*\n.*\nr0 = 000003 "),
+            ("b", r"1: _two.*\n2: _main\+26 .*\n"),
+        ],
+    ),
+}
 # With -lto, the arguments come in registers. framed() has the usual frame, and quiet() has no table.
 REGISTERS = {
     "quiet": """int quiet(a, b) { int k, s = a; for (k = 0; k < b; k++) s += k * a; for (k = 0; k < a; k++) s ^= k * b; return s ? s : quiet(a + 1, b); }""",
@@ -1618,7 +1734,8 @@ def debugger(options):
         out = session(where, "p", [command for command, _ in expected])
         at = 0
         for command, text in expected:
-            found = re.compile(text).search(out, at)
+            # `^`: without any other output before it
+            found = re.compile(text[1:]).match(out, at) if text[:1] == "^" else re.compile(text).search(out, at)
             if not found:
                 return f"{command!r}: no {text!r} in {out[at:at + 1500]!r}"
             at = found.end()
@@ -1650,6 +1767,18 @@ def debugger(options):
         where, wrong = compiled("kdb-tricks", TRICKS, way)
         return wrong or said(where, TRICKS_SAID)
 
+    def small(name):
+        files, link, expected = SESSIONS[name]
+        where = place(f"kdb-{name}")
+        shutil.copy(compiler / "kdb", where)
+        for n, (text, options_) in files.items():
+            (where / f"{n}.c").write_text(text)
+            r = kb11cc(where, *options_.split(), "-c", f"{n}.c")
+            if r.returncode:
+                return (r.stdout + r.stderr).decode()[:500]
+        r = kb11cc(where, *["-g"] * any("-g" in o for _, o in files.values()), "-o", "p", *link.split())
+        return (r.stdout + r.stderr).decode()[:500] if r.returncode else said(where, expected)
+
     def registers(way):
         """At each instruction, `bt` goes back to the start of the program."""
         where, wrong = compiled("kdb-registers", REGISTERS, way)
@@ -1675,6 +1804,7 @@ def debugger(options):
         + [(nexts, way) for way in ("-O0", "-O -priv")]
         + [(steps, "-O0"), (parted, "-O0"), (tricks, "-O0")]
         + [(registers, way) for way in ("-O0", "-O -priv", "-O -lto")]
+        + [(small, name) for name in SESSIONS]
     )
     return lambda job: (r := job[0](job[1])) and f"{job[0].__name__} {job[1]}: {r}", jobs
 

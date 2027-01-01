@@ -315,7 +315,7 @@ int findsymbol(char *name, int data, struct symbol *s)
 
 #define FILENAME 037			/* the linker puts one before the symbols of each object */
 
-int finddata(char *name, struct place *user, struct symbol *s)
+int findobject(char *name, int data, struct place *user, struct symbol *s)
 {
 	struct symbol found;
 	int file = 0, own = -1, best = 0, good;
@@ -335,7 +335,7 @@ int finddata(char *name, struct place *user, struct symbol *s)
 			file++;
 			continue;
 		}
-		if (!ISDATA(s))
+		if (data ? !ISDATA(s) : !ISCODE(s))
 			continue;
 		good = s->type & S_EXT ? 2 : file == own ? 3 : 1;
 		if (good > best && same(s, '_', name)) {
@@ -344,7 +344,7 @@ int finddata(char *name, struct place *user, struct symbol *s)
 		}
 	}
 	if (best == 0)
-		return findsymbol(name, 1, s);		/* a name of the assembler */
+		return findsymbol(name, data, s);	/* a name of the assembler */
 	*s = found;
 	return 1;
 }

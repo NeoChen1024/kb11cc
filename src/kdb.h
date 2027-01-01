@@ -51,7 +51,8 @@ int code(struct place *p, u16 *word);	/* a word of the code, from the file. 0: t
 int filedata(u16 at, u16 *word);	/* a word of the data as the program has it at its start */
 char *symname(struct symbol *s);
 int findsymbol(char *name, int data, struct symbol *s);	/* a name of C or of the assembler. data: also an object, or only code */
-int finddata(char *name, struct place *user, struct symbol *s);	/* an object as this function, or 0, sees it: first that of its file */
+/* A name as the function `user`, or 0, sees it: first that of its file. A function in an overlay has the address of its thunk. */
+int findobject(char *name, int data, struct place *user, struct symbol *s);
 int findcode(char *name, struct place *p);		/* the function, and not its thunk */
 char *function(struct place *p);	/* the name of the function of this place, or 0. Then: */
 extern struct place fstart;		/* where it starts */

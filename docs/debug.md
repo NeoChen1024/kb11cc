@@ -26,7 +26,7 @@ working directory.
 
 | Pass | Role |
 |---|---|
-| `k1 -g` | Emits `ln` before each statement, `f` after each function, and `ty` lines for types ([`ir.md`](ir.md)). Under `-O0`, receives `-g0` and also emits `pl` records for local variable slots |
+| `k1 -g` | Emits `ln` before each statement, `f` after each function, and `ty` lines for types ([`ir.md`](ir.md)). Under `-O0` without `-lto`, receives `-g0` and also emits `pl` records for local variable slots |
 | `k2`, `k4` | Store per-function line numbers in a side table indexed from each instruction, keeping pass memory limits and generated code unchanged |
 | `k3` | Formats `/#LINE`, `/#"FILE"`, `/#rWORDS`, and `/#TYPE` assembly comments (ignored by `/bin/as`), and resolves `-O0` local variable frame offsets |
 | `kas -g` | Parses those comments into the object's `klin` and `klty` trailing sections |
@@ -86,7 +86,7 @@ Each object contributes one `klty` part in link order. The payload is newline-de
 |---|---|
 | `fNAME TYPE` | Function with return `TYPE`. Subsequent lines up to the next `f` or `e` belong to this function |
 | `aPLACE NAME TYPE` | Function parameter at byte offset `PLACE` from the first parameter (`4(r5)`) |
-| `lPLACE NAME TYPE` | Local variable at signed byte offset `PLACE` relative to `r5` (`-O0` only) |
+| `lPLACE NAME TYPE` | Local variable at signed byte offset `PLACE` relative to `r5` (`-O0` without `-lto` only) |
 | `sSIZE HASH NAME`, `uSIZE HASH NAME` | `struct` or `union` definition of `SIZE` bytes; member lines follow. `HASH` hashes the member text |
 | `mPLACE NAME TYPE` | Member at byte offset `PLACE`. Bit fields use `PLACE:LOW:BITS` (word offset, lowest bit, bit width) |
 | `e` | End of function records; file-level declarations follow |

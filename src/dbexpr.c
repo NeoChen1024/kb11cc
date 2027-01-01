@@ -23,6 +23,7 @@ static struct type scope;	/* the context */
 static int infunction, regs;	/* the words of its arguments that came in registers */
 static int starts;		/* it did nothing yet, so they are still there */
 static struct place home;	/* its start */
+static int inside;		/* it has a name, so this place is right */
 
 void setframe(int n)
 {
@@ -32,15 +33,15 @@ void setframe(int n)
 	char *name;
 	int k;
 
+	if (n < 0)
+		fail("`bt` has no such call", "");
 	frame = n;
 	current = -1;
 	scope.stars = 0;
 	scope.basic = 'i';
 	scope.part = -1;
 	scope.func = 0;
-	infunction = 0;
-	if (n < 0)
-		fail("`bt` has no such call", "");
+	infunction = inside = 0;
 	if (!alive)
 		return;
 	firstcall(&c);
@@ -63,6 +64,7 @@ void setframe(int n)
 	name = function(&p);
 	starts = n == 0 && name && p.at == fstart.at;
 	home = fstart;
+	inside = name != 0;
 	if (name && *name == '_' && nparts && findfunction(name + 1, fnumber, &scope))
 		infunction = 1;
 	regs = lineat(&p, &l) ? l.regs : 0;
@@ -256,7 +258,7 @@ static void byname(struct val *v, char *name)
 	static char *registers[] = { "r0", "r1", "r2", "r3", "r4", "r5", "sp", "pc", "ps" };
 	struct member m;
 	struct symbol s;
-	struct place p;
+	struct place p, *user;
 	i32 at = 0;
 	int k, local;
 
@@ -272,7 +274,8 @@ static void byname(struct val *v, char *name)
 				fail(now.args ? "this argument came in a register, which can have something else now: " :
 				    "the place of the arguments is not known", now.args ? name : "");
 			}
-	if (finddata(name, infunction ? &home : (struct place *)0, &s)) {
+	user = inside ? &home : (struct place *)0;
+	if (findobject(name, 1, user, &s)) {
 		v->at = s.value;
 		if (!findvariable(name, &scope, &v->t)) {
 			v->t = scope;
@@ -281,10 +284,7 @@ static void byname(struct val *v, char *name)
 		return;
 	}
 	if (findcode(name, &p)) {
-		v->at = p.at;
-		/* as in the program: a function in an overlay has the address of its thunk */
-		if (p.ov && findsymbol(name, 0, &s) && thunk(s.value, &p))
-			v->at = s.value;
+		v->at = findobject(name, 0, user, &s) ? s.value : p.at;
 		functiontype(name, &scope, &v->t);
 		return;
 	}

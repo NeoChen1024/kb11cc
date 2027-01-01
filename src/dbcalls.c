@@ -268,6 +268,17 @@ static int framed(void)		/* the function starts with the call of csv */
 	return code(&fstart, &w) && CSV(w);
 }
 
+/* This frame, or the same one in a function with arguments in registers: then csv cannot make it. */
+static int usual(void)
+{
+	struct place p;
+	u16 w, second;
+
+	p = fstart;
+	p.at += 2;
+	return framed() || code(&fstart, &w) && w == 010546 && code(&p, &second) && second == 010605;	/* MOV R5,-(SP); MOV SP,R5 */
+}
+
 static int linked;		/* the stack has R5 and the overlay of the caller below the return address */
 
 /* The depth at a place. */
@@ -277,7 +288,7 @@ static void depthat(struct place *p)
 	char *name = function(p);
 	struct depth found;
 	u16 here = p->at;
-	int some = 0, going, csv;
+	int some = 0, going, made;
 
 	d.sp = d.r5 = d.old = 0;
 	d.known = 0;
@@ -286,7 +297,7 @@ static void depthat(struct place *p)
 		return;
 	fn = fstart;
 	last = fend;
-	csv = framed();
+	made = framed() ? 4 : usual() ? 8 : 0;		/* the bytes that make the frame */
 	d.known = KNOWNSP | KEPT;
 	if (strcmp(name, "cret") == 0) {
 		d.known = KNOWNR5;
@@ -295,14 +306,13 @@ static void depthat(struct place *p)
 	} else if (strcmp(name, "csv") == 0 || strncmp(name, "ovhndlr", 7) == 0) {
 		d.sp = 2;
 		linked = 1;
-	} else if (csv) {
-		if (here >= fn.at + 4) {
-			linked = 1;
-			d.known = KNOWNR5;
-			d.r5 = 2;
-		}
+	} else if (made && here >= fn.at + made) {
+		linked = 1;
+		d.known = KNOWNR5;
+		d.r5 = 2;
 		return;
-	}
+	} else if (made == 4)
+		return;
 	nblocks = 0;
 	jumps(fn.at);
 	while (b = blocks, 1) {
@@ -335,6 +345,8 @@ static void depthat(struct place *p)
 		d.known = 0;
 }
 
+#define LONG(w) (((w) & 077) >= 060 || ((w) & 067) == 027)	/* the last operand has a second word */
+
 static int iscall(struct place *p)	/* JSR PC is before this place: its length, or 0 */
 {
 	struct place q;
@@ -342,10 +354,10 @@ static int iscall(struct place *p)	/* JSR PC is before this place: its length, o
 
 	q = *p;
 	q.at -= 4;
-	if (code(&q, &word) && word >> 6 == 0047 && ((word & 077) >= 060 || (word & 067) == 027))
+	if (code(&q, &word) && word >> 6 == 0047 && LONG(word))
 		return 4;
 	q.at += 2;
-	return code(&q, &word) && word >> 6 == 0047 ? 2 : 0;
+	return code(&q, &word) && word >> 6 == 0047 && !LONG(word) ? 2 : 0;
 }
 
 void incall(struct call *c, struct place *p)
@@ -386,7 +398,7 @@ static int countwords(struct place *caller, int back)
 	}
 	q = *caller;
 	q.at -= back;
-	k = function(&q) && framed();
+	k = function(&q) && usual();
 	if (n)
 		return n > 8 ? 8 : n + k;
 	if (!k)

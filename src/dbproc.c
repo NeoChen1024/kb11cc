@@ -23,7 +23,7 @@ u16 reg[8], ps;
 static struct file core;
 static u16 stackstart;
 static i32 coredata, corestack;
-static u16 corebase;		/* the address of the first byte of the data in the core */
+static u16 corebase, coreend;	/* the addresses of its data */
 
 /* In the user structure, from the place of R0 on: /usr/include/machine/reg.h */
 static int places[] = { 0, -3, -11, -10, -9, -7, -4, 1, 2 };
@@ -86,7 +86,7 @@ void opencore(char *name)
 	corestack = coredata + size;
 	stackstart = -ctob(userword((u16)&((struct user *)0)->u_ssize));
 	corebase = onespace ? 0 : database;	/* the code is then a part of the data */
-	dataend = corebase + size;
+	coreend = corebase + size;
 }
 
 int peek(u16 at, u16 *word)
@@ -102,7 +102,7 @@ int peek(u16 at, u16 *word)
 		return filedata(at, word);
 	if (at >= stackstart)
 		seek_(&core, corestack + (at - stackstart));
-	else if (at < dataend)
+	else if (at < coreend)
 		seek_(&core, coredata + (at - corebase));
 	else
 		return 0;
@@ -126,6 +126,7 @@ void here(struct place *p)
 /* ---- Breakpoints ---- */
 
 #define MOST 20
+#define ALL (MOST + 3)		/* the last ones are for the steps */
 #define BPT 3
 static struct stop {
 	struct place p;
@@ -134,8 +135,8 @@ static struct stop {
 	u8 in;			/* the process has BPT there now, and not `word` */
 	u16 sp;			/* only with SP from here on, or 0 */
 	char *condition;
-} stops[MOST + 2];		/* the last two are for the steps */
-static int late;		/* a step stopped in the handler of a signal: its own trap comes after the handler */
+} stops[ALL];
+static int atend;		/* the last stop was also the end of a step */
 static int fresh;		/* the program did nothing yet: a breakpoint at its first instruction counts */
 
 /* A word of the code of the process. The overlay must be there. 0: it cannot change. */
@@ -156,7 +157,7 @@ static void takeout(void)
 {
 	struct stop *s;
 
-	for (s = stops; s < stops + MOST + 2; s++)
+	for (s = stops; s < stops + ALL; s++)
 		if (s->in) {
 			setcode(&s->p, s->word);
 			s->in = 0;
@@ -168,13 +169,12 @@ static int same(struct place *a, struct place *b)
 	return a->at == b->at && a->ov == b->ov;
 }
 
-/* All breakpoints, but not those at the place `not`. */
-static void insert(struct place *not)
+static void insert(void)
 {
 	struct stop *s;
 
-	for (s = stops; s < stops + MOST + 2; s++) {
-		if (!s->used || !s->on || not && same(&s->p, not) || !code(&s->p, &s->word))
+	for (s = stops; s < stops + ALL; s++) {
+		if (!s->used || !s->on || !code(&s->p, &s->word))
 			continue;
 		if (!setcode(&s->p, BPT)) {
 			takeout();
@@ -188,7 +188,7 @@ static int stopat(struct place *p)
 {
 	struct stop *s;
 
-	for (s = stops; s < stops + MOST + 2; s++)
+	for (s = stops; s < stops + ALL; s++)
 		if (s->used && s->on && same(&s->p, p))
 			return 1;
 	return 0;
@@ -204,7 +204,18 @@ static void drop(struct stop *s)
 
 void settle(void)		/* before each command: an error can have left these */
 {
-	stops[MOST].used = stops[MOST + 1].used = 0;
+	stops[MOST].used = stops[MOST + 1].used = stops[MOST + 2].used = 0;
+}
+
+/* A temporary stop, for example behind a call: SP is there as it was, so that a deeper call of the same function does not count. */
+static void mark(int k, struct place *p, u16 sp)
+{
+	struct stop *s = &stops[MOST + k];
+
+	s->p = *p;
+	s->sp = sp;
+	s->once = 0;
+	s->on = s->used = 1;
 }
 
 static void ended(void)
@@ -212,7 +223,7 @@ static void ended(void)
 	struct stop *s;
 
 	pid = alive = 0;
-	for (s = stops; s < stops + MOST + 2; s++)
+	for (s = stops; s < stops + ALL; s++)
 		s->in = 0;
 	settle();
 }
@@ -370,10 +381,10 @@ static void needs(void)			/* a process that can run */
 }
 
 /*
- * Behind a SIGTRAP: a breakpoint at this place, or 0 if it has none (or if it is `not`). `counts`: one of them is a reason to stop,
- * and it is that one. Two can have one place, for example one of the user at the end of a step.
+ * Behind a SIGTRAP: a breakpoint at this place, or 0 if it has none. `counts`: one of them is a reason to stop, and it is that one.
+ * Two can have one place, for example one of the user at the end of a step.
  */
-static struct stop *reached(struct place *not, int *counts)
+static struct stop *reached(int *counts)
 {
 	struct stop *s, *found = 0;
 	struct place p;
@@ -381,61 +392,92 @@ static struct stop *reached(struct place *not, int *counts)
 	*counts = 0;
 	reg[PC] -= 2;
 	here(&p);
-	if (!stopat(&p) || not && same(&p, not)) {
-		reg[PC] += 2;		/* the end of a step, or BPT in the program itself */
+	if (!stopat(&p)) {
+		reg[PC] += 2;		/* BPT in the program itself */
 		return 0;
 	}
 	pokereg(PC, reg[PC]);
-	for (s = stops; s < stops + MOST + 2 && !*counts; s++)
+	for (s = stops; s < stops + ALL; s++)
 		if (s->used && s->on && same(&s->p, &p)) {
-			found = s;
-			*counts = reg[SP] >= s->sp && (!s->condition || truth(s->condition));
+			if (found == 0)
+				found = s;
+			if (reg[SP] < s->sp || s->condition && !truth(s->condition))
+				continue;
+			if (!*counts)
+				found = s;
+			*counts = 1;
+			if (s >= stops + MOST)
+				atend = 1;
+			if (s->once)
+				drop(s);
 		}
-	if (*counts && found->once)
-		drop(found);
 	return found;
 }
 
-/* An instruction. 0: another stop, or the end. */
+#define SIGRETURN 0104547		/* sys sigreturn */
+
+/* An instruction without a signal. sigreturn changes PS, and then no trap comes: this needs a stop where the program goes on. */
+static int plainstep(void)
+{
+	struct call c;
+	struct place p;
+	u16 word, old;
+
+	fresh = 0;
+	here(&p);
+	if (!code(&p, &word) || word != SIGRETURN || (firstcall(&c), !nextcall(&c)) || !nextcall(&c) || !code(&c.place, &old)
+	    || !setcode(&c.place, BPT)) {
+		ask(PT_STEP, (u16)1, (u16)0);
+		return waits() && signal_ == SIGTRAP;
+	}
+	ask(PT_CONTINUE, (u16)1, (u16)0);
+	if (!waits())
+		return 0;
+	setcode(&c.place, old);
+	if (signal_ != SIGTRAP)
+		return 0;
+	pokereg(PC, (u16)(reg[PC] - 2));
+	return 1;
+}
+
+/*
+ * An instruction. 0: another stop, or the end. If a signal waits, its function comes first, and the kernel does not step it. So the
+ * program goes on to a temporary stop at this instruction, and the step is behind it. A step with the signal would trap too, but
+ * such a trap does not tell if it is the end of the step or a breakpoint, and it can come much later.
+ */
 static int one(void)
 {
 	struct stop *s;
 	struct place p;
-	int counts, n = signal_ == SIGTRAP ? 0 : signal_, request = PT_STEP;
+	int counts, n = signal_ == SIGTRAP ? 0 : signal_;
+	u16 sp = reg[SP];
 
 	needs();
-	fresh = 0;
-	if (n == 0) {
-		ask(PT_STEP, (u16)1, (u16)0);
-		return waits() && signal_ == SIGTRAP;
-	}
-	/* first comes the handler of the signal, which the kernel does not step: it needs the breakpoints, but not the one here */
+	if (n == 0)
+		return plainstep();
 	here(&p);
-	for (;;) {
-		insert(&p);
-		ask(request, (u16)1, (u16)n);
+	mark(2, &p, sp);
+	do {
+		insert();
+		fresh = 0;
+		ask(PT_CONTINUE, (u16)1, (u16)n);
 		if (!waits())
 			return 0;
 		takeout();
 		if (signal_ != SIGTRAP)
-			return 0;
-		s = reached(&p, &counts);
-		if (s == 0)
-			return 1;
-		if (counts) {
-			late = 1;
-			if (s < stops + MOST)
-				printf("breakpoint %d\n", (int)(s - stops) + 1);
-			return 0;
+			break;
+		if ((u16)(reg[PC] - 2) == p.at && reg[SP] == sp && (p.ov == 0 || p.ov == overlay)) {
+			stops[MOST + 2].used = 0;
+			pokereg(PC, p.at);
+			return plainstep();
 		}
-		if (stopped)
-			return 0;
-		ask(PT_STEP, (u16)1, (u16)0);
-		if (!waits() || signal_ != SIGTRAP)
-			return 0;
+		s = reached(&counts);
+		if (counts && s < stops + MOST)
+			printf("breakpoint %d\n", (int)(s - stops) + 1);
 		n = 0;
-		request = PT_CONTINUE;
-	}
+	} while (s && !counts && !stopped && plainstep());
+	stops[MOST + 2].used = 0;
+	return 0;
 }
 
 /* Runs to a breakpoint or to another stop. 0: the process ended. The result is its number, or -1 for another stop. */
@@ -449,9 +491,9 @@ static int run(void)
 	here(&p);
 	if (!fresh && stopat(&p) && !one())
 		return pid ? -1 : 0;
-	fresh = 0;
 	for (;;) {
-		insert((struct place *)0);
+		insert();
+		fresh = 0;
 		n = signal_ == SIGTRAP ? 0 : signal_;
 		ask(PT_CONTINUE, (u16)1, (u16)n);
 		if (!waits())
@@ -459,13 +501,9 @@ static int run(void)
 		takeout();
 		if (signal_ != SIGTRAP)
 			return -1;
-		s = reached((struct place *)0, &counts);
-		if (s == 0) {
-			if (!late)
-				return -1;
-			late = 0;
-			continue;
-		}
+		s = reached(&counts);
+		if (s == 0)
+			return -1;
 		if (counts)
 			return (int)(s - stops) + 1;
 		if (stopped || !one())
@@ -473,21 +511,12 @@ static int run(void)
 	}
 }
 
-/* A temporary stop behind a call: SP is there as it was, so that a deeper call of the same function does not count. */
-static void mark(int k, struct place *p, u16 sp)
-{
-	struct stop *s = &stops[MOST + k];
-
-	s->p = *p;
-	s->sp = sp;
-	s->once = 0;
-	s->on = s->used = 1;
-}
-
 static int runto(void)			/* 1: at one of these, 0: another stop, or the end */
 {
-	int n = run();
+	int n;
 
+	atend = 0;
+	n = run();
 	settle();
 	if (n > 0 && n <= MOST)
 		printf("breakpoint %d\n", n);
@@ -517,7 +546,6 @@ void start(char *arguments)
 	if (kernel)
 		needs();
 	killit();
-	late = 0;
 	line = malloc((unsigned)(strlen(program) + strlen(arguments) + 12));
 	sprintf(line, "exec %s%s %s", strchr(program, '/') ? "" : "./", program, arguments);
 	fflush(stdout);
@@ -581,8 +609,12 @@ static int next(int in)
 	u16 word, sp;
 	int k;
 
+	char *name;
+
 	here(&p);
-	if (!code(&p, &word) || word >> 6 != 0047)	/* JSR PC */
+	name = function(&p);
+	/* _sigreturn does not return to sigtramp */
+	if (!code(&p, &word) || word >> 6 != 0047 /* JSR PC */ || name && strcmp(name, "sigtramp") == 0)
 		return one();
 	back = p;
 	k = word >> 3 & 7;
@@ -645,7 +677,6 @@ void finish(void)
 {
 	struct call c, caller;
 	u16 word;
-	int there;
 
 	needs();
 	firstcall(&c);
@@ -653,8 +684,8 @@ void finish(void)
 	if (!nextcall(&caller) || !code(&caller.place, &word))
 		fail("the return address of this function is not known", "");
 	mark(0, &caller.place, (u16)(caller.sp));
-	there = runto();
+	runto();
 	showplace(0);
-	if (there)
+	if (atend)
 		printf("r0 = %s (%d)\n", octal(reg[0]), (i16)reg[0]);
 }
