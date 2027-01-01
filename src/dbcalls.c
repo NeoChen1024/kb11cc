@@ -457,6 +457,21 @@ static int fromnetwork(struct place *p)
 	return name && strcmp(name, "Kretu") == 0;
 }
 
+/*
+ * A system call, a trap or an interrupt starts here. The PC that it saved is not a return address, but it can look like one: that
+ * of a user program is also a place in the kernel.
+ */
+static int isentry(char *name)
+{
+	static char *names[] = { "syscall", "trap", "call", "call1", "emt", 0 };
+	char **p;
+
+	for (p = names; kernel && name && *p; p++)
+		if (strcmp(name, *p) == 0)
+			return 1;
+	return 0;
+}
+
 int nextcall(struct call *c)
 {
 	struct place caller, own;
@@ -469,10 +484,9 @@ int nextcall(struct call *c)
 	if (name && strcmp(name, "sigtramp") == 0)
 		/* jsr pc,(r0); mov sp,r0; add $6,r0; mov r0,-(sp); jsr pc,_sigreturn */
 		return interrupted(c, own.at - fstart.at >= 012 ? 2 : 0);
-	if (fromnetwork(&own)) {
-		c->missing = 1;
+	c->missing = fromnetwork(&own);
+	if (c->missing || isentry(name))
 		return 0;
-	}
 	depthat(&own);		/* that before the JSR and that behind it are the same */
 	name = function(&own);
 	ofc = name == 0 || *name == '_';
