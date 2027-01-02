@@ -2,6 +2,7 @@
 #include <setjmp.h>
 #include "k2.h"
 #include "read.h"
+#include "tmpmem.h"
 
 extern jmp_buf start;		/* ir.c */
 
@@ -17,9 +18,46 @@ struct context *cur;
 /* ---- Pieces ---- */
 
 int inreg[NREG];
-int places, cut, vbase, naming;
+int places, cut, vbase, naming, rootlabels;
 u8 *lab;
+struct tmpmem *marks;
+u8 reading;
 struct slotinfo *info;
+#define MARKS (MARKPAGE / (int)sizeof(struct mark))	/* in a page of `marks` */
+static struct mark *page;	/* the last one, which stays in its frame: only markof() uses `marks` */
+static int pageno, written;
+
+void startmarks(char *room)
+{
+	marks = (struct tmpmem *)room;
+	tmpmem_init(marks, room + sizeof(struct tmpmem), MARKPAGE, MARKFRAMES);
+	pageno = -1;
+}
+
+struct mark *markof(int l, int changes)
+{
+	if (l / MARKS != pageno || changes && !written) {
+		pageno = l / MARKS;
+		written = changes;
+		if ((page = (struct mark *)tmpmem_get(marks, (unsigned long)pageno, changes)) == 0) {
+			pageno = -1;
+			giveup();
+		}
+	}
+	return page + l % MARKS;
+}
+
+/* A piece is read again: no block of a mark is that of this reading. */
+void nextreading(void)
+{
+	int l;
+
+	if (marks && ++reading == 0) {
+		for (l = 0; l < places; l++)
+			markof(l, 1)->reading = 0;
+		reading = 1;
+	}
+}
 static int outs;		/* the blocks that leave the piece, at the end of the text */
 
 static int leaving(int place)	/* a new one of them */
@@ -35,8 +73,21 @@ static int leaving(int place)	/* a new one of them */
 
 int labelblock(register int l)
 {
+	register struct mark *m;
+	int b;
+
 	if (l >= (piece ? places : MAXLABEL))
 		giveup();
+	if (marks && piece && cur->body == 0) {
+		m = markof(l, 0);
+		if (m->reading != reading) {
+			b = (m->lab & ~ENTRY) != piece ? leaving(l) : newblk();
+			m = markof(l, 1);	/* now for a write */
+			m->reading = reading;
+			m->block = b;
+		}
+		return m->block;
+	}
 	if (cur->labels[l] == 0)
 		cur->labels[l] = piece && cur->body == 0 && (lab[l] & ~ENTRY) != piece ? leaving(l) : newblk();
 	if (l > cur->nlabels)
@@ -99,23 +150,42 @@ static void toregisters(void)
 			}
 }
 
+/* The block of label l in `marks`, if another piece jumps to it and this reading has it; or 0 */
+static int entry(int l)
+{
+	register struct mark *m = markof(l, 0);
+
+	return m->lab == (piece | ENTRY) && m->reading == reading ? m->block : 0;
+}
+
 /* The optimizer: all labels of the piece to which another one jumps. `first` is the block at its start. */
 static void enterlabels(int first)
 {
 	register int l, k, any = 0;
-	int n = 0;
+	int n = 0, b;
 
 	for (k = 0; k < NREG; k++)
 		any |= inreg[k] && cur->slots[inreg[k]];
-	for (l = 1; l < places; l++)
-		n += lab[l] == (piece | ENTRY) && cur->labels[l];
-	/* the first block of the text is that of the first entry */
-	k = dispatch(n, 0);
-	for (l = 1; l < places; l++)
-		if (lab[l] == (piece | ENTRY) && cur->labels[l]) {
-			pool[k++] = l;
-			pool[k++] = any ? fromregisters(cur->labels[l], 0) : cur->labels[l];
-		}
+	if (marks) {
+		for (l = 1; l < places; l++)
+			n += entry(l) != 0;
+		/* the first block of the text is that of the first entry */
+		k = dispatch(n, 0);
+		for (l = 1; l < places; l++)
+			if ((b = entry(l)) != 0) {
+				pool[k++] = l;
+				pool[k++] = any ? fromregisters(b, 0) : b;
+			}
+	} else {
+		for (l = 1; l < places; l++)
+			n += lab[l] == (piece | ENTRY) && cur->labels[l];
+		k = dispatch(n, 0);
+		for (l = 1; l < places; l++)
+			if (lab[l] == (piece | ENTRY) && cur->labels[l]) {
+				pool[k++] = l;
+				pool[k++] = any ? fromregisters(cur->labels[l], 0) : cur->labels[l];
+			}
+	}
 	in[bl[1].last].x = any ? fromregisters(first, piece == 1) : first;
 }
 
@@ -200,7 +270,7 @@ void readfunction(char *name)
 	ncalls = 0;
 	cur = 0;
 	mark = workmark();
-	cur = newcontext(MAXVALUE, MAXVARS - 1, piece ? places : MAXLABEL);
+	cur = newcontext(MAXVALUE, MAXVARS - 1, piece ? rootlabels : MAXLABEL);
 	spent = 0;
 	openbody();
 	b = newblk();

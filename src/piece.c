@@ -5,12 +5,21 @@
  */
 #include <setjmp.h>
 #include "k2.h"
+#include "tmpmem.h"
 
 extern jmp_buf start;		/* ir.c */
 
-#define MAXPIECE 60
+#define MAXPIECE 126		/* its number and ENTRY are in a byte */
+#define MAXITEM 32000		/* the numbers of the items in a function are ints, which have 16 bits on the PDP-11 */
 int smallest = 120, largest = 360;	/* instructions in a piece */
-#define MAXPLACE 2000		/* labels in a function */
+#define MAXPLACE 10000		/* labels in a function: where[] has 2 bytes of the work area for each one while divide() works */
+/*
+ * The tables of the labels are in the work area if it has room for them. Else, and with -mem, each label has a mark in a table of
+ * libtmpmem, which takes less of the work area if there are more than DENSE labels. The work area has no room for the tables of
+ * more than MOSTDENSE labels.
+ */
+#define DENSE 512
+#define MOSTDENSE 2000
 #define MAXVAR (ARGINFO + ARGWORDS - 1)
 static int cuts[MAXPIECE + 2];	/* the item behind each piece, and 0 for the last one */
 static int npieces;
@@ -59,17 +68,18 @@ static void access_(register int t)
 	i->uses = i->uses + weight > 30000 ? 30000 : i->uses + weight;
 }
 
-/* The first walk: the pieces, the variables, and the item of each label. */
+/* The first walk: the pieces, the variables, and the item of each label. where[] has zeros up to the largest label. */
 static void divide(u16 *where)
 {
-	int n = 0, count = 0, best = 0, atbest = 0, depth = 0, k, n_, c, t;
+	int n = 0, count = 0, best = 0, atbest = 0, depth = 0, k, n_, c, t, zeroed = 0;
 	char *s;
 
 	places = weight = 1;
 	npieces = jumps_ = 0;
 	for (;;) {
 		c = next();
-		n++;
+		if (++n > MAXITEM)
+			giveup();
 		switch (c) {
 		case X_EOF:
 			fatal("a function without an end");
@@ -87,6 +97,8 @@ static void divide(u16 *where)
 			k = num();
 			if (k >= MAXPLACE)
 				giveup();
+			while (zeroed <= k)
+				where[zeroed++] = 0;
 			where[k] = n;
 			if (k >= places)
 				places = k + 1;
@@ -155,6 +167,15 @@ static int numberof(int n)		/* the piece of an item */
 	return k + 1;
 }
 
+static void entering(int l, int k)	/* label l is in another piece than k */
+{
+	if (marks == 0) {
+		if (lab[l] != k)
+			lab[l] |= ENTRY;
+	} else if (markof(l, 0)->lab != k)
+		markof(l, 1)->lab |= ENTRY;
+}
+
 /* The second walk: the labels to which another piece jumps. */
 static void findentries(void)
 {
@@ -171,9 +192,7 @@ static void findentries(void)
 			ip++;
 			num();
 			num();
-			l = num();
-			if (lab[l] != k)
-				lab[l] |= ENTRY;
+			entering(num(), k);
 		} else if (c == X_SW || c == X_CASE)
 			num();
 		else if (c != X_JP) {
@@ -181,8 +200,7 @@ static void findentries(void)
 			continue;
 		}
 		l = num();
-		if (lab[l] != k)
-			lab[l] |= ENTRY;
+		entering(l, k);
 		if (c == X_SW)
 			num();
 	}
@@ -225,11 +243,15 @@ static void startagain(i32 at)		/* behind the name of the function */
 
 int pieces(char *name)
 {
-	static int k, phase, item_, base, n;	/* longjmp() must not change these */
+	static int k, phase, item_, base, n, paged;	/* longjmp() must not change these */
 	static i32 from, at_;
 	u16 *where;
+	char *room, *end;
+	struct mark *m;
 
 	from = place();
+	paged = inmemory;
+again:
 	phase = 0;
 	if (setjmp(start)) {
 		if (phase == 0) {
@@ -237,6 +259,13 @@ int pieces(char *name)
 			piece = argalways = naming = 0;
 			nshared = 1;
 			worked_ = 0;
+			if (marks)
+				tmpmem_close(marks);
+			else if (places > DENSE && !paged) {
+				paged = 1;	/* the work area had no room for the tables of the labels */
+				goto again;
+			}
+			marks = 0;
 			return 0;
 		}
 		if (phase++ > 1)
@@ -246,16 +275,34 @@ int pieces(char *name)
 		skip(next());
 		workfree((unsigned)0);
 		info = (struct slotinfo *)zeros(MAXVAR + 1, (int)sizeof(struct slotinfo));
-		where = (u16 *)zeros(MAXPLACE, 2);
-		lab = (u8 *)where;
+		/* lab[] or `marks` stay behind info[], and where[] behind them only while divide() works */
+		room = work_((int)sizeof(struct tmpmem) + MARKFRAMES * MARKPAGE, 1);
+		where = (u16 *)work_(MAXPLACE, 2);
+		marks = 0;
+		lab = 0;
 		argalways = 0;
 		divide(where);
-		for (n = 1; n < places; n++)	/* each number is in the place of an older one */
-			lab[n] = where[n] ? numberof((int)where[n]) : 0;
-		lab[0] = 0;
+		if (places <= DENSE || places <= MOSTDENSE && !paged) {
+			lab = (u8 *)room;
+			for (n = 1; n < places; n++)	/* each number is in a place below that of where[n] */
+				lab[n] = where[n] ? numberof((int)where[n]) : 0;
+			lab[0] = 0;
+			end = (char *)&lab[places];
+		} else {
+			startmarks(room);
+			for (n = 0; n < places; n++) {
+				m = markof(n, 1);
+				m->lab = n && where[n] ? numberof((int)where[n]) : 0;
+				m->reading = 0;
+				m->block = 0;
+			}
+			reading = 0;
+			end = room + sizeof(struct tmpmem) + MARKFRAMES * MARKPAGE;
+		}
+		rootlabels = marks ? 0 : places;
 		startagain(from);
 		findentries();
-		worked_ = ((char *)&lab[places] - (char *)info + 7) & ~7;
+		worked_ = (end - (char *)info + 7) & ~7;
 		for (n = 1; n <= MAXVAR; n++) {
 			if (n >= ARGINFO)
 				info[n].t = info[n].map;
@@ -271,6 +318,7 @@ int pieces(char *name)
 		vbase = items = 0;
 		for (piece = 1; piece <= npieces; piece++) {
 			cut = cuts[piece - 1];
+			nextreading();
 			readfunction(name);
 			vbase += nval;
 			findorder();
@@ -312,6 +360,7 @@ int pieces(char *name)
 			at_ = place();
 			item_ = items;
 			base = vbase;
+			nextreading();
 			readfunction(name);
 			optimize();
 		} else {
@@ -319,6 +368,7 @@ int pieces(char *name)
 			items = item_;
 			vbase = base;
 			inlining = 2;
+			nextreading();
 			readfunction(name);
 			inlining = 1;
 			findorder();
@@ -333,5 +383,8 @@ int pieces(char *name)
 	piece = argalways = 0;
 	nshared = 1;
 	worked_ = 0;
+	if (marks)
+		tmpmem_close(marks);
+	marks = 0;
 	return 1;
 }

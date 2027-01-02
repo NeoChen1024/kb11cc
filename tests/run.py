@@ -1426,6 +1426,30 @@ int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); 
         if b"it has too many names" not in r.stdout or out.stdout != b"%d\n" % sum(range(each * len(files))):
             return f"{r}, {out}"
 
+    def labels(where, _):
+        """A function with 1500 labels: k2 keeps their tables in libtmpmem and does the function in pieces. Before, it copied the
+        function, and k3 had no room for it on 2.11BSD."""
+        body = "".join(f"\tx = (x * 3 + {i}) & 1023; if (x > {i * 7 % 1000}) y ^= x; else y = (y + {i}) & 4095;\n" for i in range(500))
+        (where / "f.c").write_text(
+            f'#include <stdio.h>\nint f(x) int x; {{ int y = 0;\n{body}\treturn y; }}\n'
+            'int main() { printf("%d %d\\n", f(3), f(500)); return 0; }\n'
+        )
+        text = run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", "f.c"], where).stdout
+        k1 = run([BUILD / "k1"], where, input=text).stdout
+        (where / "f.k1").write_bytes(k1)
+        with open(where / "f.k1") as f:  # k2 reads its input again
+            k2 = run([BUILD / "k2"], where, stdin=f)
+        pieces = re.findall(rb"(?m)^P ", run([BUILD / "irtext"], where, input=k2.stdout).stdout)
+        if k2.returncode or len(pieces) < 2:
+            return f"k2 does not do the function in pieces: exit {k2.returncode}, {len(pieces)} marks of pieces"
+        r = kb11cc(where, "-O", "-o", "p", "f.c")
+        host = run([*HOST, "-o", "host", "f.c"], where)
+        if r.returncode or host.returncode:
+            return (r.stdout + r.stderr + host.stdout + host.stderr).decode()[:500]
+        got, want = result(guest(["./p"], where)), result(run(["./host"], where))
+        if got != want:
+            return f"the program gives {got}, not {want}"
+
     def strings(where, _):
         """A table of strings, which are in other units than the table: an object with a large number of outside names."""
         texts = [f"text number {n}" for n in range(1450)]
@@ -1443,6 +1467,7 @@ int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); 
         (floating, None),
         (floating, "main"),
         (large, None),
+        (labels, None),
         (many, None),
         (strings, None),
         (two, "small large"),

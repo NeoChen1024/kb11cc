@@ -3,8 +3,25 @@
 
 /* read2.c. A large function comes in pieces */
 extern int places;		/* the numbers of the places are below this one */
-extern u8 *lab;			/* for each label its piece, and ENTRY if another piece jumps to it */
+extern u8 *lab;			/* for each label its piece, and ENTRY if another piece jumps to it; 0 if `marks` has them */
 #define ENTRY 128
+/*
+ * With more labels, their tables would need more of the work area than a piece can give. Then each label has a mark in `marks`, a
+ * table of libtmpmem (docs/tmpmem.md).
+ */
+struct mark {
+	u8 lab;			/* as lab[] */
+	u8 reading;		/* `block` is that of this reading of a piece */
+	i16 block;
+};
+extern struct tmpmem *marks;
+#define MARKPAGE 512
+#define MARKFRAMES 2
+extern u8 reading;
+void startmarks(char *room);	/* read2.c: `marks` in room, which has sizeof(struct tmpmem) + MARKFRAMES * MARKPAGE bytes */
+struct mark *markof(int l, int changes);	/* changes != 0: the caller writes it. It stays valid until the next call */
+void nextreading(void);		/* before each reading of a piece */
+extern int rootlabels;		/* labels in the function itself, with its pieces: places, or 0 with `marks` */
 extern int cut;			/* the item behind the piece, or 0 */
 extern int vbase;		/* the values of the piece are above this one */
 #define NREG 2

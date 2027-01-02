@@ -105,6 +105,11 @@ limit, accounting for one third of all instructions **[measured]** (2026-12-31, 
 - Variables live across pieces reside in the frame. The two most frequent non-address-taken variables occupy `r4` and
   `r3` unless the function calls `setjmp`.
 - Cross-piece jumps target piece entry stubs that synchronize the shared register variables.
+- The tables of the labels take 3 bytes of the work area of `k2` for each label. If the work area has no room for them, or
+  with `-mem`, a function with more than 512 labels keeps a mark of 4 bytes for each label in a table of libtmpmem
+  ([`tmpmem.md`](tmpmem.md)), with 2 pages of 512 bytes in the work area.
+- A function in pieces can have 10000 labels, 126 pieces, and 32000 items, because an `int` of the PDP-11 counts them.
+  On 2.11BSD, `kb11cc -O` compiles a function of 1100 `if`-`else` statements with 3300 labels **[measured]** (2027-01-02).
 - If a pass still runs out of space on a piece, `kb11cc` retries `k2` without shared register variables (`-mem`), and
   finally without splitting (`-whole`, falling back to `k3`).
 
@@ -146,7 +151,7 @@ The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1
 Strict type-based aliasing from C89 is not assumed, because legacy 2.11BSD code violates it. So a store through a pointer
 can change every global, and a loop with such a store keeps the globals in memory.
 
-2.11BSD `cc -O` builds the first stage. With it, the text of `k2` is 56640 of 65536 bytes and that of `k4` is 55616 bytes
+2.11BSD `cc -O` builds the first stage. With it, the text of `k2` is 57472 of 65536 bytes and that of `k4` is 55616 bytes
 **[measured]** (2027-01-02).
 `klto` has the least room for data: 56990 of 65536 bytes **[measured]** (2027-01-02).
 
