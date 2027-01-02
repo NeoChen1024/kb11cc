@@ -84,6 +84,21 @@ static char *join(char *a, char *b)
 	return s;
 }
 
+/* The path of a pass. Each one is made only once, because one command can compile many files in 64 KiB. */
+static char *passpath(char *name)
+{
+	static char *names[8], *paths[8];
+	int k;
+
+	for (k = 0; k < 8 && names[k]; k++)
+		if (strcmp(names[k], name) == 0)
+			return paths[k];
+	if (k == 8)
+		fatal("too many passes", "");
+	names[k] = name;
+	return paths[k] = join(passes, name);
+}
+
 static void add(char *s)
 {
 	if (nargs >= maxargs)
@@ -130,12 +145,16 @@ static void preprocess(void)
 {
 	int i;
 
+	static char *include;
+
 	nargs = 0;
-	add(join(passes, "kcpp"));
+	add(passpath("kcpp"));
 #ifndef pdp11
 	if (getenv("KB11_ROOT")) {
+		if (include == 0)
+			include = join(getenv("KB11_ROOT"), "/usr/include");
 		add("-S");
-		add(join(getenv("KB11_ROOT"), "/usr/include"));
+		add(include);
 	}
 #endif
 	add("-D__KB11CC__=1");
@@ -165,7 +184,7 @@ static int lean;		/* this object will be without code */
 static int pass(char *name, char *in, char *out)
 {
 	nargs = 0;
-	add(join(passes, name));
+	add(passpath(name));
 	if (big && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
 		add("-big");
 	if (tight && (strcmp(name, "k2") == 0 || strcmp(name, "k4") == 0))
@@ -222,62 +241,68 @@ static int append(char *object, char *ir)
 /* The object of a file from its assembly. */
 static int assemble(char *file, char *s, int last, char *output)
 {
-	char *o;
+	char *o, *made = 0;
+	int r;
 
 	nargs = 0;
-	add(join(passes, "kas"));
+	add(passpath("kas"));
 	add("-u");
 	add("-V");		/* as cc: only the linker knows the address of a function in an overlay */
 	if (debugging && kind(file) == 'c')
 		add("-g");
 	add("-o");
-	o = last == 'c' && output ? output : suffix(file, ".o");
+	o = last == 'c' && output ? output : (made = suffix(file, ".o"));
 	add(o);
 	add(s);
-	if (run((char *)0, (char *)0))
-		return 1;
-	if (second && !profile && kind(file) == 'c' && append(o, temp[1])) {
+	r = run((char *)0, (char *)0);
+	if (r == 0 && second && !profile && kind(file) == 'c' && append(o, temp[1])) {
 		fprintf(stderr, "kb11cc: %s is not complete\n", o);
-		return 1;
+		r = 1;
 	}
-	return 0;
+	if (made)		/* free(0) of 2.11BSD is not safe */
+		free(made);
+	return r != 0;
 }
 
 /* Up to the step with the letter `last`. The result is 0 if it is right. */
 static int compile(char *file, int last, char *output)
 {
-	char *s = file, *o;
-	int i;
+	char *s = file, *o, *made = 0;
+	int i, r = 1;
 
 	if (kind(file) == 'c') {
 		preprocess();
 		add(file);
-		o = last == 'E' ? output : last == 'P' ? suffix(file, ".i") : temp[0];
+		o = last == 'E' ? output : last == 'P' ? (made = suffix(file, ".i")) : temp[0];
 		if (run((char *)0, o))
-			return 1;
-		if (last == 'E' || last == 'P')
-			return 0;
-		s = last != 'S' ? temp[3] : output ? output : suffix(file, ".s");
+			goto end;
+		if (last == 'E' || last == 'P') {
+			r = 0;
+			goto end;
+		}
+		s = last != 'S' ? temp[3] : output ? output : (made = suffix(file, ".s"));
 		if (pass("k1", temp[0], temp[1]))
-			return 1;
+			goto end;
 		o = temp[1];
 		simpler = optimize == 1 ? 2 : 0;
 		lean = slim && last != 'S' && !profile;
-		if (lean)
-			return pass("k3", o, s) || assemble(file, s, last, output);
+		if (lean) {
+			r = pass("k3", o, s) || assemble(file, s, last, output);
+			goto end;
+		}
 		do {
 			i = optimize ? pass("k2", o, temp[0]) : 0;
 			if (i == 0 && optimize > 1)
 				i = pass("k4", temp[0], temp[2]);
 		} while (i == 3 && ++simpler <= 2);	/* 3: a piece of a function is too large */
-		if (i)
-			return 1;
-		if (pass("k3", optimize == 0 ? o : optimize == 1 ? temp[0] : temp[2], s))
-			return 1;
+		if (i || pass("k3", optimize == 0 ? o : optimize == 1 ? temp[0] : temp[2], s))
+			goto end;
 	}
-	if (last == 'S' || last == 'E' || last == 'P')
-		return 0;
-	return assemble(file, s, last, output);
+	r = last == 'S' || last == 'E' || last == 'P' ? 0 : assemble(file, s, last, output);
+end:
+	if (made)
+		free(made);
+	return r;
 }
 /*
  * The options in the environment come before those of the command. So `KB11CC=-lto make` gives them to a program with many
@@ -434,7 +459,7 @@ static void link_(void)
 		setenv("KLDSIZE", "1", 1);	/* see ldlto.c. -s is an option of ld */
 	if (noinline)
 		setenv("KLDNINL", "1", 1);
-	add(join(passes, "kld"));
+	add(passpath("kld"));
 	add("-X");
 	s = profile == 2 ? GCRT0 : profile ? MCRT0 : CRT0;
 #ifndef pdp11

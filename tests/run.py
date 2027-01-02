@@ -2282,6 +2282,26 @@ def itself(options):
     return generation(options, "itself", lambda where, *arguments: kb11cc(where, "-priv", *arguments), ("-g",))
 
 
+@Part("the command", needs_guest=False)
+def command_here(options):
+    """kb11cc keeps no memory for a file after it: one command can compile many files in the 64 KiB of 2.11BSD."""
+    where = place("command")
+
+    def one(_):
+        r = run(["cc", "-std=gnu89", "-g", "-fsanitize=address", "-o", "kb11cc", HERE.parent / "src" / "kb11cc.c"], where)
+        if r.returncode:
+            return (r.stdout + r.stderr).decode()[:500]
+        files = [f"c{i}.c" for i in range(10)]
+        for i, f in enumerate(files):
+            (where / f).write_text(f"int f{i}(a) int a; {{ return a + {i}; }}\n")
+        for options_ in ["-O", "-c"], ["-S"], ["-P"]:
+            r = run(["./kb11cc", f"-B{BUILD}/", *options_, *files], where, env=dict(os.environ, ASAN_OPTIONS="detect_leaks=1"))
+            if r.returncode or b"leaked" in r.stderr:
+                return f"kb11cc {' '.join(options_)}: exit {r.returncode}, {r.stderr.decode()[-300:]}"
+
+    return one, [0]
+
+
 @Part("the command on 2.11BSD")
 def command(options):
     """kb11cc on 2.11BSD: from a file of C to a program that runs."""
