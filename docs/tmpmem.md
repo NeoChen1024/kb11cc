@@ -71,7 +71,7 @@ of `tmpmem_get` gives 0. `spills` and `loads` count the pages that the library w
 - `tmstr_put` gives `TMSTR_NONE` (0xFFFF) if there is no room, or after an error of the file.
 
 `tmstr_putn(t, p, n)` keeps n bytes that can have zeros, for example a `struct`. It has the same limits, with n bytes for the
-text and its 0 byte. If n is 0, it takes 1 byte.
+text and its 0 byte. If n is 0, it takes 1 byte with a 0, so the text is empty. Then p can be 0.
 
 `tmstr_get(t, n)` gives text n, or 0 after an error. Each call of `tmstr_put` and `tmstr_get` uses one page, so the rule of
 `tmpmem_get` applies. With 2 frames, the result of `tmstr_get` stays valid during the next call.

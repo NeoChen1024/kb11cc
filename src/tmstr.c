@@ -53,7 +53,10 @@ unsigned tmstr_putn(struct tmstr *t, const void *s, unsigned n)
 
 	if (p == 0)
 		return TMSTR_NONE;
-	memcpy(p, s, n);
+	if (n)
+		memcpy(p, s, n);
+	else
+		*p = 0;		/* its byte: an empty text */
 	return at;
 }
 

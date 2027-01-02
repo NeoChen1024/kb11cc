@@ -64,7 +64,7 @@ struct tmstr {
 
 int tmstr_init(struct tmstr *t, void *buf, unsigned size, int nframes);	/* as tmpmem_init */
 unsigned tmstr_put(struct tmstr *t, const char *s);	/* the number of a copy of s; TMSTR_NONE if there is no room, or an error */
-unsigned tmstr_putn(struct tmstr *t, const void *s, unsigned n);	/* as tmstr_put, for n bytes; n = 0 takes 1 byte */
+unsigned tmstr_putn(struct tmstr *t, const void *s, unsigned n);	/* as tmstr_put, for n bytes; n = 0 takes 1 byte, a 0 */
 char *tmstr_get(struct tmstr *t, unsigned n);		/* the text, valid as a result of tmpmem_get; 0 after an error */
 void tmstr_back(struct tmstr *t, unsigned n);		/* forgets this text and all after it */
 

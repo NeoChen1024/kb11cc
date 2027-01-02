@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200112L		/* ftruncate, also with -std=c89 on a host */
 #endif
 #include <sys/types.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
@@ -98,6 +99,25 @@ static int makefile(struct tmpmem *tm)
 }
 
 /* A page of the file goes into a frame, or from it. A read behind the end of the file gives zeros. */
+/* All bytes of a page, also after a signal or a part of them. A read stops at the end of the file. The result is their number. */
+static int whole(int fd, unsigned char *p, unsigned size, int writes)
+{
+	unsigned done = 0;
+	int n;
+
+	while (done < size) {
+		n = writes ? (int)write(fd, (char *)p + done, size - done) : (int)read(fd, (char *)p + done, size - done);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 || (n == 0 && writes))
+			return -1;
+		if (n == 0)
+			break;
+		done += (unsigned)n;
+	}
+	return (int)done;
+}
+
 static int move(struct tmpmem *tm, int frame, int writes)
 {
 	unsigned char *p = tm->frames + ((unsigned)frame << tm->shift);
@@ -107,7 +127,7 @@ static int move(struct tmpmem *tm, int frame, int writes)
 	if (lseek(tm->fd, (off_t)tm->page[frame] << tm->shift, 0) < 0)
 		return tm->err = -1;
 	if (writes) {
-		if (write(tm->fd, (char *)p, size) != (int)size)
+		if (whole(tm->fd, p, size, 1) != (int)size)
 			return tm->err = -1;
 		tm->spills++;
 		tm->dirty[frame] = 0;
@@ -115,7 +135,7 @@ static int move(struct tmpmem *tm, int frame, int writes)
 			tm->top = tm->page[frame] + 1;
 		return 0;
 	}
-	n = (int)read(tm->fd, (char *)p, size);
+	n = whole(tm->fd, p, size, 0);
 	if (n < 0)
 		return tm->err = -1;
 	memset(p + n, 0, size - n);

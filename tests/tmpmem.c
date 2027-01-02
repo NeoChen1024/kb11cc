@@ -351,6 +351,9 @@ static void bytes(void)
 	check(tmstr_putn(&t, a, 30) == 64, "a record that does not fit goes to the next page");
 	check(tmstr_putn(&t, b, 64) == 128 && tmstr_putn(&t, a, 0) == 192 && tmstr_putn(&t, a, 1) == 193, "a page, no byte, a byte");
 	check(tmstr_putn(&t, a, 65) == TMSTR_NONE && t.mem.err == 0, "more than a page");
+	k = (int)tmstr_putn(&t, b, 1);	/* b[0] is not 0 */
+	tmstr_back(&t, (unsigned)k);
+	check(tmstr_putn(&t, (char *)0, 0) == (unsigned)k && (p = tmstr_get(&t, (unsigned)k)) != 0 && *p == 0, "no byte from no place: an empty text");
 	check((p = tmstr_get(&t, 30)) != 0 && memcmp(p, b, 30) == 0, "the second record");
 	check((p = tmstr_get(&t, 64)) != 0 && memcmp(p, a, 30) == 0, "the third record");
 	check((p = tmstr_get(&t, 128)) != 0 && memcmp(p, b, 64) == 0, "the record of a page");
