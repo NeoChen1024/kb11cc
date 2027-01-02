@@ -682,7 +682,7 @@ static char *sourcefile(void)
 	return names[1][pass == 1 && nnames < FILES ? nnames++ : FILES - 1];
 }
 
-static struct sym *external;	/* of the last expression: the symbol of another file */
+static int external;		/* of the last expression: the number of the symbol of another file */
 
 static void outbyte(u16 v, int type)
 {
@@ -729,9 +729,7 @@ static void outword(u16 v, int type, int relative)
 		return;
 	if (type == T_EXT) {
 		mode = 0666;
-		for (r = nfixed; SYM(r) != external; r++)
-			;
-		r = (r - nfixed) << 4 | 010;
+		r = (external - nfixed) << 4 | 010;
 	} else {
 		type &= KIND;
 		if (type > T_BSS) {
@@ -814,7 +812,7 @@ static void expression(void)
 				if (overlay && t == (T_TEXT | T_EXT))
 					t = T_EXT;
 				if (t == T_EXT) {
-					external = s;
+					external = tok - SYMBOL;
 					b = 0;
 				}
 			}
@@ -890,7 +888,7 @@ static void newexpression(void)
 static struct {
 	u16 value;
 	int type, relative;
-	struct sym *external;
+	int external;
 } extra[2];			/* the words behind an instruction */
 static int nextra;
 
