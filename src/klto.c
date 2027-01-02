@@ -668,7 +668,8 @@ static void calls(int n)
 	next();
 	name_();
 	while ((c = next()) != X_END) {
-		count++;
+		if (c != X_LINE && c != X_TYPE && c != X_PLACE)
+			count++;	/* -g does not change the code */
 		t = c < X_PLAIN ? XTYPES[c & 7] : 0;
 		switch (c < X_PLAIN ? c >> 3 : c) {
 		case X_PUSH:

@@ -1128,6 +1128,10 @@ def lines(options):
             return "-g gives another program"
 
     def one(job):
+        if job[0] in SOURCES:  # large functions
+            where = place(f"lines-{job[0]}")
+            shutil.copytree(HERE.parent / "src", where, dirs_exist_ok=True)
+            return same(where, [f"{n}.c" for n in SOURCES[job[0]]], job[1])
         if isinstance(job[0], Path):
             file, level = job
             where = place(f"lines-{file.stem}{level.replace(' ', '')}")
@@ -1168,6 +1172,7 @@ def lines(options):
     ways = ["main two more w.s", "main -Z two more -Y w.s", "-r"]
     levels = ["-O0", "-O1", "-O", "-O -size", "-O -cut", "-O -lto -ninl"]  # each file must have a function in the program
     jobs = [(w, k) for w in ways for k in levels] + [(ways[0], "-O -priv")]
+    jobs += [(p, "-O -lto") for p in SOURCES]
     return one, jobs + [(f, k) for f in sorted((HERE / "c").glob("*.c")) for k in ("-O0", "-O", "-O -lto")]
 
 
