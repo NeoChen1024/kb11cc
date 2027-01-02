@@ -280,6 +280,35 @@ def wrong(options):
     return one, WRONG
 
 
+# C that the front end takes, but C89 and C99 do not: each program exits with 0 on 2.11BSD.
+ACCEPTED = [
+    # a member for the first element without its braces: its values end with the element, and later objects keep their own
+    "struct s { int a; }; struct s x[1] = { .a = 1 }; int y = 2; int z = 3;\nint main(void) { return !(x[0].a == 1 && y == 2 && z == 3); }",
+    # a definition with the type of a typedef does not give that type to the next definition
+    "typedef int (*F(a))(); F g { return 0; } double h(long x) { return x; } F k { return 0; }\n"
+    "int main(void) { return sizeof k() != sizeof(char *) || g(); }",
+]
+
+
+@Part("accepted programs")
+def accepted(options):
+    """ACCEPTED, and a name of a file with the code 1 in it (as the mark of k1 for names in libtmpmem) with -g."""
+
+    def one(n):
+        if n == len(ACCEPTED):
+            r = run([BUILD / "k1", "-g"], HERE, input=b'# 1 "\001name"\nint f(void) { return 0; }\n')
+            return None if r.returncode == 0 and b"\001name" in r.stdout else f"k1 -g: exit {r.returncode}, {r.stderr[:300]}"
+        where = place(f"accepted{n}")
+        (where / "a.c").write_text(ACCEPTED[n] + "\n")
+        r = kb11cc(where, "-O", "-o", "a", "a.c")
+        if r.returncode:
+            return f"{ACCEPTED[n]}: {(r.stdout + r.stderr).decode()[:300]}"
+        r = result(guest(["./a"], where))
+        return None if r == b"exit 0\n" else f"{ACCEPTED[n]}: {r.decode()}"
+
+    return one, range(len(ACCEPTED) + 1)
+
+
 @Part("damaged programs", needs_guest=False)
 def damaged(options):
     """Changes of single words in the test programs never stop the front end with a signal or an endless loop."""

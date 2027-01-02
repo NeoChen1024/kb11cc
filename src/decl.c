@@ -578,7 +578,8 @@ static void later(struct type *t, struct sym *field, u16 off, struct node *n)
 	while (*p && ((*p)->off < off || (*p)->off == off && field && (*p)->field && (*p)->field->bit_ < field->bit_))
 		p = &(*p)->next;
 	i = *p;
-	if (i == 0 || i->off != off || i->field != field) {
+	/* each value of a field has a symbol of its own (fieldsym()): the same field has the same bit */
+	if (i == 0 || i->off != off || (i->field ? !field || i->field->bit_ != field->bit_ : field != 0)) {
 		i = (struct item *)nalloc((int)sizeof(struct item));
 		i->next = *p;
 		*p = i;
@@ -786,7 +787,7 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			initial(mb.type, mb.bits ? fieldsym(&mb) : (struct sym *)0, off + mb.off);
 			k = t->u.tag->flags & F_UNION ? 0 : mb.next;
 			if (!brace && (k == 0 || tok == ',' && isplace(peek())))
-				return;
+				break;
 			if (!accept(','))
 				break;
 		}
@@ -1050,6 +1051,7 @@ void program(void)
 	mark(&m);
 	while (tok != T_EOF) {
 		release(&m);
+		named = 0;	/* only a type of this declaration: a typedef of before keeps its own */
 		if (accept(';'))
 			continue;
 		sc = C_NONE;

@@ -186,14 +186,16 @@ struct name *intern(char *s, int n)
 
 	for (i = 0; i < n; i++)
 		h = (h * 31 + (s[i] & 0177)) & 077777;
-	/* a name with its text in `later` starts with LATER, which no name in the memory has */
+	/* a name with its text in `later` starts with LATER. So a name that starts with it (#line) is always there */
 	for (p = names[h % HASH]; p; p = p->link) {
 		t = (u8 *)p->text;
-		if (*t == first ? strncmp(p->text, s, n) == 0 && p->text[n] == 0 :
-		    *t == LATER && t[3] == (u8)(h >> 7) && strncmp(q = textof(p), s, n) == 0 && q[n] == 0)
+		if (*t != LATER ? *t == first && strncmp(p->text, s, n) == 0 && p->text[n] == 0 :
+		    t[3] == (u8)(h >> 7) && strncmp(q = textof(p), s, n) == 0 && q[n] == 0)
 			return p;
 	}
-	if (inblock || kept + n + 1 <= NAMES || n >= NAMEPAGE) {
+	if (first == LATER && n >= NAMEPAGE)
+		fatal("a name is too long");
+	if (first != LATER && (inblock || kept + n + 1 <= NAMES || n >= NAMEPAGE)) {
 		p = (struct name *)alloc((int)sizeof(struct name) + n - 1);
 		strncpy(p->text, s, n);
 		if (!inblock)

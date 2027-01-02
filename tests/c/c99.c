@@ -20,9 +20,18 @@ static void places(short n)
 	printf("%ld %d %d %d %d %d\n", u[1].l, u[2].s.a, u[2].s.b, u[0].c, *at[2], at[1] == t); show(&c); for (i = 0; i < 3; i++) show(&d[i]); for (i = 0; i < 4; i++) show(&deep[i >> 1][i & 1]);
 	printf("\n%d %d %d %d, %d %d %d\n", (int)(sizeof k / sizeof k[0]), k[0], k[4], k[5], (int)(sizeof st / sizeof st[0]), st[0], st[2]);
 }
+/* the last value for a field counts */
+struct twice { unsigned a:3, b:3; } twice = { .a = 1, .a = 2, .b = 5, .b = 6 };
+static void again(void)
+{
+	struct twice x = { .a = 1, .a = 2, .b = 5 };
+
+	printf("%d %d %d %d\n", twice.a, twice.b, x.a, x.b);
+}
+
 int main(void)
 {
-	_Bool b = 256, c; long l = 0x10000L; char *s = 0; short i; volatile _Bool v = 2; places(6);
+	_Bool b = 256, c; long l = 0x10000L; char *s = 0; short i; volatile _Bool v = 2; places(6); again();
 	printf("%d %d %d %d\n", b, (int)sizeof(_Bool), (int)sizeof table, fixed); for (i = 0; i < 4; i++) printf("%d ", table[i]);
 	c = l; printf("%d ", c); c = s; printf("%d ", c); c = "x"; printf("%d ", c); c = 0.25; printf("%d ", c); c = 0.0; printf("%d\n", c);
 	printf("%d %d %d %d %d %d, %d %d %d\n", yes(512), yes(0), small(0.001), take(4096), take(0), old(1), (_Bool)2 + (_Bool)3, (_Bool)l, !(_Bool)4);
