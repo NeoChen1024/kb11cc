@@ -30,7 +30,7 @@ working directory.
 | `k2`, `k4` | Store per-function line numbers in a side table indexed from each instruction, keeping pass memory limits and generated code unchanged |
 | `k3` | Formats `/#LINE`, `/#"FILE"`, `/#rWORDS`, and `/#TYPE` assembly comments (ignored by `/bin/as`), and resolves `-O0` local variable frame offsets |
 | `kas -g` | Parses those comments into the object's `klin` and `klty` trailing sections |
-| `klto` | Preserves `ln` and `f` items across LTO units. Omits `ty` items; `kld` reads `klty` from the original object files |
+| `klto` | Preserves `ln` and `f` items across LTO units. Omits `ty` items; `kld` reads `klty` from the original object files, and `kld -U` copies it into the first unit |
 | `kld` | Collects `klin` and `klty` into `PROGRAM.kdbg`, deduplicating identical header structures. With `-r`, appends them after the symbol table of the relocatable output (omitted for `-r` with overlays) |
 
 ## File format

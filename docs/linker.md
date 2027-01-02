@@ -135,6 +135,7 @@ Some programs need more than one link, or a change of their assembly. Two option
 
 - `-U NAME` makes the units as objects `NAME0.o`, `NAME1.o`, and so on. `kld` does not link. It prints the arguments for
   the next link, with the units in the place of the old objects.
+  The types for a debugger go behind the first unit, because the next link does not see the old objects.
 - `-F SCRIPT` sends the assembly of each unit through this script of `sed` first.
 
 The link of these arguments gives the same code and data as one link with `-lto`. An error of a pass is then an error of

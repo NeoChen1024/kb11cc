@@ -587,7 +587,7 @@ def linker(options):
         where = place(f"ld-units{overlays}")
         for n, text in FILES.items():
             (where / f"{n}.c").write_text(text)
-            kb11cc(where, "-O", "-lto", "-trad", "-c", f"{n}.c")
+            kb11cc(where, "-g", "-O", "-lto", "-trad", "-c", f"{n}.c")
         libraries = [f"-L{ROOT}/lib", f"-L{ROOT}/usr/lib", "-lc"]
         first, *others = (f"{n}.o" for n in FILES)
         objects = ["-Z", first, "-Z", *others, "-Y"] if overlays else [first, *others]
@@ -603,6 +603,8 @@ def linker(options):
         if set(new) & set(objects) - {"-Z", "-Y"} or "u0.o" not in new or list(where.glob("*.p")):
             return f"the new arguments: {new}"
         whole, parts, fixed = ((where / n).read_bytes() for n in ("whole", "parts", "fixed"))
+        if (where / "whole.kdbg").read_bytes() != (where / "parts.kdbg").read_bytes():
+            return "the tables of a debugger are not those of -lto"
         head = struct.unpack("<8H", whole[:16])
         size = (48 + sum(struct.unpack("<16H", whole[16:48])[1:]) if head[0] in (0o430, 0o431) else 16) + head[1] + head[2]
         if whole[2:8] != parts[2:8] or whole[16:size] != parts[16:size]:

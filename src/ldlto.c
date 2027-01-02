@@ -250,6 +250,40 @@ static int own(int argc, char **argv)
 	return n;
 }
 
+/* The next link does not see the old objects. So their types go behind the first unit. */
+static void keeptypes(char **argv, char *forms)
+{
+	struct in *s = &in[TEXT];
+	i32 here, len, n;
+	FILE *f = fopen(temporary(0, ".o"), "a");
+	int i;
+
+	if (f == 0)
+		error(FATAL, "no file for the types");
+	fseek(f, 0L, 2);
+	if (ftell(f) & 1)
+		putc(0, f);
+	for (i = 1; argv[i]; i++) {
+		if (!forms[i] || openfile(argv[i], 2))
+			continue;
+		header((i32)0);
+		for (here = firstpart((i32)0, membersize, &len); here; here = nextpart((i32)0, membersize, here + len, &len)) {
+			if (partkind != TYPES)
+				continue;
+			inseek(s, here - 8);
+			for (n = len + 8 + (len & 1); n > 0; n--) {
+				if (s->left == 0)
+					infill(s);
+				s->left--;
+				putc(*s->p++, f);
+			}
+		}
+		closefile();
+	}
+	if (fclose(f) == EOF)
+		error(FATAL, "no space for the types");
+}
+
 static void show(char **args)
 {
 	while (*++args)
@@ -363,6 +397,7 @@ char **lto(int argc, char **argv)
 	}
 	args[n] = 0;
 	if (only) {
+		keeptypes(argv, forms);
 		unlink(temporary(-1, "p"));
 		show(args);
 	}
