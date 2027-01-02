@@ -729,7 +729,10 @@ static int nextc(void)
 				if (*q != '#' || q[1] == '#' && !old)
 					break;
 				ip = q + 1;
+				/* the texts of a directive end in it, above the arguments: it must not lose how far these moved */
+				c = moved;
 				directive();
+				moved = c;
 			}
 			return ' ';
 		case 0:

@@ -147,6 +147,23 @@ def tokens(text):
     return out
 
 
+# More than 24 KiB of macros: M is in a table of libtmpmem (docs/preprocessor.md), and directives come between the arguments of
+# the calls in its text
+LATER_MACROS = "".join(f"#define PAD_{i:04d} 123456789012345678901234567890\n" for i in range(600)) + """#define F(x, y) (x + y)
+#define M F(100,
+#define G(a) a
+M
+#if G(1)
+#define Q 5
+200)
+#endif
+M
+#ifdef Q
+Q)
+#endif
+"""
+
+
 @Part("the preprocessor", needs_guest=False)
 def preprocessor(options):
     """The examples of the C standard and random macros: the same tokens in the same lines as from the compiler of this computer."""
@@ -159,7 +176,7 @@ def preprocessor(options):
             (where / "old.s").write_text(OLD_RULES)
             r = run([BUILD / "kcpp", "-t", "-P", "old.s"], where)
             return None if r.stdout.lstrip() == OLD_OUTPUT and r.returncode == 0 else f"{r.stdout} {r.stderr}"
-        if isinstance(job, str) and job != "standard.c":
+        if isinstance(job, str) and job not in ("standard.c", "later.c"):
             here = place(f"cpp-{sorted(WRONG_LINES).index(job)}")
             (here / "x.c").write_text(job + "\n")
             r = run([BUILD / "kcpp", "x.c"], here)
@@ -167,7 +184,11 @@ def preprocessor(options):
         count = 1 if isinstance(job, str) else 25
         for k in range(count):
             name = job if isinstance(job, str) else f"r{job}-{k}.c"
-            source = (HERE / "cpp" / job).read_text() if isinstance(job, str) else random_cpp.Program(job * 1000 + k).source
+            source = (
+                LATER_MACROS
+                if job == "later.c"
+                else (HERE / "cpp" / job).read_text() if isinstance(job, str) else random_cpp.Program(job * 1000 + k).source
+            )
             (where / name).write_text(source)
             there, here = run([*host, name], where), run([BUILD / "kcpp", name], where)
             if here.returncode not in (0, 1):
@@ -175,7 +196,7 @@ def preprocessor(options):
             if there.returncode == 0 and (here.returncode or tokens(here.stdout) != tokens(there.stdout)):
                 return f"{name}: not as from {HOST[0]}, {here.stderr[-300:]}"
 
-    return one, ["standard.c", "old rules", *WRONG_LINES, *range(options.first, options.first + options.count)]
+    return one, ["standard.c", "later.c", "old rules", *WRONG_LINES, *range(options.first, options.first + options.count)]
 
 
 # ---- Constants ----
