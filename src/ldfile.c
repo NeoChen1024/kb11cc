@@ -267,7 +267,7 @@ static i32 onlysecond(i32 at, i32 size, i32 here, i32 *len)
 {
 	while (here && partkind != SECOND)
 		here = nextpart(at, size, here + *len, len);
-	return here && *len > 65000 ? 0 : here;		/* klto has only 16 bits for a place in it */
+	return here;
 }
 
 i32 irnext(i32 at, i32 size, i32 here, i32 *len)

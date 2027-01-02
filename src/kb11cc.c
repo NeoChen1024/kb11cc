@@ -4,7 +4,6 @@
  */
 #include <stdio.h>
 #include <sys/types.h>
-#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
@@ -162,14 +161,6 @@ static int kind(char *s)	/* the letter behind the point */
 
 static int lean;		/* this object will be without code */
 
-/* klto reads no larger one (ldfile.c). Such a file needs its code. */
-static int fits(char *ir)
-{
-	struct stat st;
-
-	return stat(ir, &st) == 0 && (long)st.st_size <= 65000L;
-}
-
 /* Runs one pass. */
 static int pass(char *name, char *in, char *out)
 {
@@ -271,7 +262,7 @@ static int compile(char *file, int last, char *output)
 			return 1;
 		o = temp[1];
 		simpler = optimize == 1 ? 2 : 0;
-		lean = slim && last != 'S' && !profile && fits(o);
+		lean = slim && last != 'S' && !profile;
 		if (lean)
 			return pass("k3", o, s) || assemble(file, s, last, output);
 		do {

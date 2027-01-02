@@ -153,7 +153,7 @@ can change every global, and a loop with such a store keeps the globals in memor
 
 2.11BSD `cc -O` builds the first stage. With it, the text of `k2` is 57472 of 65536 bytes and that of `k4` is 55616 bytes
 **[measured]** (2027-01-02).
-`klto` has the least room for data: 56990 of 65536 bytes **[measured]** (2027-01-02).
+`kld` has the least room for data: 54896 of 65536 bytes **[measured]** (2027-01-02).
 
 `cc` keeps a variable in a register only if the source says `register`, and it calculates the address of `in[n]` at each use.
 So the sources of these passes name the register variables. They use a pointer for an instruction or a block that they access

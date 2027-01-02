@@ -851,12 +851,17 @@ def whole(options):
             or result(guest(["./q"], where)) != result(guest(["./p"], where))
         ):
             return f"kld -r: {(r.stdout + r.stderr).decode()[:500]}"
-        # klto cannot read the second form of a file as large as this one, so its object has code
-        text = "".join(f"int f{k}(a, b) {{ return {' + '.join(f'(a ^ {j}) * b' for j in range(40))}; }}\n" for k in range(90))
-        (where / "large.c").write_text(text)
+        # the second form of this file has more than 64 KiB, and klto reads it: the object of -slim has no code
+        text = "#include <stdio.h>\n"
+        text += "".join(f"int f{k}(a, b) {{ return {' + '.join(f'(a ^ {j}) * b' for j in range(40))}; }}\n" for k in range(90))
+        (where / "large.c").write_text(text + 'int main() { printf("%d %d\\n", f0(1, 2), f89(3, 1)); return 0; }\n')
         r = kb11cc(where, "-O", "-slim", "-c", "large.c")
-        if r.returncode or (where / "large.o").read_bytes()[2:4] == b"\0\0":
-            return f"large.c: no code, {(r.stdout + r.stderr).decode()[:500]}"
+        if r.returncode or (where / "large.o").read_bytes()[2:4] != b"\0\0":
+            return f"large.c: code or an error, {(r.stdout + r.stderr).decode()[:500]}"
+        r = kb11cc(where, "-i", "-o", "large", "large.o")
+        host = run([*HOST, "-std=gnu89", "-o", "host", "large.c"], where)
+        if r.returncode or host.returncode or result(guest(["./large"], where)) != result(run(["./host"], where)):
+            return f"large.c: not the output of the host, {(r.stdout + r.stderr).decode()[:500]}"
 
     def calls(option):
         where = place(f"calls{option}")
@@ -1202,6 +1207,11 @@ def lines(options):
             return "-g gives another program"
 
     def one(job):
+        if job[0] == "many":  # with the lines, its second form has more than 64 KiB
+            where = place("lines-many")
+            calls = " + ".join(f"group_{g:02d}(x)" for g in range(35))
+            (where / "many.c").write_text(many_functions(350) + f"main() {{ int x; long s = 0; for (x = 0; x < 3; x++) s += {calls}; return (int)s; }}\n")
+            return same(where, ["many.c"], job[1])
         if job[0] in SOURCES:  # large functions
             where = place(f"lines-{job[0]}")
             shutil.copytree(HERE.parent / "src", where, dirs_exist_ok=True)
@@ -1246,7 +1256,7 @@ def lines(options):
     ways = ["main two more w.s", "main -Z two more -Y w.s", "-r"]
     levels = ["-O0", "-O1", "-O", "-O -size", "-O -cut", "-O -lto -ninl"]  # each file must have a function in the program
     jobs = [(w, k) for w in ways for k in levels] + [(ways[0], "-O -priv")]
-    jobs += [(p, "-O -lto") for p in SOURCES]
+    jobs += [(p, "-O -lto") for p in SOURCES] + [("many", "-O -lto")]
     return one, jobs + [(f, k) for f in sorted((HERE / "c").glob("*.c")) for k in ("-O0", "-O", "-O -lto")]
 
 

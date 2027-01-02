@@ -99,8 +99,9 @@ The linked program is the same as with `-lto`, byte for byte.
 - `kld -r` combines these objects only if all its inputs have embedded IR.
 
 In the symbol table, the value of each defined symbol is 0. The table has the external symbols of the C source, but not the
-functions that only the code generator needs, such as `csv`. If the IR of a file has more than 65000 bytes, `klto` cannot
-read it. Then `-slim` has no effect on this file.
+functions that only the code generator needs, such as `csv`. The IR of a file can have more than 64 KiB, also with the lines
+of `-g`: `klto` keeps the place of each function and object in it with 32 bits, in a table of libtmpmem
+([`tmpmem.md`](tmpmem.md)).
 
 ### Link pipeline
 

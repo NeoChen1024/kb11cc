@@ -24,8 +24,7 @@ static char *files[MAXFILE];
 static int nfiles, thisfile;
 
 struct module {
-	i32 at;
-	u16 len;
+	i32 at, len;
 	u16 base;		/* of the objects without a name */
 	u8 file, ov;
 };
@@ -43,7 +42,6 @@ static int nmods;
 #define FAR 128			/* another unit uses it */
 struct def {
 	u16 name;		/* in `names` */
-	u16 at;			/* in its module */
 	u16 size;
 	u16 next;		/* with the same hash */
 	u8 mod, flags;
@@ -63,12 +61,36 @@ struct def {
 #define PASSED 128		/* calls() was there */
 static struct def def[MAXDEF + 1];
 static int ndefs;
-static u16 noneat[MAXNONE];
 static u8 noneflags[MAXNONE], noneunit[MAXNONE];
 static int nnone;
 static u16 heads[512];
 static struct tmstr names;
 static char nameroom[NAMEPAGES * NAMEPAGE];
+
+/*
+ * The place of each function and object in its module, with 32 bits: the second form of a file can have more than 64 KiB. Only
+ * the start and the end need them, so they are in a table of libtmpmem (docs/tmpmem.md).
+ */
+#define PLACEFRAMES 2
+#define PLACES (NAMEPAGE / (int)sizeof(i32))	/* in a page */
+static struct tmpmem places;
+static char placeroom[PLACEFRAMES * NAMEPAGE];
+void fatal(char *s);
+
+static i32 *placeof(int n, int changes)
+{
+	static i32 *page;
+	static int pageno = -1, written;
+	int k = n < NONE ? n : MAXDEF + 1 + n - NONE;
+
+	if (k / PLACES != pageno || changes && !written) {
+		pageno = k / PLACES;
+		written = changes;
+		if ((page = (i32 *)tmpmem_get(&places, (unsigned long)pageno, changes)) == 0)
+			fatal("cannot use the file for the places");
+	}
+	return page + k % PLACES;
+}
 
 static u16 order[MAXDEF + MAXNONE];
 static int norder;
@@ -215,7 +237,7 @@ static int moduleof(int n)
 
 static int opened = -1;		/* the file that is the input */
 
-static void go(int m, u16 at)
+static void go(int m, i32 at)
 {
 	if (opened != (int)mod[m].file) {
 		close(0);
@@ -307,7 +329,7 @@ static void addmodule(i32 at, i32 len, int ov)
 				full();
 			if (n >= nnone)
 				nnone = n + 1;
-			noneat[n] = here - at;
+			*placeof(NONE + n, 1) = here - at;
 			noneflags[n] = DEFINED;
 			if (c == X_DATA)
 				pass(c, at + len);
@@ -350,7 +372,7 @@ static void addmodule(i32 at, i32 len, int ov)
 		}
 		d->flags |= c == X_FUNC ? DEFINED | FUNC : DEFINED;
 		d->mod = m;
-		d->at = here - at;
+		*placeof((int)(d - def), 1) = here - at;
 		d->size = size;
 	}
 }
@@ -445,7 +467,7 @@ static void names_(int n, void (*f)(), void (*g)())
 
 	onname = onasm = 0;
 	from = moduleof(n);
-	go(from, n < NONE ? def[n].at : noneat[n - NONE]);
+	go(from, *placeof(n, 0));
 	c = next();
 	name_();
 	onname = f;
@@ -659,7 +681,7 @@ static void calls(int n)
 	char *s;
 
 	from = def[n].mod;
-	go(from, def[n].at);
+	go(from, *placeof(n, 0));
 	next();
 	name_();
 	while ((c = next()) != X_END) {
@@ -860,7 +882,7 @@ static void writeone(int n)
 	char *s;
 
 	from = moduleof(n);
-	go(from, d ? d->at : noneat[n - NONE]);
+	go(from, *placeof(n, 0));
 	end = mod[from].at + mod[from].len;
 	c = next();
 	name_();
@@ -985,6 +1007,7 @@ int main(int argc, char **argv)
 
 	filename = 0;
 	tmstr_init(&names, nameroom, NAMEPAGE, NAMEPAGES);
+	tmpmem_init(&places, placeroom, NAMEPAGE, PLACEFRAMES);
 	withov = arguments(argc - 2, argv + 2);
 	/* first all files, and then once more from the start, so that each function comes behind those that it calls */
 	do {
