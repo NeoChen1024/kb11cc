@@ -129,6 +129,17 @@ temporary file is removed as soon as the next pass finishes; linking `k4` peaks 
 `printf` links floating-point formatting only when the program references `fltused`. `klto` supplies that reference if
 the reachable program uses floating point and calls `printf`.
 
+### Units for another link
+
+Some programs need more than one link, or a change of their assembly. Two options of `kld` are for them:
+
+- `-U NAME` makes the units as objects `NAME0.o`, `NAME1.o`, and so on. `kld` does not link. It prints the arguments for
+  the next link, with the units in the place of the old objects.
+- `-F SCRIPT` sends the assembly of each unit through this script of `sed` first.
+
+The link of these arguments gives the same code and data as one link with `-lto`. An error of a pass is then an error of
+`kld`, because the first form of the objects cannot take the place of the units.
+
 ### Private calling conventions
 
 A function qualifies for private register arguments when `klto` sees every call site. Nothing may take its address, all
@@ -221,16 +232,16 @@ instructions to compile and link `sort.c` on 2.11BSD: 37.7 million with the orig
 
 ## The kernel
 
-The kernel Makefiles pass the output of `cc -S` through `sed`, which drops the embedded IR, so the 2.11BSD kernel is built
-without `-lto`. NeoPDP also builds a kernel with `klto`, only as a stress test (`make kernel-lto-pdp11`). It needs three
-additions:
+The code of `splN()` in the 2.11BSD kernel is instructions, which a `sed` script puts in the place of the calls. Without
+`-lto`, the makefiles send the output of `cc -S` through this script. With `-lto`, the script runs on the assembly of each unit
+(`-F`, "Units for another link"). A kernel with a network has two halves, `unix` and `netnix`:
 
-- The `sed` script that turns `splN()` calls into instructions must run on the assembly of each unit.
-- The functions that the other half of the kernel (`unix` or `netnix`) calls, the `attach` and `probe` functions that
-  `autoconfig` looks up by name, and the variables that `ps` and similar programs read must stay (`-u`).
-- `netbind` needs the addresses of the final layout, so the units must exist before its first link.
+- The names that the other half uses must stay (`-u`). So must the `attach` and `probe` functions that `autoconfig` looks
+  up, and the variables that `ps` and similar programs read.
+- `netbind` needs the addresses of the final layout, so the units must exist before its first link (`-U`).
+
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) does these steps in `usr/src/sys/conf/lto.sh`.
 
 **[measured]** 2027-01-01, 19 NeoPDP workloads on the NeoKB11 RTL core model, 48 samples each: 0.8 % fewer clocks in total
-(geometric mean), and 4 % fewer for the workload that starts the most processes. The text of `unix` is 1.5 KB smaller. The
-normal build does not use it.
+(geometric mean), and 4 % fewer for the workload that starts the most processes. The text of `unix` is 1.5 KB smaller.
 

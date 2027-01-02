@@ -22,6 +22,8 @@ static int units;
 static char *passes;
 static int tight;		/* less text is more important than less time */
 static int printing;
+static char *script;		/* -F: the assembly of each unit goes through this script of sed */
+static char *only;		/* -U: the start of the names of the units, if they stay and there is no link */
 
 static char *join(char *a, char *b)
 {
@@ -148,6 +150,16 @@ static int compile(int n)
 	if (k || pass("k3", printing ? "-lto" : (char *)0, temporary(n, "b"), temporary(n, ".s")))
 		return 1;
 	unlink(temporary(n, "b"));
+	if (script) {
+		args[0] = "sed";
+		args[1] = "-f";
+		args[2] = script;
+		args[3] = 0;
+		k = run(args, temporary(n, ".s"), temporary(n, "a"));
+		unlink(temporary(n, ".s"));
+		if (k || rename(temporary(n, "a"), temporary(n, ".s")) < 0)
+			return 1;
+	}
 	k = 0;
 	args[k++] = join(passes, "kas");
 	args[k++] = "-u";
@@ -165,6 +177,10 @@ static int compile(int n)
 /* The usual link, with the first form of the objects. For example, /tmp is full. */
 static char **usual(char **argv)
 {
+	if (script || only) {
+		ltoclean();
+		error(FATAL, "a pass of the optimization of the program failed");
+	}
 	error(WARN, "no optimization of the program: a pass failed");
 	ltoclean();
 	prefix[0] = 0;
@@ -213,12 +229,41 @@ char *objectname(char *name)
 	return s ? s + 1 : name;
 }
 
+/*
+ * For a program that needs more than one link, or changes of its assembly, as the kernel: -F SCRIPT, and -U NAME, which makes the
+ * units NAME0.o, NAME1.o and so on, and prints the arguments with these units. The next links are then usual ones.
+ */
+static int own(int argc, char **argv)
+{
+	int i, n = 1;
+
+	for (i = 1; i < argc; i++)
+		if (strcmp(argv[i], "-F") == 0 && i + 1 < argc)
+			script = argv[++i];
+		else if (strcmp(argv[i], "-U") == 0 && i + 1 < argc)
+			only = argv[++i];
+		else
+			argv[n++] = argv[i];
+	argv[n] = 0;
+	return n;
+}
+
+static void show(char **args)
+{
+	while (*++args)
+		printf("%s%s", *args, args[1] ? " " : "\n");
+	if (fflush(stdout) == EOF)
+		error(FATAL, "no space for the arguments");
+	exit(0);
+}
+
 /* The arguments for the usual link. They are the same if there is nothing to do. */
 char **lto(int argc, char **argv)
 {
 	char **args, *s, *forms;
 	int i, n = 2, some = 0, ov = 0, last = 0, k, f;
 
+	argc = own(argc, argv);
 	forms = calloc((unsigned)argc, 1);
 	if (forms == 0)
 		error(FATAL, "no memory");
@@ -238,8 +283,11 @@ char **lto(int argc, char **argv)
 			else if (HASTEXT(*s))
 				i++;
 	}
-	if (!some)
+	if (!some) {
+		if (only)
+			show(argv);
 		return argv;
+	}
 	command = argv;
 	if (getenv(SMALLER)) {
 		tight = 1;
@@ -252,7 +300,10 @@ char **lto(int argc, char **argv)
 		passes = join(argv[0], "");
 		passes[s - argv[0] + 1] = 0;
 	}
-	sprintf(prefix, "%skl%d.", TEMP, getpid());
+	if (only)
+		sprintf(prefix, "%.20s", only);
+	else
+		sprintf(prefix, "%skl%d.", TEMP, getpid());
 	signal(SIGINT, stop);
 	signal(SIGTERM, stop);
 	args = (char **)calloc((unsigned)argc + MAXUNIT + 2, sizeof(char *));
@@ -265,7 +316,7 @@ char **lto(int argc, char **argv)
 	filename = 0;
 	k = run(args, (char *)0, (char *)0);
 	if (k == 2) {
-		error(WARN, "no optimization of the program: it has too many names");
+		error(script || only ? FATAL : WARN, "no optimization of the program: it has too many names");
 		prefix[0] = 0;
 		return argv;
 	}
@@ -309,5 +360,9 @@ char **lto(int argc, char **argv)
 				args[n++] = argv[++i];
 	}
 	args[n] = 0;
+	if (only) {
+		unlink(temporary(-1, "p"));
+		show(args);
+	}
 	return args;
 }

@@ -582,7 +582,38 @@ def linker(options):
         if out[0] != out[1]:
             return f"the program and its table are the same: {[a == b for a, b in zip(*out)]}"
 
-    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0)]
+    def units(overlays):
+        """-U and a usual link of the units it makes give the code and the data of -lto. -F changes the assembly of each unit."""
+        where = place(f"ld-units{overlays}")
+        for n, text in FILES.items():
+            (where / f"{n}.c").write_text(text)
+            kb11cc(where, "-O", "-lto", "-trad", "-c", f"{n}.c")
+        libraries = [f"-L{ROOT}/lib", f"-L{ROOT}/usr/lib", "-lc"]
+        first, *others = (f"{n}.o" for n in FILES)
+        objects = ["-Z", first, "-Z", *others, "-Y"] if overlays else [first, *others]
+        line = ["-X", "-i", f"{ROOT}/lib/crt0.o", *objects, *libraries]
+        command = lambda *w: run([BUILD / "kld", *w], where)  # noqa: E731
+        (where / "fix").write_text("s/^_main:/&240;240;240;/\n")
+        out = [command("-o", "whole", *line), command("-U", "u", *line)]
+        new = out[1].stdout.decode().split()
+        out += [command("-o", "parts", *new), command("-F", "fix", "-U", "f", *line)]
+        out.append(command("-o", "fixed", *out[3].stdout.decode().split()))
+        if any(r.returncode for r in out):
+            return b"".join(r.stdout + r.stderr for r in out).decode()[:500]
+        if set(new) & set(objects) - {"-Z", "-Y"} or "u0.o" not in new or list(where.glob("*.p")):
+            return f"the new arguments: {new}"
+        whole, parts, fixed = ((where / n).read_bytes() for n in ("whole", "parts", "fixed"))
+        head = struct.unpack("<8H", whole[:16])
+        size = (48 + sum(struct.unpack("<16H", whole[16:48])[1:]) if head[0] in (0o430, 0o431) else 16) + head[1] + head[2]
+        if whole[2:8] != parts[2:8] or whole[16:size] != parts[16:size]:
+            return "the code or the data of the units are not those of -lto"
+        if fixed.count(struct.pack("<3H", 0o240, 0o240, 0o240)) != 1 or b"fix" in parts:
+            return "the script for the assembly was not used one time"
+        broken = command("-F", "nothing", "-U", "b", *line)
+        if broken.returncode == 0 or list(where.glob("b[0-9]*")):
+            return "a script that is not there gives no error, or some files stay"
+
+    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0), (units, False), (units, True)]
 
 
 @Part("a table in a file", needs_guest=False)
