@@ -126,7 +126,9 @@ Loop-bottom test duplication (`for`, `while`) triggers only when the test expres
 2. Addressing-mode folding: `(r)+`, `x(r)`, `@x(r)`, and in-place memory read-modify-write operations.
 3. Common subexpression elimination, constant folding, known-bit analysis, jump threading, redundant load elimination,
    and dead-code elimination.
-4. Intra-file inlining of small functions within a per-caller budget (not with `-ninl`).
+4. Intra-file inlining of small functions within a per-caller budget (not with `-ninl`). `k2` keeps these functions for their
+   calls in a table of libtmpmem ([`tmpmem.md`](tmpmem.md)): at most 2500 bytes of their items and 256 functions in a file.
+   The memory holds 14 bytes for each function, so a file with many small functions fits.
 5. Loop optimizations: loop-invariant code motion, strength reduction of induction-variable products, and pointer
    end-test conversion. A global, array element, or structure member that a loop reads and writes stays in a register during
    the loop, with a load before it and a store on each exit. Conditions: every iteration stores there, the loop has no call,
@@ -144,7 +146,8 @@ The optimizer does not simplify `p + 1 - 1` when `p` is a loop variable and `- 1
 Strict type-based aliasing from C89 is not assumed, because legacy 2.11BSD code violates it. So a store through a pointer
 can change every global, and a loop with such a store keeps the globals in memory.
 
-2.11BSD `cc -O` builds the first stage. With it, the text of `k4` is 55616 of 65536 bytes and that of `k2` is 53632 bytes.
+2.11BSD `cc -O` builds the first stage. With it, the text of `k2` is 56640 of 65536 bytes and that of `k4` is 55616 bytes
+**[measured]** (2027-01-02).
 `klto` has the least room for data: 56990 of 65536 bytes **[measured]** (2027-01-02).
 
 `cc` keeps a variable in a register only if the source says `register`, and it calculates the address of `in[n]` at each use.

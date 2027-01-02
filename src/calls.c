@@ -1,20 +1,32 @@
 /* Functions in the place of their calls: the reader reads the items of a small function again, where another one calls it. */
 #include "k2.h"
 #include "read.h"
+#include "tmpmem.h"
 
-/* A small function, for later calls. */
+/*
+ * A small function, for later calls. Its name, its numbers and its items are in `saved`, a table of libtmpmem (docs/tmpmem.md), and
+ * the memory has only this.
+ */
 struct body {
 	struct body *next;
-	char *name;
-	u8 *text;
-	int nvalues, nslots, nlabels, t;
-	char kinds[ARGS];	/* the class of the argument at each word, or 0 */
-	int weight;
+	u16 hash;		/* of the name */
+	u16 head, items;	/* its `struct head` with the name behind it, and its items: their numbers in `saved` */
 	i32 at;			/* ONCE: 1 + its place in the file, if it is not in the output yet */
-	int late;		/* its call stays: 1 if the caller can be read again, 2 if the caller is in the output */
+	char late;		/* its call stays: 1 if the caller can be read again, 2 if the caller is in the output */
+	char once;		/* ONCE(name) */
+};
+struct head {
+	int nvalues, nslots, nlabels, t, weight, ntext;
+	char kinds[ARGS];	/* the class of the argument at each word, or 0 */
 };
 static struct body *bodies;	/* inlining == 2: not for this function */
-static int kept;		/* bytes of all bodies */
+static int kept, nbodies;	/* bytes of the items of all bodies, and their number */
+static struct tmstr saved;
+#define PAGE 512		/* the items of a function, or its head and name, are one part of a page */
+#define FRAMES 2
+#define MAXBODY 256		/* the memory for them; a file with more small functions ran out of memory before */
+#define DEEP 4			/* functions in the place of a call in another one */
+static u8 *copies[DEEP];	/* the items of the functions that the reader reads now, one for each depth */
 
 /*
  * The size of a function in instructions, about. A small one is never larger than its call. For the others, a caller has a
@@ -35,7 +47,7 @@ void openbody(void)
 	if (text == 0)
 		text = (u8 *)table(MAXTEXT, 1);
 	ntext = weight = 0;
-	small_ = !noinline && back == 0 && kept < MAXKEPT * big;	/* back: the only call of this function was before */
+	small_ = !noinline && back == 0 && kept < MAXKEPT * big && nbodies < MAXBODY * big;	/* back: the only call was before */
 	memset(kinds, 0, ARGS);
 	rtype = 'v';
 }
@@ -97,26 +109,63 @@ void keepitem(u8 *from, int n, char *name)
 	}
 }
 
+static u16 hashof(register char *s)
+{
+	register u16 h = 0;
+
+	while (*s)
+		h = h * 31 + *s++;
+	return h;
+}
+
+/* If `saved` has no room, or its file has an error, the function is not small. */
 void closebody(char *name)
 {
 	register struct body *b;
+	struct {
+		struct head h;
+		char name[80];	/* NAME of read.c */
+	} r;
+	u16 head, items;
 
 	text[ntext++] = X_END;
+	if (saved.mem.frames == 0)
+		tmstr_init(&saved, table(FRAMES * PAGE, 1), PAGE, FRAMES);
+	r.h.nvalues = cur->nvalues;
+	r.h.nslots = cur->nslots;
+	r.h.nlabels = cur->nlabels;
+	r.h.t = rtype;
+	r.h.weight = weight;
+	r.h.ntext = ntext;
+	memcpy(r.h.kinds, kinds, ARGS);
+	strcpy(r.name, name);
+	head = tmstr_putn(&saved, (char *)&r, (unsigned)(sizeof(r.h) + strlen(name) + 1));
+	items = head == TMSTR_NONE ? head : tmstr_putn(&saved, (char *)text, (unsigned)ntext);
+	if (items == TMSTR_NONE) {
+		small_ = 0;
+		return;
+	}
 	b = (struct body *)table(1, (int)sizeof(struct body));
-	b->name = table((int)strlen(name) + 1, 1);
-	strcpy(b->name, name);
-	b->text = (u8 *)table(ntext, 1);
-	memcpy((char *)b->text, (char *)text, ntext);
-	b->nvalues = cur->nvalues;
-	b->nslots = cur->nslots;
-	b->weight = weight;
-	b->nlabels = cur->nlabels;
-	b->t = rtype;
-	memcpy(b->kinds, kinds, ARGS);
+	b->hash = hashof(name);
+	b->head = head;
+	b->items = items;
+	b->once = ONCE(name) != 0;
 	b->at = b->late = 0;
 	b->next = bodies;
 	bodies = b;
 	kept += ntext;
+	nbodies++;
+}
+
+/* Its head, if its name is this one */
+static int named(struct body *f, char *name, struct head *h)
+{
+	char *p = tmstr_get(&saved, f->head);
+
+	if (p == 0 || strcmp(p + sizeof(*h), name))
+		return 0;
+	memcpy((char *)h, p, sizeof(*h));
+	return 1;
 }
 
 static int kindof(register int t)
@@ -163,19 +212,20 @@ void refuse(int late)
 
 /* ---- The calls ---- */
 
-static int enter(int n, register struct body *f)
+static int enter(int n, register struct body *f, register struct head *h)
 {
 	register struct context *c;
-	int k, o, deep = 0, s;
+	int k, o, deep = 0, s, dear;
 	register struct ins *x;
 	struct ins *i = &in[n];
 	u16 push[ARGS];
+	char *p;
 
-	o = ONCE(f->name) ? maxread / 4 - 4 * f->weight : 0;
-	if (inlining == 2 || naming || i->t != 'v' && i->t != f->t || i->t == 'm' || nin > maxread / 2 + o || nbl > maxbl / 2)
+	o = f->once ? maxread / 4 - 4 * h->weight : 0;
+	if (inlining == 2 || naming || i->t != 'v' && i->t != h->t || i->t == 'm' || nin > maxread / 2 + o || nbl > maxbl / 2)
 		return 0;
 	for (c = cur; c; c = c->up)
-		if (++deep > 4 || c->body == f)
+		if (++deep > DEEP || c->body == f)
 			return 0;
 	/* the arguments: the last push has the first one */
 	memset((char *)push, 0, sizeof(push));
@@ -187,7 +237,7 @@ static int enter(int n, register struct body *f)
 		if (x->op != PUSH)
 			continue;
 		s = o / 2;
-		if (s >= ARGS || f->kinds[s] && f->kinds[s] != kindof((int)x->t))
+		if (s >= ARGS || h->kinds[s] && h->kinds[s] != kindof((int)x->t))
 			return 0;
 		push[s] = k;
 		o += x->t == 'w' ? 2 : x->t == 'l' ? 4 : 8;
@@ -195,14 +245,20 @@ static int enter(int n, register struct body *f)
 	if (o != i->x)
 		return 0;
 	for (k = 0; k < ARGS; k++)
-		if (f->kinds[k] && push[k] == 0)
+		if (h->kinds[k] && push[k] == 0)
 			return 0;
-	if (f->weight > CHEAP + o / 2 && !ONCE(f->name)) {
-		if (tight || spent + f->weight > BUDGET)
-			return 0;
-		spent += f->weight;
-	}
-	c = newcontext(f->nvalues, f->nslots, f->nlabels);
+	dear = h->weight > CHEAP + o / 2 && !f->once;
+	if (dear && (tight || spent + h->weight > BUDGET))
+		return 0;
+	/* a copy of its items, because the reader can read other functions before their end */
+	if ((p = tmstr_get(&saved, f->items)) == 0)
+		return 0;
+	if (copies[deep - 1] == 0)
+		copies[deep - 1] = (u8 *)table(MAXTEXT, 1);
+	memcpy((char *)copies[deep - 1], p, h->ntext);
+	if (dear)
+		spent += h->weight;
+	c = newcontext(h->nvalues, h->nslots, h->nlabels);
 	for (k = 0; k < ARGS; k++)
 		if (push[k]) {
 			s = newslot();
@@ -224,7 +280,7 @@ static int enter(int n, register struct body *f)
 		sl[c->result].size = bytes(c->t);
 	}
 	drop(n);
-	ip = f->text;
+	ip = copies[deep - 1];
 	source = 1;
 	cur = c;
 	return 1;
@@ -234,10 +290,13 @@ static int enter(int n, register struct body *f)
 int entercall(int n)
 {
 	register struct body *f;
+	char *name = syms[in[n].ms];
+	u16 h = hashof(name);
+	struct head head;
 
 	for (f = bodies; f; f = f->next)
-		if (strcmp(f->name, syms[in[n].ms]) == 0) {
-			if (enter(n, f))
+		if (f->hash == h && named(f, name, &head)) {
+			if (enter(n, f, &head))
 				return 1;
 			if (f->late < 2)
 				f->late = !naming;

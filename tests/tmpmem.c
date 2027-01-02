@@ -335,6 +335,29 @@ static void quick(void)
 	tmpmem_close(&t.mem);
 }
 
+/* Bytes with zeros in them: as texts, in one page */
+static void bytes(void)
+{
+	struct tmstr t;
+	char a[64], b[64], *p;
+	int k;
+
+	for (k = 0; k < 64; k++) {
+		a[k] = (char)(k % 3 ? k : 0);
+		b[k] = (char)(k % 5 ? 0 : 100 - k);
+	}
+	tmstr_init(&t, room, 64, 2);
+	check(tmstr_putn(&t, a, 30) == 0 && tmstr_putn(&t, b, 30) == 30, "two records in one page");
+	check(tmstr_putn(&t, a, 30) == 64, "a record that does not fit goes to the next page");
+	check(tmstr_putn(&t, b, 64) == 128 && tmstr_putn(&t, a, 0) == 192 && tmstr_putn(&t, a, 1) == 193, "a page, no byte, a byte");
+	check(tmstr_putn(&t, a, 65) == TMSTR_NONE && t.mem.err == 0, "more than a page");
+	check((p = tmstr_get(&t, 30)) != 0 && memcmp(p, b, 30) == 0, "the second record");
+	check((p = tmstr_get(&t, 64)) != 0 && memcmp(p, a, 30) == 0, "the third record");
+	check((p = tmstr_get(&t, 128)) != 0 && memcmp(p, b, 64) == 0, "the record of a page");
+	check((p = tmstr_get(&t, 0)) != 0 && memcmp(p, a, 30) == 0 && t.mem.fd >= 0, "the first record, from the file");
+	tmpmem_close(&t.mem);
+}
+
 /* A text as long as a page, and the 64 KiB of a table of texts */
 static void limits(void)
 {
@@ -389,6 +412,7 @@ static int unit(void)
 	pools();
 	errors();
 	quick();
+	bytes();
 	limits();
 	printf("%s\n", bad ? "wrong" : "unit");
 	return bad;

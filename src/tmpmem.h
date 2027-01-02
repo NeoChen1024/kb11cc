@@ -54,7 +54,7 @@ void tmpmem_close(struct tmpmem *tm);
 
 /*
  * A table of texts. Each text is in one page, so it is not longer than the page with its 0 byte. The number of a text is its place,
- * and all texts together have less than 64 KiB.
+ * and all texts together have less than 64 KiB. tmstr_putn keeps bytes that can have a 0, at most a page of them.
  */
 struct tmstr {
 	struct tmpmem mem;
@@ -64,6 +64,7 @@ struct tmstr {
 
 int tmstr_init(struct tmstr *t, void *buf, unsigned size, int nframes);	/* as tmpmem_init */
 unsigned tmstr_put(struct tmstr *t, const char *s);	/* the number of a copy of s; TMSTR_NONE if there is no room, or an error */
+unsigned tmstr_putn(struct tmstr *t, const void *s, unsigned n);	/* as tmstr_put, for n bytes; n = 0 takes 1 byte */
 char *tmstr_get(struct tmstr *t, unsigned n);		/* the text, valid as a result of tmpmem_get; 0 after an error */
 void tmstr_back(struct tmstr *t, unsigned n);		/* forgets this text and all after it */
 

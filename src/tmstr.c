@@ -8,28 +8,52 @@ int tmstr_init(struct tmstr *t, void *buf, unsigned size, int nframes)
 	return tmpmem_init(&t->mem, buf, size, nframes);
 }
 
-/* All numbers are below 64 KiB, also if an unsigned has more than 16 bits. */
-unsigned tmstr_put(struct tmstr *t, const char *s)
+/*
+ * Room for len bytes in one page: their place, and their number in *at. All numbers are below 64 KiB, also if an unsigned has
+ * more than 16 bits.
+ */
+static char *room(struct tmstr *t, size_t len, unsigned *at)
 {
-	size_t len = strlen(s);
-	unsigned at = t->end, size = 1U << t->mem.shift, n;
+	unsigned size = 1U << t->mem.shift, n;
 	char *p;
 
-	if (len >= size)
-		return TMSTR_NONE;
-	n = (unsigned)len + 1;
-	if ((at & (size - 1)) + n > size) {	/* the rest of the page is too small: the text starts the next one */
-		if (at > TMSTR_NONE - size)
-			return TMSTR_NONE;
-		at = (at | (size - 1)) + 1;
+	if (len > size)
+		return (char *)0;
+	n = (unsigned)len;
+	*at = t->end;
+	if ((*at & (size - 1)) + n > size) {	/* the rest of the page is too small: the text starts the next one */
+		if (*at > TMSTR_NONE - size)
+			return (char *)0;
+		*at = (*at | (size - 1)) + 1;
 	}
-	if (n > TMSTR_NONE - at)		/* so TMSTR_NONE is no number */
-		return TMSTR_NONE;
-	p = (char *)tmpmem_get(&t->mem, (unsigned long)(at >> t->mem.shift), 1);
+	if (n > TMSTR_NONE - *at)		/* so TMSTR_NONE is no number */
+		return (char *)0;
+	p = (char *)tmpmem_get(&t->mem, (unsigned long)(*at >> t->mem.shift), 1);
+	if (p == 0)
+		return p;
+	t->end = *at + n;
+	return p + (*at & (size - 1));
+}
+
+unsigned tmstr_put(struct tmstr *t, const char *s)
+{
+	unsigned at;
+	char *p = room(t, strlen(s) + 1, &at);
+
 	if (p == 0)
 		return TMSTR_NONE;
-	strcpy(p + (at & (size - 1)), s);
-	t->end = at + n;
+	strcpy(p, s);
+	return at;
+}
+
+unsigned tmstr_putn(struct tmstr *t, const void *s, unsigned n)
+{
+	unsigned at;
+	char *p = room(t, n ? n : 1, &at);
+
+	if (p == 0)
+		return TMSTR_NONE;
+	memcpy(p, s, n);
 	return at;
 }
 

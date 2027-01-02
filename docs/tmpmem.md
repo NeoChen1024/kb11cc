@@ -1,8 +1,9 @@
 # libtmpmem
 
 libtmpmem gives a 2.11BSD program more memory than its 64 KiB of data. The program gives a buffer for some pages. The other
-pages go to a file in `/tmp`. `kld` and `klto` keep the names of the symbols in libtmpmem ([`linker.md`](linker.md)). Other
-programs can use it too, because `make install` installs `libtmpmem.a` and `tmpmem.h`.
+pages go to a file in `/tmp`. `kld` and `klto` keep the names of the symbols in libtmpmem ([`linker.md`](linker.md)), and `k2`
+keeps the small functions of a file for their calls ([`design.md`](design.md)). Other programs can use it too, because
+`make install` installs `libtmpmem.a` and `tmpmem.h`.
 
 The library is C89 without `stdio` and `malloc`. The 2.11BSD `cc`, `kb11cc`, and a host compiler compile it. It has two objects:
 
@@ -66,6 +67,9 @@ of `tmpmem_get` gives 0. `spills` and `loads` count the pages that the library w
 - The last byte of each text is below 65535, so all texts of a table have less than 64 KiB.
 - `tmstr_put` gives `TMSTR_NONE` (0xFFFF) if there is no room, or after an error of the file.
 
+`tmstr_putn(t, p, n)` keeps n bytes that can have zeros, for example a `struct`. It has the same limits, with n bytes for the
+text and its 0 byte. If n is 0, it takes 1 byte.
+
 `tmstr_get(t, n)` gives text n, or 0 after an error. Each call of `tmstr_put` and `tmstr_get` uses one page, so the rule of
 `tmpmem_get` applies. With 2 frames, the result of `tmstr_get` stays valid during the next call.
 
@@ -79,14 +83,18 @@ programs need no file.
 ## Memory
 
 **[measured]** 2027-01-02, with the 2.11BSD `cc -O`: `struct tmpmem` has 250 bytes, and `struct tmstr` has 252 bytes. The text
-of `tmpmem.o` is 1850 bytes, and the text of `tmstr.o` is 514 bytes.
+of `tmpmem.o` is 1850 bytes, and the text of `tmstr.o` is 634 bytes.
 
 `kld` has 12 frames of 512 bytes, and `klto` has 10. A name has at most 33 bytes with its 0 byte. Small pages give more frames
 in the same buffer, so more pages that the linker uses often stay in memory.
 
+`k2` has 2 frames of 512 bytes. It keeps two records for each small function: its numbers with its name, and its items. Each
+record fits in a page. Before `k2` reads the items of a function in the place of a call, it copies them. Thus the pages do not
+have to stay in memory while `k2` reads other functions in that one.
+
 ## Build and use
 
-On 2.11BSD, `make` in the directory of `src/` builds `libtmpmem.a`, and `kld` and `klto` link it. `make install` installs
+On 2.11BSD, `make` in the directory of `src/` builds `libtmpmem.a`, and `k2`, `kld`, and `klto` link it. `make install` installs
 `libtmpmem.a` in `${DEST}/lib` and `tmpmem.h` in `${DEST}/include`. `make system` installs them in `/usr/lib` and
 `/usr/include`.
 

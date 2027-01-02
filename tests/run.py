@@ -42,7 +42,7 @@ LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -
 SOURCES = {
     "kcpp": ["kcpp", "kmac"],
     "k1": "lex type dfloat expr gen decl show stmt irout xout".split(),
-    "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write".split(),
+    "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write tmpmem tmstr".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
     "kas": ["kas"],
