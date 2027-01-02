@@ -58,8 +58,14 @@ When a macro invocation spans multiple lines, tokens following its closing `)` r
   writing macro-free spans straight to the output buffer.
 - **Layered macro sources:** each macro expansion pushes a text source onto the input stack. Recursive references to an
   active macro are painted so they stay unexpanded even after rescanning.
-- **In-memory macro table:** all macros stay in memory. This fits every `/usr/src` file that `/lib/cpp` can preprocess
-  **[measured]** (2026-12-31; the largest defines 1133 macros occupying 26 KB of text).
+- **Macro table:** the first 24 KiB of macros stay in memory. The name and the body of a later macro are one text in a
+  table of libtmpmem ([`tmpmem.md`](tmpmem.md)), and memory keeps 8 bytes for it. A nested expansion can take the frame of
+  such a body. So `kcpp` copies the body of an object-like macro to the work area before it reads it, and it finds the body
+  of a function-like macro again after it expands an argument.
+- **Size of the table:** 2484 C files of 2.11BSD `/usr/src` and the kernel preprocess without an error. 19 of them have more
+  than 24 KiB of macros **[estimate]** (2027-01-02; sizes of the 2.11BSD records, counted by a host `kcpp`). The largest,
+  `rwhod.c`, defines 1137 macros in 32736 bytes. On 2.11BSD, `kcpp` reads 2325 generated macros like
+  `#define MACRO_NAME_00000 (0 + 0x1234)`. Before the table, it stopped at 1112 **[measured]** (2027-01-02).
 - **Token separation:** edge markers between distinct macro expansions emit a space only when adjacent tokens would
   otherwise merge.
 

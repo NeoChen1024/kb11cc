@@ -40,7 +40,7 @@ PASSES = [
 ]
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -ninl", "-O -lto", "-O -lto -size"]
 SOURCES = {
-    "kcpp": ["kcpp", "kmac"],
+    "kcpp": ["kcpp", "kmac", "tmpmem", "tmstr"],
     "k1": "lex type dfloat expr gen decl show stmt irout xout tmpmem tmstr".split(),
     "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write tmpmem tmstr".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
@@ -1527,6 +1527,18 @@ def generation(options, name, compiler, table=()):
         shutil.copy(f, where / f"{name}.c")
 
     def one(name):
+        if name == "macros":
+            # more macros than the memory of kcpp on 2.11BSD had room for: the later ones go to a table of libtmpmem. BIG and F
+            # use so many macros of other pages that their own page leaves its frame before kcpp is at the end of their text
+            far = " + ".join(f"MACRO_NAME_{i:05d}" for i in range(700, 1300, 40))
+            text = "".join(f"#define MACRO_NAME_{i:05d} ({i} + 0x1234)\n" for i in range(1300))
+            text += f"#define BIG {far}\n#define F(x, y) ((x) - (y))\n"
+            (where / "macros.c").write_text(text + f"int a = BIG;\nint b = F({far}, MACRO_NAME_00001);\n")
+            here = run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", "macros.c"], where)
+            there = guest(["bin/kcpp", "macros.c"], where)
+            if here.returncode or there.returncode or here.stdout != there.stdout:
+                return f"kcpp for 1300 macros: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+            return None
         if name == "symbols":
             # more symbols than the memory of kld on 2.11BSD had room for: the later ones go to a table of libtmpmem
             files = [f"s{i:02d}" for i in range(64)]
@@ -1588,7 +1600,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "names", "symbols"]
+    return one, [*names, "r", *tests, "many", "names", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include "kcpp.h"
+#include "tmpmem.h"
 
 #define HEADS 256
 static struct macro *heads[HEADS];
@@ -106,6 +107,37 @@ static void emitedge(void)
 
 /* ---- The table ---- */
 
+/*
+ * The first MACROS bytes of macros are in the memory. The name and the body of a later macro are one text in a table of
+ * libtmpmem (docs/tmpmem.md), and its name[] has the number of that text. A macro with more than MACROPAGE bytes stays in the
+ * memory.
+ */
+#define MACROS 24576
+#define MACROPAGE 512
+#define MACROFRAMES 8
+static unsigned inmemory;	/* bytes of the macros in the memory */
+static struct tmstr *later;	/* with its frames, from the first macro in it */
+
+/* The name of m, up to the next MACROFRAMES calls of nameof() and bodyof(). The body is behind it. */
+static char *nameof(struct macro *m)
+{
+	u8 *t = (u8 *)m->name;	/* 2 bytes with LATER */
+	char *s;
+
+	if (!(m->flags & LATER))
+		return m->name;
+	if ((s = tmstr_get(later, (unsigned)t[0] | (unsigned)t[1] << 8)) == 0)
+		fatal("cannot use the file for the macros", (char *)0);
+	return s;
+}
+
+static int named(struct macro *m, u8 *s, int n)	/* for a macro with LATER */
+{
+	char *t = nameof(m);
+
+	return strncmp(t, (char *)s, n) == 0 && t[n] == 0;
+}
+
 static unsigned hashof(u8 *s, int n)
 {
 	unsigned h = 0;
@@ -119,8 +151,9 @@ static struct macro *find(u8 *s, int n, unsigned h)
 {
 	struct macro *m;
 
+	/* with the same head and the same 8 bits, the 16 bits of the hash are the same: only such names are compared */
 	for (m = heads[(h ^ h >> 8) & HEADS - 1]; m; m = m->next)
-		if (m->hash == (u8)h && strncmp(m->name, (char *)s, n) == 0 && m->name[n] == 0)
+		if (m->hash == (u8)h && (m->flags & LATER ? named(m, s, n) : strncmp(m->name, (char *)s, n) == 0 && m->name[n] == 0))
 			return m;
 	return 0;
 }
@@ -138,7 +171,7 @@ void undefine(u8 *s, int n)
 	if (m == 0)
 		return;
 	if (m->flags & NEVER) {
-		complain("no #undef or #define for this name", m->name);
+		complain("no #undef or #define for this name", nameof(m));
 		return;
 	}
 	while (*p != m)
@@ -151,9 +184,27 @@ static struct macro *enter(u8 *s, int n, u8 *body, int flags, int npar)
 {
 	static u8 *pool;
 	static unsigned left;
-	unsigned h = hashof(s, n), size = sizeof(struct macro) + n + 1 + (top - body);
+	unsigned h = hashof(s, n), size = sizeof(struct macro) + n + 1 + (top - body), k = 0, len = n + 1 + (top - body) + 1;
 	struct macro *m;
 
+	if (inmemory + size > MACROS && len <= MACROPAGE && !(flags & BUILTIN)) {
+		/* the name and the body, as one text behind the top of the work area */
+		room((int)len);
+		memcpy((char *)top, (char *)s, n);
+		top[n] = 0;
+		memcpy((char *)top + n + 1, (char *)body, top - body);
+		top[len - 1] = 0;
+		if (later == 0) {
+			if ((later = (struct tmstr *)malloc(sizeof(struct tmstr) + MACROFRAMES * MACROPAGE)) == 0)
+				fatal("no memory for the macros", (char *)0);
+			tmstr_init(later, (char *)(later + 1), MACROPAGE, MACROFRAMES);
+		}
+		if ((k = tmstr_putn(later, (char *)top, len)) == TMSTR_NONE)
+			fatal(later->mem.err ? "cannot use the file for the macros" : "the macros have more than 64 KiB", (char *)0);
+		flags |= LATER;
+		size = sizeof(struct macro) + 1;
+	} else
+		inmemory += size;
 	size = size + sizeof(char *) - 1 & ~(sizeof(char *) - 1);
 	if (size > left) {
 		left = size > 2040 ? size : 2040;
@@ -167,10 +218,15 @@ static struct macro *enter(u8 *s, int n, u8 *body, int flags, int npar)
 	m->flags = flags;
 	m->npar = npar;
 	m->hash = h;
-	memcpy(m->name, (char *)s, n);
-	m->name[n] = 0;
-	memcpy(m->name + n + 1, (char *)body, top - body);
-	m->name[n + 1 + (top - body)] = 0;
+	if (flags & LATER) {
+		((u8 *)m->name)[0] = k;
+		((u8 *)m->name)[1] = k >> 8;
+	} else {
+		memcpy(m->name, (char *)s, n);
+		m->name[n] = 0;
+		memcpy(m->name + n + 1, (char *)body, top - body);
+		m->name[n + 1 + (top - body)] = 0;
+	}
 	h = (h ^ h >> 8) & HEADS - 1;
 	m->next = heads[h];
 	heads[h] = m;
@@ -185,7 +241,9 @@ void builtin(char *name, int which)
 
 static u8 *bodyof(struct macro *m)
 {
-	return (u8 *)m->name + strlen(m->name) + 1;
+	char *s = m->flags & LATER ? nameof(m) : m->name;
+
+	return (u8 *)s + strlen(s) + 1;
 }
 
 u8 *blanks(u8 *s)
@@ -411,12 +469,12 @@ void define(u8 *s, int quiet)
 			top = start;
 			return;
 		}
-		if ((m->flags & ~BUSY) == flags && (int)m->npar == npar && strcmp((char *)bodyof(m), (char *)start) == 0) {
+		if ((m->flags & ~(BUSY | LATER)) == flags && (int)m->npar == npar && strcmp((char *)bodyof(m), (char *)start) == 0) {
 			top = start;
 			return;
 		}
 		if (!quiet)
-			warn("a second #define is not the same as the first one", m->name);
+			warn("a second #define is not the same as the first one", nameof(m));
 		undefine(s, (int)(e - s));
 	}
 	enter(s, (int)(e - s), start, flags, npar);
@@ -433,7 +491,7 @@ void listall(void)			/* -dM */
 		for (m = heads[h]; m; m = m->next) {
 			if (m->flags & BUILTIN)
 				continue;
-			printf("#define %s", m->name);
+			printf("#define %s", nameof(m));
 			if (m->flags & FUNCTION) {
 				for (k = 0; k < (int)m->npar; k++)
 					printf(k ? ",%c" : "(%c", k < 26 ? 'a' + k : '?');
@@ -704,7 +762,7 @@ static int collect(struct macro *m, u8 **a, int max)
 			k = file->line;
 			if (name == file->name)
 				file->line = first;
-			complain("the arguments of a macro have no end", m->name);
+			complain("the arguments of a macro have no end", nameof(m));
 			file->line = k;
 			return -1;
 		case C_MARK:
@@ -960,10 +1018,23 @@ static void pragma(u8 *s)
 	outline = -1;
 }
 
+/* The place s in the body of m after replaced(), which can take the frame of a body in `later`. *t is the start of the body. */
+static u8 *again(struct macro *m, u8 **t, u8 *s)
+{
+	u8 *b;
+
+	if (!(m->flags & LATER))
+		return s;
+	b = bodyof(m);
+	s = b + (s - *t);
+	*t = b;
+	return s;
+}
+
 /* The text of the macro is the next source. ip is behind its name, or behind its `(`. */
 static void expand(struct macro *m)
 {
-	u8 *mark = top, *r, *s, **a = &args[nargs];
+	u8 *mark = top, *r, *s, *t, **a = &args[nargs];
 	int n = m->npar, k, got, variadic = m->flags & VARIADIC, omitted;
 
 	if (m->flags & BUILTIN && m->npar != B_PRAGMA) {
@@ -972,13 +1043,23 @@ static void expand(struct macro *m)
 		return;
 	}
 	if (!(m->flags & FUNCTION)) {
-		push(bodyof(m), (u8 *)0, m, 0);
+		if (!(m->flags & LATER)) {
+			push(bodyof(m), (u8 *)0, m, 0);
+			return;
+		}
+		/* its frame can have another page before the end of the body: the body is read from the work area */
+		s = bodyof(m);
+		k = strlen((char *)s) + 1;
+		room(k);
+		memcpy((char *)top, (char *)s, k);
+		top += k;
+		push(mark, mark, m, 0);
 		return;
 	}
 	if (m->flags & BUILTIN)
 		n = 1;
 	if (nargs + 2 * n + 2 > MAXARGS)
-		fatal("too many arguments", m->name);
+		fatal("too many arguments", nameof(m));
 	nargs += 2 * n + 2;
 	k = within;
 	got = collect(m, a, variadic || m->flags & BUILTIN ? n - 1 : MAXARGS - 3 - (int)(a - args));
@@ -999,7 +1080,7 @@ static void expand(struct macro *m)
 	omitted = got < n || n == 1 && empty(a[0]);
 	if (got != n) {
 		if (got < n - 1 || got > n || !variadic)
-			complain("wrong number of arguments for the macro", m->name);
+			complain("wrong number of arguments for the macro", nameof(m));
 		for (; got < n; got++) {
 			a[got] = top;
 			append(0);
@@ -1008,11 +1089,15 @@ static void expand(struct macro *m)
 	for (k = 0; k < n; k++)
 		a[n + k] = 0;
 	if (n)
-		for (s = bodyof(m); *s; s++) {
-			if (*s == PAR && a[n + (k = s[1] - 1)] == 0)
+		for (s = t = bodyof(m); *s; s++) {
+			if (*s == PAR && a[n + (k = s[1] - 1)] == 0) {
 				a[n + k] = replaced(a[k]);
-			if (*s == OPT && a[2 * n - 1] == 0)
+				s = again(m, &t, s);
+			}
+			if (*s == OPT && a[2 * n - 1] == 0) {
 				a[2 * n - 1] = replaced(a[n - 1]);
+				s = again(m, &t, s);
+			}
 			if (*s <= STR)
 				s++;
 		}
@@ -1178,7 +1263,8 @@ void scan(void)
 			}
 			h &= 0177777;
 			for (m = heads[(h ^ h >> 8) & HEADS - 1]; m; m = m->next)
-				if (m->hash == (u8)h && strncmp(m->name, (char *)s, p - s) == 0 && m->name[p - s] == 0)
+				if (m->hash == (u8)h && (m->flags & LATER ? named(m, s, (int)(p - s)) :
+				    strncmp(m->name, (char *)s, p - s) == 0 && m->name[p - s] == 0))
 					break;
 			if (m == 0)
 				continue;

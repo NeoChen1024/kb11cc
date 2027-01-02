@@ -23,7 +23,7 @@ struct macro {
 	u8 flags;
 	u8 npar;
 	u8 hash;		/* a part of it, for a fast comparison */
-	char name[1];		/* and behind it the body */
+	char name[1];		/* and behind it the body; with LATER, the number of both in a table of libtmpmem (kmac.c) */
 };
 #define FUNCTION 1
 #define VARIADIC 2		/* the last argument has all others */
@@ -31,6 +31,7 @@ struct macro {
 #define PLAIN 8			/* no name is in the body */
 #define BUILTIN 16		/* npar tells which one */
 #define NEVER 32		/* #undef */
+#define LATER 64		/* see name */
 enum { B_FILE, B_LINE, B_DATE, B_TIME, B_COUNTER, B_PRAGMA, B_KEEP };
 
 /* Where the characters come from: a file, or a text in the memory. */
