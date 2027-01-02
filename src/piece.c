@@ -276,7 +276,7 @@ again:
 		workfree((unsigned)0);
 		info = (struct slotinfo *)zeros(MAXVAR + 1, (int)sizeof(struct slotinfo));
 		/* lab[] or `marks` stay behind info[], and where[] behind them only while divide() works */
-		room = work_((int)sizeof(struct tmpmem) + MARKFRAMES * MARKPAGE, 1);
+		room = work_(MARKFRAMES * MARKPAGE, 1);
 		where = (u16 *)work_(MAXPLACE, 2);
 		marks = 0;
 		lab = 0;
@@ -297,7 +297,7 @@ again:
 				m->block = 0;
 			}
 			reading = 0;
-			end = room + sizeof(struct tmpmem) + MARKFRAMES * MARKPAGE;
+			end = room + MARKFRAMES * MARKPAGE;
 		}
 		rootlabels = marks ? 0 : places;
 		startagain(from);

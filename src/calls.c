@@ -118,6 +118,8 @@ static u16 hashof(register char *s)
 	return h;
 }
 
+static int named(struct body *f, char *name, struct head *h);
+
 /* If `saved` has no room, or its file has an error, the function is not small. */
 void closebody(char *name)
 {
@@ -131,6 +133,13 @@ void closebody(char *name)
 	text[ntext++] = X_END;
 	if (saved.mem.frames == 0)
 		tmstr_init(&saved, table(FRAMES * PAGE, 1), PAGE, FRAMES);
+	/* toolarge() reads the function again: its records of before are the last ones in `saved` */
+	if (bodies && bodies->hash == hashof(name) && named(bodies, name, &r.h)) {
+		kept -= r.h.ntext;
+		nbodies--;
+		tmstr_back(&saved, bodies->head);
+		bodies = bodies->next;
+	}
 	r.h.nvalues = cur->nvalues;
 	r.h.nslots = cur->nslots;
 	r.h.nlabels = cur->nlabels;
@@ -142,6 +151,8 @@ void closebody(char *name)
 	head = tmstr_putn(&saved, (char *)&r, (unsigned)(sizeof(r.h) + strlen(name) + 1));
 	items = head == TMSTR_NONE ? head : tmstr_putn(&saved, (char *)text, (unsigned)ntext);
 	if (items == TMSTR_NONE) {
+		if (head != TMSTR_NONE)
+			tmstr_back(&saved, head);
 		small_ = 0;
 		return;
 	}
@@ -157,12 +168,17 @@ void closebody(char *name)
 	nbodies++;
 }
 
-/* Its head, if its name is this one */
+/*
+ * Its head, if its name is this one. An error of the file of `saved` ends the pass: a function that waits for its call would
+ * not come out.
+ */
 static int named(struct body *f, char *name, struct head *h)
 {
 	char *p = tmstr_get(&saved, f->head);
 
-	if (p == 0 || strcmp(p + sizeof(*h), name))
+	if (p == 0)
+		fatal("cannot use the file for the small functions");
+	if (strcmp(p + sizeof(*h), name))
 		return 0;
 	memcpy((char *)h, p, sizeof(*h));
 	return 1;
@@ -252,7 +268,7 @@ static int enter(int n, register struct body *f, register struct head *h)
 		return 0;
 	/* a copy of its items, because the reader can read other functions before their end */
 	if ((p = tmstr_get(&saved, f->items)) == 0)
-		return 0;
+		fatal("cannot use the file for the small functions");
 	if (copies[deep - 1] == 0)
 		copies[deep - 1] = (u8 *)table(MAXTEXT, 1);
 	memcpy((char *)copies[deep - 1], p, h->ntext);

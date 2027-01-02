@@ -27,10 +27,13 @@ struct slotinfo *info;
 static struct mark *page;	/* the last one, which stays in its frame: only markof() uses `marks` */
 static int pageno, written;
 
+/* The frames are in the work area. struct tmpmem is not: its size is another one on this computer than on the PDP-11. */
 void startmarks(char *room)
 {
-	marks = (struct tmpmem *)room;
-	tmpmem_init(marks, room + sizeof(struct tmpmem), MARKPAGE, MARKFRAMES);
+	static struct tmpmem table_;
+
+	marks = &table_;
+	tmpmem_init(marks, room, MARKPAGE, MARKFRAMES);
 	pageno = -1;
 }
 

@@ -18,7 +18,7 @@ extern struct tmpmem *marks;
 #define MARKPAGE 512
 #define MARKFRAMES 2
 extern u8 reading;
-void startmarks(char *room);	/* read2.c: `marks` in room, which has sizeof(struct tmpmem) + MARKFRAMES * MARKPAGE bytes */
+void startmarks(char *room);	/* read2.c: `marks` with its frames in room, which has MARKFRAMES * MARKPAGE bytes */
 struct mark *markof(int l, int changes);	/* changes != 0: the caller writes it. It stays valid until the next call */
 void nextreading(void);		/* before each reading of a piece */
 extern int rootlabels;		/* labels in the function itself, with its pieces: places, or 0 with `marks` */

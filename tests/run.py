@@ -6,7 +6,9 @@ run.py [--seeds FIRST,COUNT] [PART...]
 import os
 import random
 import re
+import resource
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -716,13 +718,25 @@ def table(options):
     texts = [(512, 2, 20000, True), (512, 3, 20000, True), (512, 12, 20000, True), (512, 32, 20000, True), (64, 3, 20000, True)]
     texts += [(16, 2, 20000, True), (512, 32, 300, False)]
 
+    def limited():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
     def one(job):
         if job == "c89":
             r = run(["cc", "-std=c89", "-pedantic", "-Wall", "-Wextra", "-Werror", "-c", *LIBTMPMEM], where)
             return (r.stdout + r.stderr).decode()[:500] if r.returncode or r.stderr else None
+        if job == "file error":
+            # k2 keeps more small functions than its frames have room for, but it cannot write its file: it must not go on
+            text = "".join(f"static int f{i}(a) int a; {{ return a * {i + 3} + {i}; }}\n" for i in range(40))
+            text += "int main() { int s = 0;\n" + "".join(f"s += f{i}(s);\n" for i in range(40)) + "return s; }\n"
+            (where / "small.i").write_bytes(run([BUILD / "k1"], where, input=text.encode()).stdout)
+            with open(where / "small.i") as f:
+                r = subprocess.run([BUILD / "k2"], stdin=f, capture_output=True, timeout=20, preexec_fn=limited)
+            return None if r.returncode and b"cannot use the file" in r.stderr else f"k2: exit {r.returncode}, {r.stderr[:300]}"
         return tmpmem_output(run(["./tmpmem", *job[0].split()], where), job[1])
 
-    return one, ["c89", *tmpmem_runs(pages, texts, range(1, 4), 200000)]
+    return one, ["c89", "file error", *tmpmem_runs(pages, texts, range(1, 4), 200000)]
 
 
 @Part("libtmpmem on 2.11BSD")
