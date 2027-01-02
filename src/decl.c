@@ -36,13 +36,13 @@ static struct type *structure(int isunion)
 			tag->flags |= F_UNION;
 	}
 	if (tag->type->k != K_STRUCT) {
-		error("this tag is another one: ", n->s);
+		error("this tag is another one: ", textof(n));
 		return &tint;
 	}
 	if (tok != '{')
 		return tag->type;
 	if (tag->flags & F_DEFINED)
-		error("the second definition of ", n ? n->s : "a structure");
+		error("the second definition of ", n ? textof(n) : "a structure");
 	next();
 	inside++;
 	last = &tag->mem;
@@ -52,7 +52,7 @@ static struct type *structure(int isunion)
 			n = 0;
 			t = tok == ':' ? s : declarator(s, &n);
 			if (t->k == K_FUNC)
-				error("a member cannot be a function: ", n ? n->s : "");
+				error("a member cannot be a function: ", n ? textof(n) : "");
 			m = newsym(n, t, C_MEMBER);
 			m->outer = members;
 			members = m;
@@ -85,7 +85,7 @@ static struct type *structure(int isunion)
 				m->off = off;
 				sz = size(t);
 				if (sz == 0) {
-					error("a member without a size: ", n ? n->s : "");
+					error("a member without a size: ", n ? textof(n) : "");
 					m->type = &tint;	/* a structure must not contain itself */
 				}
 				off += sz;
@@ -128,7 +128,7 @@ static struct type *enumeration(void)
 		if (accept('='))
 			v = constant();
 		if (v != (i16)v)
-			error("the value does not fit: ", n->s);
+			error("the value does not fit: ", textof(n));
 		s = declare(n, &tint, C_ENUM);
 		s->off = (i16)v++;
 		if (!accept(','))
@@ -430,7 +430,7 @@ struct type *typename(void)
 	struct type *t = declarator(specs((int *)0), &n);
 
 	if (n)
-		error("no name here: ", n->s);
+		error("no name here: ", textof(n));
 	return t;
 }
 
@@ -812,7 +812,7 @@ static void oldlinkage(struct name *n, struct sym *s)
 	for (o = s->outer; o; o = o->level ? o->outer : 0)
 		if (o->level == 0) {
 			if (!same(o->type, s->type))
-				error("another type than before: ", n->s);
+				error("another type than before: ", textof(n));
 			s->flags |= o->flags & F_LOCAL;
 			o->flags |= F_SEEN;
 		}
@@ -845,7 +845,7 @@ void localdecl(void)
 		if (c == C_AUTO || c == C_STATIC)
 			t = own(t);
 		if (n->sym && n->sym->level == level && c != C_EXTERN)
-			error("declared two times: ", n->s);
+			error("declared two times: ", textof(n));
 		s = declare(n, t, c);
 		if (c == C_EXTERN) {
 			oldlinkage(n, s);
@@ -887,9 +887,9 @@ void localdecl(void)
 		}
 		if (size(t) == 0) {
 			if (t->k == K_ARRAY && size(t->to))
-				only("a variable without a size: ", n->s);
+				only("a variable without a size: ", textof(n));
 			else
-				error("a variable without a size: ", n->s);
+				error("a variable without a size: ", textof(n));
 		}
 		putslot(s->off, t);
 	} while (accept(','));
@@ -910,11 +910,11 @@ static struct sym *filename(struct name *n, struct type *t, int sc)
 	}
 	if (s->sc == C_TYPEDEF || s->sc == C_ENUM || sc == C_TYPEDEF) {
 		if (s->sc != sc || !same(s->type, t))
-			error("declared two times: ", n->s);
+			error("declared two times: ", textof(n));
 		return s;
 	}
 	if (!same(s->type, t))
-		error("another type than before: ", n->s);
+		error("another type than before: ", textof(n));
 	if (sc == C_STATIC) {
 		s->sc = C_STATIC;
 		s->flags &= ~F_GLOBAL;
@@ -936,7 +936,7 @@ static void function(struct sym *f, struct type *t)
 	int off = 0, sc;
 
 	if (f->flags & F_DEFINED)
-		error("the second definition of ", f->name->s);
+		error("the second definition of ", textof(f->name));
 	f->flags |= F_DEFINED;
 	startblock();
 	enter();
@@ -949,7 +949,7 @@ static void function(struct sym *f, struct type *t)
 			for (p = t->u.arg; p && p->name != n; p = p->next)
 				;
 			if (p == 0)
-				error("this is not an argument: ", n ? n->s : "");
+				error("this is not an argument: ", n ? textof(n) : "");
 			else
 				p->type = u->k == K_ARRAY ? ptrto(u->to) : u->k == K_FUNC ? ptrto(u) : u;
 		} while (accept(','));
@@ -1018,14 +1018,14 @@ void program(void)
 			if (tok == '=') {
 				next();
 				if (s->flags & F_DEFINED)
-					error("the second definition of ", n->s);
+					error("the second definition of ", textof(n));
 				s->flags |= F_DEFINED;
 				if (s->sc == C_EXTERN)
 					s->sc = C_NONE;
 				if (s->flags & F_GLOBAL) {
 					xout = data;
 					putop(X_SEES);
-					putname(n->s);
+					putname(textof(n));
 					xout = stdout;
 				}
 				if (t->k == K_ARRAY && t->u.n == 0)
@@ -1048,7 +1048,7 @@ void program(void)
 			if (s->type->k == K_ARRAY && s->type->u.n == 0 && !(traditional && s->flags & F_GLOBAL))
 				s->type->u.n = 1;
 			putop(s->flags & F_GLOBAL ? X_COMMON : X_ZERO);
-			putname(s->name->s);
+			putname(textof(s->name));
 			putnum((int)size(s->type));
 		}
 }

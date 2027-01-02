@@ -1,5 +1,6 @@
 /* The tokens, the names, and the memory. */
 #include "k1.h"
+#include "tmpmem.h"
 
 #define HASH 128
 
@@ -114,7 +115,7 @@ void freeblock(void)
 {
 	/* the token behind the function can have a name that is new */
 	if (tok == T_NAME)
-		strcpy(strbuf, tokname->s);
+		strcpy(strbuf, textof(tokname));
 	inblock = 0;
 	freeto(1, (struct chunk *)0);
 	memcpy((char *)names, (char *)before, sizeof(names));
@@ -152,19 +153,70 @@ void fatal(char *text)
 
 /* ---- Names ---- */
 
+/*
+ * The texts of the names of the complete file are in the memory up to NAMES bytes of them. The text of a later one is in a table
+ * of libtmpmem (docs/tmpmem.md): then its text[] has LATER, its number in two bytes, and 8 other bits of its hash.
+ */
+#define NAMES 8192
+#define NAMEPAGE 512
+#define NAMEFRAMES 4
+static unsigned kept;		/* bytes of the texts of names of the complete file in the memory */
+static struct tmstr *later;	/* with its frames, from the first name in it */
+
+char *textof(struct name *n)
+{
+	u8 *t = (u8 *)n->text;	/* more than 2 bytes */
+	char *s;
+
+	if (t[0] != LATER)
+		return n->text;
+	if ((s = tmstr_get(later, (unsigned)t[1] | (unsigned)t[2] << 8)) == 0)
+		fatal("cannot use the file for the names");
+	return s;
+}
+
 struct name *intern(char *s, int n)
 {
-	unsigned h = 0;
+	static char *text;	/* behind the frames of `later` */
+	unsigned h = 0, k, first = n ? (u8)*s : 0;
 	int i;
 	struct name *p;
+	char *q;
+	u8 *t;
 
 	for (i = 0; i < n; i++)
 		h = (h * 31 + (s[i] & 0177)) & 077777;
-	for (p = names[h % HASH]; p; p = p->link)
-		if (strncmp(p->s, s, n) == 0 && p->s[n] == 0)
+	/* a name with its text in `later` starts with LATER, which no name in the memory has */
+	for (p = names[h % HASH]; p; p = p->link) {
+		t = (u8 *)p->text;
+		if (*t == first ? strncmp(p->text, s, n) == 0 && p->text[n] == 0 :
+		    *t == LATER && t[3] == (u8)(h >> 7) && strncmp(q = textof(p), s, n) == 0 && q[n] == 0)
 			return p;
-	p = (struct name *)alloc((int)sizeof(struct name) + n - 1);
-	strncpy(p->s, s, n);
+	}
+	if (inblock || kept + n + 1 <= NAMES || n >= NAMEPAGE) {
+		p = (struct name *)alloc((int)sizeof(struct name) + n - 1);
+		strncpy(p->text, s, n);
+		if (!inblock)
+			kept += n + 1;
+	} else {
+		if (later == 0) {
+			if ((later = (struct tmstr *)malloc(sizeof(struct tmstr) + (NAMEFRAMES + 1) * NAMEPAGE)) == 0)
+				fatal("no memory");
+			q = (char *)(later + 1);
+			tmstr_init(later, q, NAMEPAGE, NAMEFRAMES);
+			text = q + NAMEFRAMES * NAMEPAGE;
+		}
+		memcpy(text, s, n);
+		text[n] = 0;
+		if ((k = tmstr_put(later, text)) == TMSTR_NONE)
+			fatal(later->mem.err ? "cannot use the file for the names" : "the names have more than 64 KiB");
+		p = (struct name *)alloc((int)sizeof(struct name) + 2);
+		t = (u8 *)p->text;
+		t[0] = LATER;
+		t[1] = (u8)k;
+		t[2] = (u8)(k >> 8);
+		t[3] = (u8)(h >> 7);
+	}
 	p->link = names[h % HASH];
 	names[h % HASH] = p;
 	return p;

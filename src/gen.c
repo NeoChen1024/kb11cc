@@ -75,7 +75,7 @@ void putsymbol(struct sym *s)
 	if (s->flags & F_LOCAL)
 		putnumber(s->off);
 	else
-		putname(s->name->s);
+		putname(textof(s->name));
 }
 
 void putobject(int n, u16 size)
@@ -100,10 +100,10 @@ void genstart(struct sym *f)
 	lastlabel = lastvalue = lastslot = since = lastloops = 0;
 	if (f->flags & F_GLOBAL) {
 		putop(X_SEES);
-		putname(f->name->s);
+		putname(textof(f->name));
 	}
 	putop(X_FUNC);
-	putname(f->name->s);
+	putname(textof(f->name));
 	lastline = 0;
 	genline(tokline);
 }
@@ -115,7 +115,7 @@ void genend(void)
 	putop(X_END);
 	for (k = 0; k < LINEFILES && files[k]; k++) {
 		putop(X_FILE);
-		putname(files[k]->s);
+		putname(textof(files[k]));
 		files[k] = 0;
 	}
 	source = 0;
@@ -171,7 +171,7 @@ static void putaddr(struct addr *a)
 	if (a->k == 'p')
 		putaddress('p', (char *)0, a->off, 0, 0);
 	else
-		putaddress(a->k == '.' ? 'g' : a->k, a->k == '.' ? s : a->k == 'g' ? a->s->s : (char *)0, a->n, a->off, 0);
+		putaddress(a->k == '.' ? 'g' : a->k, a->k == '.' ? s : a->k == 'g' ? textof(a->s) : (char *)0, a->n, a->off, 0);
 }
 
 int written;

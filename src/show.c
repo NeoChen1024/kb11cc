@@ -51,7 +51,7 @@ static void fields(struct sym *m)
 			number(m->bits_);
 		}
 		out(' ');
-		text(m->name->s);
+		text(textof(m->name));
 		out(' ');
 		type(m->type);
 		out(0);
@@ -78,7 +78,7 @@ static void type(struct type *t)
 	if (tag->name) {
 		tag->flags |= F_SHOW;
 		out(tag->flags & F_UNION ? 'U' : 'S');
-		text(tag->name->s);
+		text(textof(tag->name));
 		return;
 	}
 	out(tag->flags & F_UNION ? '<' : '{');
@@ -112,7 +112,7 @@ void structures(struct sym *block)
 			out(':');
 			number(hash[1]);
 			out(' ');
-			text(s->name->s);
+			text(textof(s->name));
 			out(0);
 			fields(s->mem);
 		}
@@ -123,7 +123,7 @@ void structures(struct sym *block)
 static void named(int kind, struct sym *s, struct type *t)
 {
 	start(kind);
-	text(s->name->s);
+	text(textof(s->name));
 	out(' ');
 	type(t);
 	out(0);
@@ -140,7 +140,7 @@ void showfunction(struct sym *f, struct type *t)
 		start('a');
 		number((u16)s->off);
 		out(' ');
-		text(s->name->s);
+		text(textof(s->name));
 		out(' ');
 		type(s->type);
 		out(0);
@@ -154,7 +154,7 @@ void showplaces(struct sym *s)
 		if (s->sc == C_AUTO) {
 			putop(X_PLACE);
 			putnum(s->off);
-			text(s->name->s);
+			text(textof(s->name));
 			out(' ');
 			type(s->type);
 			out(0);

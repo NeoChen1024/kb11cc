@@ -72,8 +72,9 @@ struct sym {
 struct name {
 	struct name *link;
 	struct sym *sym;	/* what it is here. For tags and labels see tagof() */
-	char s[2];
+	char text[2];		/* or LATER, its number in a table of libtmpmem, and 8 bits of its hash: see textof() */
 };
+#define LATER 1
 
 /* The operators of a tree. A binary operator + (T_ADDA - O_ADD) is the token of its assignment. */
 enum {
@@ -117,6 +118,7 @@ void warn(char *text, char *arg);
 void only(char *text, char *arg);	/* an error, but only a warning with -trad */
 void fatal(char *text);
 struct name *intern(char *s, int n);
+char *textof(struct name *n);	/* its text, up to the next call */
 /*
  * The memory. alloc() is for the complete file, or with inblock for the function. nalloc() is for a tree: it is free again
  * after its statement.

@@ -495,7 +495,7 @@ static struct sym *anymember(struct name *name)
 		else if (first == 0)
 			first = m;
 		else if (m->off != first->off || m->bits_ != first->bits_ || m->bits_ && m->bit_ != first->bit_ || !same(m->type, first->type))
-			error("not the same in each structure: ", name->s);
+			error("not the same in each structure: ", textof(name));
 	return first;
 }
 
@@ -511,7 +511,7 @@ static struct node *member(struct node *n, struct name *name)
 	if (m == 0 && traditional && (n->t->k == K_STRUCT || isobject(n)))
 		m = anymember(name);
 	if (m == 0) {
-		error(n->t->k == K_STRUCT ? "no member " : "this has no member ", name->s);
+		error(n->t->k == K_STRUCT ? "no member " : "this has no member ", textof(name));
 		return con((i32)0, &tint);
 	}
 	if (n->t->k == K_STRUCT)
@@ -577,13 +577,13 @@ static struct node *primary(void)
 			t->q = Q_OLD;
 			t = shared(t);
 			if (tok != '(') {
-				error("not declared: ", name->s);
+				error("not declared: ", textof(name));
 				t = &tint;
 			}
 			declare(name, t, tok == '(' ? C_EXTERN : C_AUTO);
 		}
 		if (name->sym->sc == C_TYPEDEF) {
-			error("a type in an expression: ", name->s);
+			error("a type in an expression: ", textof(name));
 			return con((i32)0, &tint);
 		}
 		return nameof(name->sym);

@@ -224,7 +224,7 @@ benchmarks and 2.11BSD utilities therefore benefit from different optimizations.
 | `src/port.h` | Fixed-width target integer types shared across host and PDP-11 builds |
 | `src/kb11cc.c` | Compiler driver |
 | `src/kcpp.h`, `kcpp.c`, `kmac.c` | Preprocessor (`#` directives and macro expansion) |
-| `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c`, `show.c` | Front end (`k1`): parses one statement at a time, emits IR, and writes `-g` type records (`show.c`) |
+| `src/k1.h`, `lex.c`, `type.c`, `expr.c`, `decl.c`, `stmt.c`, `gen.c`, `show.c` | Front end (`k1`): parses one statement at a time, emits IR, and writes `-g` type records (`show.c`). The texts of the names of a file after the first 8 KiB are in libtmpmem ([`tmpmem.md`](tmpmem.md)) |
 | `src/dfloat.c` | Software PDP-11 D-float arithmetic for constant folding |
 | `src/irfile.h`, `irin.h`, `irout.c`, `irin.c`, `irtext.c` | Binary IR definitions, encoder, decoder, and text dumper (`irtext`) |
 | `src/out.c`, `xout.c` | Output backends: a small raw buffer for `k2`/`k4` (avoiding `stdio`), and `FILE *` output for `k1`/`klto` |

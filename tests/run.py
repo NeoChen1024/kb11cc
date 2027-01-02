@@ -41,7 +41,7 @@ PASSES = [
 LEVELS = ["-O0", "-O1", "-O", "-O -big", "-O -priv", "-O -cut", "-O -vol", "-O -ninl", "-O -lto", "-O -lto -size"]
 SOURCES = {
     "kcpp": ["kcpp", "kmac"],
-    "k1": "lex type dfloat expr gen decl show stmt irout xout".split(),
+    "k1": "lex type dfloat expr gen decl show stmt irout xout tmpmem tmstr".split(),
     "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write tmpmem tmstr".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
@@ -1527,6 +1527,16 @@ def generation(options, name, compiler, table=()):
         shutil.copy(f, where / f"{name}.c")
 
     def one(name):
+        if name == "names":
+            # more names than the memory of k1 on 2.11BSD had room for: their texts go to a table of libtmpmem
+            text = "".join(f"extern int external_name_{i:05d}();\n" for i in range(1800))
+            (where / "names.c").write_text(text + "int f() { return external_name_00000() + external_name_01799(); }\n")
+            (where / "names.i").write_bytes(run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", "names.c"], where).stdout)
+            with open(where / "names.i") as f, open(where / "names.i") as g:
+                here, there = run([BUILD / "k1"], where, stdin=f), guest(["bin/k1"], where, stdin=g)
+            if here.returncode or there.returncode or here.stdout != there.stdout:
+                return f"k1 for 1800 names: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+            return None
         if name == "many":
             # more names than the memory of kas on 2.11BSD has room for; as of 2.11BSD stops before
             (where / "many.c").write_text(many_functions(500))
@@ -1561,7 +1571,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many"]
+    return one, [*names, "r", *tests, "many", "names"]
 
 
 @Part("on 2.11BSD")

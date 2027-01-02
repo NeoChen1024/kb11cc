@@ -31,7 +31,7 @@ static int target(struct name *n, int defined)
 	}
 	if (defined) {
 		if (l->flags & F_DEFINED)
-			error("the second label ", n->s);
+			error("the second label ", textof(n));
 		l->flags |= F_DEFINED;
 	}
 	return l->off;
@@ -391,7 +391,7 @@ void body(struct type *t)
 	genreturn((struct node *)0);
 	for (p = labels; p; p = p->next)
 		if ((p->flags & F_DEFINED) == 0)
-			error("no label ", p->name->s);
+			error("no label ", textof(p->name));
 }
 
 /* k1 <the output of cpp >the items of docs/ir.md */

@@ -8,8 +8,8 @@ PYTHON  ?= python3
 export KB11_EXEC KB11_ROOT
 
 CPP_ = src/kcpp.c src/kmac.c
-K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/show.c src/stmt.c src/irout.c src/xout.c
 TMPMEM = src/tmpmem.c src/tmstr.c
+K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/show.c src/stmt.c src/irout.c src/xout.c $(TMPMEM)
 K2 = src/ir.c src/read.c src/read2.c src/change.c src/calls.c src/mem.c src/irin.c src/irout.c src/out.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c $(TMPMEM)
 K4 = src/ir.c src/read.c src/read4.c src/mem.c src/asm.c src/irin.c src/out.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
 K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c
@@ -20,7 +20,7 @@ all: build/kcpp build/k1 build/k2 build/k3 build/k4 build/kas build/kld build/kl
 build/kcpp: $(CPP_) src/kcpp.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(CPP_)
-build/k1: $(K1) src/k1.h src/irfile.h src/port.h
+build/k1: $(K1) src/k1.h src/irfile.h src/tmpmem.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(K1)
 build/k2: $(K2) src/k2.h src/ir.h src/read.h src/irin.h src/irfile.h src/tmpmem.h src/port.h

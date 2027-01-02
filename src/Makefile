@@ -1,5 +1,5 @@
 # The compiler on 2.11BSD. `make` builds it with cc, `sh three.sh` lets it compile itself, and `make install` installs it.
-# libtmpmem.a and tmpmem.h are for other programs too: kas, kld and klto keep their names in it, and k2 its small functions.
+# libtmpmem.a and tmpmem.h are for other programs too: k1, kas, kld and klto keep names in it, and k2 its small functions.
 # The passes know their directory, so DEST must be the same for `make` and for `make install`.
 CC=	cc
 CFLAGS=	-O
@@ -21,8 +21,8 @@ all:	${ALL}
 
 kcpp:	${KCPP}
 	${CC} ${CFLAGS} -i -o kcpp ${KCPP}
-k1:	${K1}
-	${CC} ${CFLAGS} -i -o k1 ${K1}
+k1:	${K1} libtmpmem.a
+	${CC} ${CFLAGS} -i -o k1 ${K1} libtmpmem.a
 k2:	${K2} libtmpmem.a
 	${CC} ${CFLAGS} -i -o k2 ${K2} libtmpmem.a
 k3:	${K3}
@@ -53,7 +53,7 @@ ldlto.o:	ldlto.c
 	${CC} ${CFLAGS} -DPASSES='"${DEST}/lib/kb11cc/"' -c ldlto.c
 
 ${KCPP}:	kcpp.h port.h
-${K1}:	k1.h irfile.h port.h
+${K1}:	k1.h irfile.h tmpmem.h port.h
 ${K2}:	k2.h ir.h read.h irin.h irfile.h tmpmem.h port.h
 ${K3}:	ir.h irin.h irfile.h port.h
 ${K4}:	k4.h ir.h read.h irin.h irfile.h port.h
