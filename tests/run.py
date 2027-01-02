@@ -1526,7 +1526,20 @@ def generation(options, name, compiler, table=()):
     for name, f in tests.items():
         shutil.copy(f, where / f"{name}.c")
 
+    def front(name, text, what):
+        """k1 for 2.11BSD gives the output of k1 here, for a file that needs more memory than it had"""
+        (where / f"{name}.c").write_text(text)
+        (where / f"{name}.i").write_bytes(run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", f"{name}.c"], where).stdout)
+        with open(where / f"{name}.i") as f, open(where / f"{name}.i") as g:
+            here, there = run([BUILD / "k1"], where, stdin=f), guest(["bin/k1"], where, stdin=g)
+        if here.returncode or there.returncode or here.stdout != there.stdout:
+            return f"k1 for {what}: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+        return None
+
     def one(name):
+        if name == "arrays":
+            # the trees of the sizes stay no longer than their declaration
+            return front(name, "".join(f"int array_{i:05d}[4] = {{ {i}, 1, 2, 3 }};\n" for i in range(1500)), "1500 arrays")
         if name == "macros":
             # more macros than the memory of kcpp on 2.11BSD had room for: the later ones go to a table of libtmpmem. BIG and F
             # use so many macros of other pages that their own page leaves its frame before kcpp is at the end of their text
@@ -1559,13 +1572,7 @@ def generation(options, name, compiler, table=()):
         if name == "names":
             # more names than the memory of k1 on 2.11BSD had room for: their texts go to a table of libtmpmem
             text = "".join(f"extern int external_name_{i:05d}();\n" for i in range(1800))
-            (where / "names.c").write_text(text + "int f() { return external_name_00000() + external_name_01799(); }\n")
-            (where / "names.i").write_bytes(run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", "names.c"], where).stdout)
-            with open(where / "names.i") as f, open(where / "names.i") as g:
-                here, there = run([BUILD / "k1"], where, stdin=f), guest(["bin/k1"], where, stdin=g)
-            if here.returncode or there.returncode or here.stdout != there.stdout:
-                return f"k1 for 1800 names: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
-            return None
+            return front(name, text + "int f() { return external_name_00000() + external_name_01799(); }\n", "1800 names")
         if name == "many":
             # more names than the memory of kas on 2.11BSD has room for; as of 2.11BSD stops before
             (where / "many.c").write_text(many_functions(500))
@@ -1600,7 +1607,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "names", "symbols", "macros"]
+    return one, [*names, "r", *tests, "many", "names", "arrays", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")

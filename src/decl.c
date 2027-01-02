@@ -991,9 +991,14 @@ void program(void)
 	struct type *base, *t;
 	struct name *n;
 	struct sym *s;
+	struct mark m;
 	int sc, first;
 
+	/* the trees of a declaration, as the sizes of arrays, are free again after it. Their first chunk stays. */
+	nalloc(0);
+	mark(&m);
 	while (tok != T_EOF) {
+		release(&m);
 		if (accept(';'))
 			continue;
 		sc = C_NONE;
