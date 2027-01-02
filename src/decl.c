@@ -327,26 +327,49 @@ static void arguments(struct type *f)
 	need(')');
 }
 
+/*
+ * The type of a definition in the old style has the names of its arguments only for its body. If function() finds that no
+ * other one has this type and its arguments, it gives them back, and finish() takes them again for the next type with names.
+ */
+static struct type *named;	/* the last type with names of the complete file */
+static struct type *sparetype;
+static struct param *spare;
+
 /* The type *f to stay. Headers have many functions of the same type; only a function with a body needs the names. */
 static struct type *finish(struct type *f)
 {
 	struct param *p, *q, **last;
 	struct type *t;
-	int names = f->u.arg && tok != ';' && tok != ',';
+	int names = f->u.arg && tok != ';' && tok != ',', again = names && !inblock;
 
 	if (!names && (t = known(f)) != 0)
 		return t;
-	t = newtype(K_FUNC, f->to);
+	if (again && sparetype) {
+		t = sparetype;
+		sparetype = 0;
+		memset((char *)t, 0, (int)sizeof(struct type));
+		t->k = K_FUNC;
+		t->to = f->to;
+	} else
+		t = newtype(K_FUNC, f->to);
 	t->q = f->q;
 	last = &t->u.arg;
 	for (p = f->u.arg; p; p = p->next) {
 		q = (struct param *)0;
-		*last = q = (struct param *)alloc(names ? (int)sizeof(struct param) : (int)((char *)&q->name - (char *)0));
+		if (again && spare) {
+			q = spare;
+			spare = q->next;
+			q->next = 0;
+		} else
+			q = (struct param *)alloc(names ? (int)sizeof(struct param) : (int)((char *)&q->name - (char *)0));
+		*last = q;
 		q->type = p->type;
 		if (names)
 			q->name = p->name;
 		last = &q->next;
 	}
+	if (again)
+		named = t;
 	return names ? t : shared(t);
 }
 
@@ -939,7 +962,7 @@ static struct sym *filename(struct name *n, struct type *t, int sc)
 static void function(struct sym *f, struct type *t)
 {
 	struct sym *q;
-	struct param *p;
+	struct param *p, *args = t->u.arg;
 	struct name *n;
 	struct type *base, *u;
 	unsigned before = nmembers;	/* the structures of the function end with it */
@@ -994,6 +1017,24 @@ static void function(struct sym *f, struct type *t)
 		t->u.arg = 0;	/* the types of the old style do not check a call */
 	freeblock();
 	nmembers = before;
+	/* finish() made t for this definition. Then only t has its arguments, and without a pointer to t only f has t */
+	if (t == named && t->q & Q_OLD) {
+		if (args) {
+			for (p = args; p->next; p = p->next)
+				;
+			p->next = spare;
+			spare = args;
+		}
+		if (t->ptr == 0) {
+			if (f->type == t) {
+				u = newtype(K_FUNC, t->to);
+				u->q = t->q;
+				f->type = shared(u);
+			}
+			sparetype = t;
+		}
+	}
+	named = 0;
 }
 
 void program(void)

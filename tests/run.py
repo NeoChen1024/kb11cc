@@ -1540,6 +1540,15 @@ def generation(options, name, compiler, table=()):
         if name == "arrays":
             # the trees of the sizes stay no longer than their declaration
             return front(name, "".join(f"int array_{i:05d}[4] = {{ {i}, 1, 2, 3 }};\n" for i in range(1500)), "1500 arrays")
+        if name == "definitions":
+            # finish() takes the type and the arguments of the last definition in the old style again. One function has a
+            # declaration before, and one a pointer to itself: their types stay
+            text = "int function_name_00005();\n"
+            for i in range(1300):
+                body = "return a + (function_name_00007 != 0);" if i == 7 else f"return a * {i % 97 + 3} + 1;"
+                text += f"int function_name_{i:05d}(a) int a; {{ {body} }}\n"
+            text += "int main() { return function_name_00005(2) + function_name_01299(1); }\n"
+            return front(name, text, "1300 definitions", "-g")
         if name == "structures":
             # more members than the memory of k1 on 2.11BSD had room for: they go to a table of libtmpmem. -g shows the members
             # of the inner structures of `both` while it shows those of `both`
@@ -1614,7 +1623,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "names", "arrays", "structures", "symbols", "macros"]
+    return one, [*names, "r", *tests, "many", "names", "arrays", "definitions", "structures", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")
