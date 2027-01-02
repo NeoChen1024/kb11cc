@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "port.h"
+#include "tmpmem.h"
 #ifndef pdp11
 #include <unistd.h>
 #include <fcntl.h>
@@ -41,10 +42,11 @@ enum {
 #define SYMBOL 01000		/* plus the number of the symbol */
 
 struct sym {
-	char *name;
+	u16 name;		/* its place in `room`, or its number in `later` */
 	u16 next;		/* with the same hash */
 	u16 value;
 	u8 type;
+	u8 mark;		/* 8 other bits of the hash. So only names that are almost certainly equal are compared */
 };
 #define PER 64			/* symbols in a block */
 static struct sym *blocks[256];
@@ -260,7 +262,7 @@ static int character(void)
 	return c;
 }
 
-static u16 newsym(char *name)
+static u16 newsym(u16 name)
 {
 	struct sym *s;
 	int n = nsyms++;
@@ -275,31 +277,61 @@ static u16 newsym(char *name)
 	return n;
 }
 
-static char *room;		/* for names */
-static int left;
+/*
+ * The names of the first symbols are in the memory, with those from the start that each instruction needs. If a file has more
+ * names, those of the later symbols are in a table of libtmpmem (docs/tmpmem.md), with its file in /tmp.
+ */
+#define NAMES 8192		/* the names of the largest files of kb11cc fit */
+static char *room;
+static u16 roomat;
+static unsigned laterfrom = ~0U;	/* the first symbol with a name in `later` */
+static struct tmstr later;
+#define NAMEPAGE 512
+#define NAMEFRAMES 4
+
+static char *othername(u16 n)
+{
+	char *s = tmstr_get(&later, n);
+
+	if (s == 0)
+		fatal("cannot use a file in /tmp for the names", "");
+	return s;
+}
+#define NAMEOF(k, s) ((unsigned)(k) < laterfrom ? room + (s)->name : othername((s)->name))
 
 /* The symbol with this name of n characters. `alone`: always a new one, which nothing finds. */
 static int symbol(char *name, int n, unsigned h, int alone)
 {
 	struct sym *s;
 	int k;
+	u8 mark = (u8)(h >> 8 ^ *name);
+	u16 at;
+	char *p;
 
 	h = h + (h >> 7) & HASH - 1;
 	name[n++] = 0;
 	if (!alone)
 		for (k = hash[h]; k; k = s->next) {
 			s = SYM(k - 1);
-			if (*s->name == *name && strcmp(s->name, name) == 0)
+			if (s->mark == mark && strcmp(NAMEOF(k - 1, s), name) == 0)
 				return k - 1;
 		}
-	if (n > left) {
-		left = 512;
-		room = memory(left);
+	if (laterfrom == ~0U && n <= NAMES - roomat) {
+		memcpy(room + roomat, name, n);
+		at = roomat;
+		roomat += n;
+	} else {
+		if (laterfrom == ~0U) {
+			laterfrom = nsyms;
+			if ((p = malloc(NAMEFRAMES * NAMEPAGE)) == 0)
+				fatal("no memory", "");
+			tmstr_init(&later, p, NAMEPAGE, NAMEFRAMES);
+		}
+		if ((at = (u16)tmstr_put(&later, name)) == TMSTR_NONE)
+			fatal(later.mem.err ? "cannot use a file in /tmp for the names" : "the names have more than 64 KiB", "");
 	}
-	memcpy(room, name, n);
-	k = newsym(room);
-	room += n;
-	left -= n;
+	k = newsym(at);
+	SYM(k)->mark = mark;
 	if (!alone) {
 		SYM(k)->next = hash[h];
 		hash[h] = k + 1;
@@ -1381,7 +1413,7 @@ static i32 namesize(void)
 	int k;
 
 	for (k = nfixed; k < nsyms; k++)
-		n += strlen(SYM(k)->name) + 1;
+		n += strlen(NAMEOF(k, SYM(k))) + 1;
 	return n;
 }
 
@@ -1399,12 +1431,12 @@ static void symbols(void)
 		word(s, (int)at);
 		word(s, (int)p->type);
 		word(s, (int)p->value);
-		at += strlen(p->name) + 1;
+		at += strlen(NAMEOF(k, p)) + 1;
 	}
 	word(s, (int)(at >> 16));
 	word(s, (int)at);
 	for (k = nfixed; k < nsyms; k++)
-		for (t = SYM(k)->name; ; t++) {
+		for (t = NAMEOF(k, SYM(k)); ; t++) {
 			byte(s, *t);
 			if (*t == 0)
 				break;
@@ -1536,6 +1568,8 @@ static void prepare(void)
 	class_['/'] = C_COMMENT;
 	class_['\\'] = C_ESCAPE;
 	class_['|'] = C_OR;
+	if ((room = malloc(NAMES)) == 0)
+		fatal("no memory", "");
 	for (f = fixed; (s = *f) != 0; f++) {
 		type = T_ABS;
 		value = step = 0;

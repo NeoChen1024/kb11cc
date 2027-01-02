@@ -36,9 +36,9 @@ build/k3: $(K3) src/ir.h src/irin.h src/irfile.h src/port.h
 build/irtext: src/irtext.c src/irin.c src/irin.h src/irfile.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ src/irtext.c src/irin.c
-build/kas: src/kas.c src/port.h
+build/kas: src/kas.c $(TMPMEM) src/tmpmem.h src/port.h
 	@mkdir -p $(@D)
-	$(CC) $(STRICT) $(CFLAGS) -o $@ src/kas.c
+	$(CC) $(STRICT) $(CFLAGS) -o $@ src/kas.c $(TMPMEM)
 build/kld: $(LD) src/kld.h src/tmpmem.h src/port.h
 	@mkdir -p $(@D)
 	$(CC) $(STRICT) $(CFLAGS) -o $@ $(LD)

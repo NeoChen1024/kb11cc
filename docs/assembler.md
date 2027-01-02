@@ -23,6 +23,12 @@ A branch is short when its target lies within -254 to +256 bytes in pass 0. For 
 offset shrinks by the cumulative displacement of preceding labels. This relaxation rule matches `/bin/as` exactly so
 object outputs stay identical.
 
+Each symbol takes 8 bytes of memory. The first 8 KiB of names are in memory too, with the names of the instructions and
+registers. The largest files of `kb11cc` need less. The names of later symbols go to a table of libtmpmem
+([`tmpmem.md`](tmpmem.md)): 4 pages of 512 bytes are in memory, and the others in a file in `/tmp`. So `kas` assembles the
+code of `k3` for the 500 small functions of the check `many` in `tests/run.py`, where `/bin/as` stops **[measured]**
+(2027-01-02).
+
 ## Differences from `/bin/as`
 
 - Diagnostics include the file name, line number, and description (`prog.s:12: a branch is too long`), whereas `as`

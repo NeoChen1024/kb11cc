@@ -1,5 +1,5 @@
 # The compiler on 2.11BSD. `make` builds it with cc, `sh three.sh` lets it compile itself, and `make install` installs it.
-# libtmpmem.a and tmpmem.h are for other programs too: kld and klto keep their tables of names in it, and k2 its small functions.
+# libtmpmem.a and tmpmem.h are for other programs too: kas, kld and klto keep their names in it, and k2 its small functions.
 # The passes know their directory, so DEST must be the same for `make` and for `make install`.
 CC=	cc
 CFLAGS=	-O
@@ -29,8 +29,8 @@ k3:	${K3}
 	${CC} ${CFLAGS} -i -o k3 ${K3}
 k4:	${K4}
 	${CC} ${CFLAGS} -i -o k4 ${K4}
-kas:	kas.o
-	${CC} ${CFLAGS} -i -o kas kas.o
+kas:	kas.o libtmpmem.a
+	${CC} ${CFLAGS} -i -o kas kas.o libtmpmem.a
 kld:	${KLD} libtmpmem.a
 	${CC} ${CFLAGS} -i -o kld ${KLD} libtmpmem.a
 klto:	${KLTO} libtmpmem.a
@@ -61,7 +61,8 @@ ${KLD}:	kld.h tmpmem.h port.h
 ${LIB}:	tmpmem.h
 klto.o:	kld.h tmpmem.h irin.h irfile.h port.h
 ${KDB}:	kdb.h port.h
-kas.o kb11cc.o:	port.h
+kas.o:	tmpmem.h port.h
+kb11cc.o:	port.h
 
 install: all
 	-mkdir ${DEST} ${DEST}/bin ${DEST}/lib ${DEST}/lib/kb11cc ${DEST}/include

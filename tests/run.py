@@ -45,7 +45,7 @@ SOURCES = {
     "k2": "ir read read2 change calls mem irin irout out flow ssa simple opt loop inline piece write tmpmem tmstr".split(),
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
-    "kas": ["kas"],
+    "kas": ["kas", "tmpmem", "tmstr"],
     "kld": ["kld", "ldfile", "ldout", "ldlto", "tmpmem", "tmstr"],
     "klto": ["klto", "ldfile", "irin", "irout", "xout", "tmpmem", "tmstr"],
     "kb11cc": ["kb11cc"],
@@ -1443,6 +1443,15 @@ int second(n) { int k, s = n; for (k = 0; k < 4; k++) s += hidden(s) - (k ^ n); 
 # ---- The compiler on 2.11BSD ----
 
 
+def many_functions(n):
+    """C with n small functions, with names that as and kas do not cut, and calls of them in groups of 10"""
+    text = "".join(f"int a_small_function_with_nr_{i:03d}(x) int x; {{ return x * {i % 7 + 2} + {i}; }}\n" for i in range(n))
+    for g in range(n // 10):
+        calls = " + ".join(f"a_small_function_with_nr_{g * 10 + k:03d}(x + {k})" for k in range(10))
+        text += f"long group_{g:02d}(x) int x; {{ return (long){calls}; }}\n"
+    return text
+
+
 def generation(options, name, compiler, table=()):
     """compiler(where, ARGUMENTS) compiles the compiler for 2.11BSD, and each pass gives the same output as on this computer. `table` is
     the option for a table of the lines."""
@@ -1465,6 +1474,15 @@ def generation(options, name, compiler, table=()):
         shutil.copy(f, where / f"{name}.c")
 
     def one(name):
+        if name == "many":
+            # more names than the memory of kas on 2.11BSD has room for; as of 2.11BSD stops before
+            (where / "many.c").write_text(many_functions(500))
+            r = kb11cc(where, "-O0", "-S", "-o", "many.s", "many.c")
+            here, there = [f(["-u", "-o", o, "many.s"], where) for f, o in ((lambda a, w: run([BUILD / "kas", *a], w), "here.o"),
+                                                                             (lambda a, w: guest(["bin/kas", *a], w), "there.o"))]
+            if r.returncode or here.returncode or there.returncode or (where / "here.o").read_bytes() != (where / "there.o").read_bytes():
+                return f"kas for 500 functions: exit {r.returncode}, {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+            return None
         here = run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", f"{name}.c"], where)
         there = guest(["bin/kcpp", f"{name}.c"], where)
         text = here.stdout.replace(f"{ROOT}/usr".encode(), b"/usr")
@@ -1490,7 +1508,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests]
+    return one, [*names, "r", *tests, "many"]
 
 
 @Part("on 2.11BSD")
