@@ -67,8 +67,8 @@ static u16 noneat[MAXNONE];
 static u8 noneflags[MAXNONE], noneunit[MAXNONE];
 static int nnone;
 static u16 heads[512];
-static struct pool names;
-static char nameroom[NAMEPAGES * TMPAGE];
+static struct tmstr names;
+static char nameroom[NAMEPAGES * NAMEPAGE];
 
 static u16 order[MAXDEF + MAXNONE];
 static int norder;
@@ -100,11 +100,6 @@ void fatal(char *s)
 static void full(void)		/* no message: kld makes the program from the usual forms */
 {
 	exit(2);
-}
-
-void tmfail(char *text)
-{
-	error(FATAL, text);
 }
 
 static char *keep(char *s)		/* the name of a file */
@@ -989,7 +984,7 @@ int main(int argc, char **argv)
 	int i, k, n, withov;
 
 	filename = 0;
-	tmstart(&names, nameroom, NAMEPAGES);
+	tmstr_init(&names, nameroom, NAMEPAGE, NAMEPAGES);
 	withov = arguments(argc - 2, argv + 2);
 	/* first all files, and then once more from the start, so that each function comes behind those that it calls */
 	do {

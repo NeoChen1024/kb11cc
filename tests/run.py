@@ -46,8 +46,8 @@ SOURCES = {
     "k3": ["k3", "tails", "mem", "asm", "irin"],
     "k4": "ir read read4 mem asm irin out flow fold sel ra emit".split(),
     "kas": ["kas"],
-    "kld": ["kld", "ldfile", "ldout", "ldlto", "tmpmem"],
-    "klto": ["klto", "ldfile", "irin", "irout", "xout", "tmpmem"],
+    "kld": ["kld", "ldfile", "ldout", "ldlto", "tmpmem", "tmstr"],
+    "klto": ["klto", "ldfile", "irin", "irout", "xout", "tmpmem", "tmstr"],
     "kb11cc": ["kb11cc"],
     "kdb": "kdb dbfile dblines dbtypes dbproc dbkern dbcalls dbexpr".split(),
 }
@@ -618,20 +618,74 @@ def linker(options):
     return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0), (units, False), (units, True)]
 
 
-@Part("a table in a file", needs_guest=False)
+LIBTMPMEM = [HERE.parent / "src" / f for f in ("tmpmem.c", "tmstr.c")]
+
+
+def tmpmem_runs(pages, texts, seeds, steps):
+    """Arguments of tests/tmpmem.c and its output. `pages` has the size of a page, the frames and the pages; `texts` the size of a
+    page, the frames, the most texts, and if the table needs a file."""
+    runs = [("unit", b"unit\n")]
+    runs += [(f"pages {s} {f} {n} {seed} {steps}", b"no file\n" if n <= f else b"file\n") for s, f, n in pages for seed in seeds]
+    runs += [(f"texts {s} {f} {seed} {steps} {most}", b"file\n" if file else b"no file\n") for s, f, most, file in texts for seed in seeds]
+    return runs
+
+
+def tmpmem_output(r, expected):
+    """The error of a run of tests/tmpmem.c"""
+    return f"{(r.stdout + r.stderr).decode()[:300]}" if r.returncode or r.stdout != expected else None
+
+
+@Part("libtmpmem", needs_guest=False)
 def table(options):
-    """The texts of src/tmpmem.c, of which only some pages are in the memory, are those of a table in the memory."""
-    where = OUT / "table"
-    where.mkdir(exist_ok=True)
-    flags = ["-std=gnu89", "-fwrapv", "-g", "-fsanitize=address,undefined"]
-    subprocess.run(["cc", *flags, "-o", where / "tmpmem", HERE / "tmpmem.c", HERE.parent / "src/tmpmem.c"], check=True)
+    """src/tmpmem.c and src/tmstr.c are C89 without warnings, and tests/tmpmem.c finds no error in them."""
+    where = place("table")
+    flags = ["-std=gnu89", "-Wall", "-Wextra", "-Werror", "-g", "-fsanitize=address,undefined"]
+    r = run(["cc", *flags, "-o", "tmpmem", HERE / "tmpmem.c", *LIBTMPMEM], where)
+    if r.returncode:
+        return lambda _: (r.stdout + r.stderr).decode()[:500], [0]
+    # 200000 steps: the clock of the last uses ends three times
+    pages = [(64, 2, 40), (512, 12, 30), (128, 8, 8), (1, 32, 100), (4096, 3, 20), (512, 1, 10)]
+    texts = [(512, 2, 20000, True), (512, 3, 20000, True), (512, 12, 20000, True), (512, 32, 20000, True), (64, 3, 20000, True)]
+    texts += [(16, 2, 20000, True), (512, 32, 300, False)]
 
     def one(job):
-        pages, seed = job
-        r = run([where / "tmpmem", str(pages), str(seed)], where)
-        return f"{(r.stdout + r.stderr).decode()[:300]}" if r.returncode or r.stdout != b"a file\n" else None
+        if job == "c89":
+            r = run(["cc", "-std=c89", "-pedantic", "-Wall", "-Wextra", "-Werror", "-c", *LIBTMPMEM], where)
+            return (r.stdout + r.stderr).decode()[:500] if r.returncode or r.stderr else None
+        return tmpmem_output(run(["./tmpmem", *job[0].split()], where), job[1])
 
-    return one, [(pages, seed) for pages in (3, 4, 7, 16, 32) for seed in range(1, 7)]
+    return one, ["c89", *tmpmem_runs(pages, texts, range(1, 4), 200000)]
+
+
+@Part("libtmpmem on 2.11BSD")
+def table_there(options):
+    """The `cc` of 2.11BSD and `kb11cc -O -lto` compile libtmpmem and tests/tmpmem.c, and the test runs on 2.11BSD."""
+    compilers = {
+        "cc": lambda where, *arguments: guest(["cc", "-O", *arguments], where),
+        "lto": lambda where, *arguments: kb11cc(where, "-O", "-lto", *arguments),
+    }
+    pages = [(64, 2, 40), (256, 8, 40), (16, 32, 64), (1024, 3, 12)]
+    texts = [(512, 2, 3000, True), (64, 3, 3000, True), (512, 32, 200, False)]
+    jobs = []
+    for name, compiler in compilers.items():
+        where = place(f"table-{name}")
+        (where / "src").mkdir()
+        (where / "t").mkdir()
+        for f in [*LIBTMPMEM, HERE.parent / "src/tmpmem.h"]:
+            shutil.copy(f, where / "src")
+        shutil.copy(HERE / "tmpmem.c", where / "t/tmtest.c")  # cc puts each object here: two objects would be tmpmem.o
+        r = compiler(where, "-o", "tmtest", "t/tmtest.c", "src/tmpmem.c", "src/tmstr.c")
+        if r.returncode:
+            return lambda _: f"{name}: {(r.stdout + r.stderr).decode()[:500]}", [0]
+        jobs += [(where, *run) for run in tmpmem_runs(pages, texts, range(1, 3), 20000)]
+        # the clock of the last uses ends, with 16 bits, in the pages and in tmstr_get without a file
+        jobs += [(where, "pages 64 2 40 9 70000", b"file\n"), (where, "texts 512 32 9 70000 200", b"no file\n")]
+
+    def one(job):
+        where, arguments, expected = job
+        return tmpmem_output(guest(["./tmtest", *arguments.split()], where), expected)
+
+    return one, jobs
 
 
 # ---- Complete programs ----

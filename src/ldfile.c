@@ -333,6 +333,30 @@ int hash(char *s)
 	return (h ^ h >> 7) & 511;
 }
 
+static void tmfail(struct tmstr *t, char *s)
+{
+	error(FATAL, t->mem.err ? "cannot use the file for a large table" : s && strlen(s) >= NAMEPAGE ? "a name is too long" :
+	    "a table has more than 64 KiB");
+}
+
+u16 tmput(struct tmstr *t, char *s)
+{
+	unsigned n = tmstr_put(t, s);
+
+	if (n == TMSTR_NONE)
+		tmfail(t, s);
+	return n;
+}
+
+char *tmget(struct tmstr *t, u16 n)
+{
+	char *s = tmstr_get(t, n);
+
+	if (s == 0)
+		tmfail(t, (char *)0);
+	return s;
+}
+
 void adddir(char *s)
 {
 	if (ndirs == MAXDIR)

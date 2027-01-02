@@ -47,21 +47,20 @@ segment, so a table of function pointers works whichever overlay is mapped.
 
 ### Names outside of memory
 
-The names of all symbols are a large part of the tables of `kld` and `klto`. `src/tmpmem.c` keeps them in 512-byte pages, of
-which `kld` has 12 in memory and `klto` has 10. If a program has more, full pages go to an unlinked file in `/tmp`, and the
-least recently used page makes room. Small programs never create the file. Each symbol has 8 more bits of the hash of its
-name in memory, so only names that are almost certainly equal are read for a comparison.
+The names of all symbols are a large part of the tables of `kld` and `klto`. They are texts of libtmpmem
+([`tmpmem.md`](tmpmem.md)) in pages of 512 bytes. `kld` has 12 pages in memory, and `klto` has 10. If the names need more
+pages, the other pages go to an unlinked file in `/tmp`. Small programs never create the file. If the file has an error,
+`kld` stops with `cannot use the file for a large table`. Each symbol has 8 more bits of the hash of its name in memory, so
+`kld` reads only names that are almost certainly equal for a comparison.
 
-**[measured]** 2027-01-01, instructions on 2.11BSD, compared with all names in memory: for the kernel, 6.6 % more for `kld`
-and 3.7 % more for `klto`. For `sort`, 4 % and 1 % more.
-
-**[measured]** 2026-12-31, instructions executed on 2.11BSD (`kld` compiled with `kb11cc -O -priv`):
+**[measured]** 2027-01-02, instructions executed in `neokb11-exec` (`kld` compiled with `kb11cc -O -priv`, objects from the
+2.11BSD `cc -O`, linked with `-X -i` and `-lc`). The outputs of `/bin/ld` and `kld` are the same:
 
 | Program | `/bin/ld` | `kld` |
 |---|---|---|
-| Small `printf` program | 2.03 million | 1.22 million |
-| `k2` (12 objects) | 7.66 million | 4.73 million |
-| 2.11BSD kernel | 19.06 million | 10.78 million |
+| Small `printf` program | 2.03 million | 1.35 million |
+| `k2` (17 objects) | 7.95 million | 5.09 million |
+| 31 generated objects with 1831 global names, with the file | 1106.65 million | 14.48 million |
 
 When cross-linking on a host, `kld` searches libraries under `KB11_ROOT`.
 

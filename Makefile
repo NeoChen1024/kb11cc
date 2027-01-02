@@ -12,8 +12,9 @@ K1 = src/lex.c src/type.c src/dfloat.c src/expr.c src/gen.c src/decl.c src/show.
 K2 = src/ir.c src/read.c src/read2.c src/change.c src/calls.c src/mem.c src/irin.c src/irout.c src/out.c src/flow.c src/ssa.c src/simple.c src/opt.c src/loop.c src/inline.c src/piece.c src/write.c
 K4 = src/ir.c src/read.c src/read4.c src/mem.c src/asm.c src/irin.c src/out.c src/flow.c src/fold.c src/sel.c src/ra.c src/emit.c
 K3 = src/k3.c src/tails.c src/mem.c src/asm.c src/irin.c
-LD = src/kld.c src/ldfile.c src/ldout.c src/ldlto.c src/tmpmem.c
-LTO = src/klto.c src/ldfile.c src/irin.c src/irout.c src/xout.c src/tmpmem.c
+TMPMEM = src/tmpmem.c src/tmstr.c
+LD = src/kld.c src/ldfile.c src/ldout.c src/ldlto.c $(TMPMEM)
+LTO = src/klto.c src/ldfile.c src/irin.c src/irout.c src/xout.c $(TMPMEM)
 
 all: build/kcpp build/k1 build/k2 build/k3 build/k4 build/kas build/kld build/klto build/kb11cc build/irtext
 build/kcpp: $(CPP_) src/kcpp.h src/port.h

@@ -84,6 +84,9 @@ int nextentry(char *name, i32 done);
 extern i32 entryplace;
 int hash(char *s);			/* of a name, below 512 */
 extern u8 mark;				/* 8 other bits of it. So only equal names are compared, because they can be in a file */
+#define NAMEPAGE 512			/* bytes in a page of the table of names (tmstr of tmpmem.h) */
+u16 tmput(struct tmstr *t, char *s);	/* tmstr_put and tmstr_get, but an error ends the program */
+char *tmget(struct tmstr *t, u16 n);
 #define HASTEXT(c) ((c) == 'o' || (c) == 'u' || (c) == 'e' || (c) == 'D')	/* the next argument belongs to this option */
 #define MAXDIR 25
 extern char *dirs[MAXDIR];

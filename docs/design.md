@@ -145,7 +145,7 @@ Strict type-based aliasing from C89 is not assumed, because legacy 2.11BSD code 
 can change every global, and a loop with such a store keeps the globals in memory.
 
 2.11BSD `cc -O` builds the first stage. With it, the text of `k4` is 55616 of 65536 bytes and that of `k2` is 53632 bytes.
-`klto` has the least room for data: 56882 of 65536 bytes **[measured]** (2027-01-01).
+`klto` has the least room for data: 56990 of 65536 bytes **[measured]** (2027-01-02).
 
 `cc` keeps a variable in a register only if the source says `register`, and it calculates the address of `in[n]` at each use.
 So the sources of these passes name the register variables. They use a pointer for an instruction or a block that they access
@@ -227,7 +227,7 @@ benchmarks and 2.11BSD utilities therefore benefit from different optimizations.
 | `src/kas.c` | PDP-11 assembler (`kas`), including `-g` line and type table generation ([`debug.md`](debug.md)) |
 | `src/kld.h`, `kld.c`, `ldfile.c`, `ldout.c` | Linker (`kld`): pass-1 symbol resolution and layout, object/archive I/O, pass-2 relocation, and `.kdbg` output |
 | `src/klto.c`, `src/ldlto.c` | Whole-program optimization: `klto` builds reachable units and calling conventions; `ldlto.c` drives unit compilation from `kld` |
-| `src/tmpmem.h`, `src/tmpmem.c` | A table of strings that pages to a file in `/tmp` ([`linker.md`](linker.md), "Names outside of memory") |
+| `src/tmpmem.h`, `src/tmpmem.c`, `src/tmstr.c` | libtmpmem: pages in a file in `/tmp`, and a table of texts on them, also for other programs ([`tmpmem.md`](tmpmem.md)) |
 | `src/kdb.h`, `src/kdb.c`, `src/db*.c` | Debugger for programs on 2.11BSD ([`kdb.md`](kdb.md)) |
 | `src/three.sh`, `src/Makefile` | Native 2.11BSD build and 3-stage self-hosting verification |
 | `tests/run.py`, `tests/c/`, `tests/cpp/`, `tests/random_*.py` | Host and 2.11BSD test suite, plus random generators for C, macros, and assembly |

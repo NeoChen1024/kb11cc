@@ -13,8 +13,8 @@ struct sym sym[MAXSYM];
 int nsym, last;
 struct symbol cur;
 #define NAMEPAGES 12			/* in the memory */
-static struct pool names;
-static char nameroom[NAMEPAGES * TMPAGE];
+static struct tmstr names;
+static char nameroom[NAMEPAGES * NAMEPAGE];
 static u16 heads[512];			/* 1 + the number of the last symbol with this hash */
 
 static i32 members[MAXMEMBER];		/* the places of the members, and -1 behind those of each library */
@@ -72,11 +72,6 @@ void error(int how, char *text)
 		leave();
 }
 
-void tmfail(char *text)
-{
-	error(FATAL, text);
-}
-
 static u16 add(u16 a, u16 b, char *text)
 {
 	if ((u16)(a + b) < a) {
@@ -131,7 +126,7 @@ void forget(int n)
 		nsym--;
 		heads[hash(tmget(&names, sym[nsym].name))] = sym[nsym].next;
 	}
-	tmback(&names, sym[n].name);
+	tmstr_back(&names, sym[n].name);
 }
 
 static int undefined(char *name)	/* the program needs this symbol */
@@ -651,7 +646,7 @@ int main(int argc, char **argv)
 
 	if (argc == 1)
 		return 4;
-	tmstart(&names, nameroom, NAMEPAGES);
+	tmstr_init(&names, nameroom, NAMEPAGE, NAMEPAGES);
 	for (k = 1; k < argc; k++)
 		if (argv[k][0] == '-' && argv[k][1] == 'L') {
 			if (argv[k][2] == 0)

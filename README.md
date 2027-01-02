@@ -22,6 +22,9 @@ output runs on any PDP-11 with separate I/D space, EIS, and FP11 floating point.
   `PROGRAM.kdbg` file without altering the program's text or data (so `strip` and `install -s` leave them intact).
 * **`kdb`** ([docs/kdb.md](docs/kdb.md)): a source-level debugger for 2.11BSD with breakpoints, steps, backtraces without
   frame pointers, C expressions, overlays, and core files. `kdb -k` shows the running kernel and its processes.
+* **`libtmpmem`** ([docs/tmpmem.md](docs/tmpmem.md)): memory beyond 64 KiB of data, in pages that go to an unlinked file in
+  `/tmp`, plus a table of strings. `kld` and `klto` keep their symbol names in it, and `make install` installs it for other
+  programs.
 
 ## Highlights
 
@@ -56,8 +59,8 @@ From a directory containing the files in `src/`:
 ```sh
 make            # builds with system cc
 sh three.sh     # 3-stage self-hosting check (generations 2 and 3 must match)
-make install    # installs into /usr/local
-make system     # optional: takes the places of cc, cpp, as, and ld
+make install    # installs into /usr/local, with libtmpmem.a and tmpmem.h
+make system     # optional: takes the places of cc, cpp, as, and ld; libtmpmem goes to /usr/lib and /usr/include
 ```
 
 `DEST` selects another directory than `/usr/local`. It must be the same for `make` and `make install`.
@@ -111,6 +114,7 @@ Inline assembly uses `asm("text");`, passing `text` directly to the assembler.
 | [docs/linker.md](docs/linker.md) | `kld`, `-lto` whole-program optimization, calling conventions, and measurements |
 | [docs/debug.md](docs/debug.md) | `-g` pipeline and binary/text layout of `PROGRAM.kdbg` (`klin` and `klty`) |
 | [docs/kdb.md](docs/kdb.md) | Commands, expressions, and limits of `kdb` |
+| [docs/tmpmem.md](docs/tmpmem.md) | `libtmpmem`: pages in `/tmp`, the table of strings, and their tests |
 
 ## License
 
