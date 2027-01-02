@@ -19,7 +19,8 @@ source files **[measured]** (2026-12-31, compiled with `kb11cc -O -priv`).
    Inter-pass files use a compact binary format that `build/irtext` prints as text ([`ir.md`](ir.md)).
 3. **Self-contained toolchain.** The project includes its own preprocessor (`kcpp`, [`preprocessor.md`](preprocessor.md)),
    assembler (`kas`, [`assembler.md`](assembler.md)), and linker (`kld`, [`linker.md`](linker.md)). Given identical
-   input, `kas` matches `/bin/as` and `kld` matches `/bin/ld` byte for byte.
+   input, `kas` matches `/bin/as` and `kld` matches `/bin/ld` byte for byte, apart from the errors of those programs that
+   [`assembler.md`](assembler.md) and [`linker.md`](linker.md) list.
 4. **Compatibility with the `cc` ABI.** Standard compilation follows the 2.11BSD `cc` ABI ("The ABI") so object files,
    libraries, overlays, and debuggers interoperate.
 5. **Opt-in frame omission (`-priv`).** `-priv` relaxes the `csv`/`cret` frame convention ("Frameless functions").

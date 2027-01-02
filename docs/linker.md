@@ -35,7 +35,11 @@ the calling convention per function across the whole program.
 ## The linker (`kld`)
 
 `kld` supports the options and output formats (`0407`, `0410`, `0411`, `0430`, `0431`, `-r`, archives, and overlays) of
-2.11BSD `/bin/ld`. Given identical input objects, `kld` writes byte-for-byte identical outputs and diagnostics.
+2.11BSD `/bin/ld`. Given identical input objects, `kld` writes byte-for-byte identical outputs and diagnostics. The errors of
+`/bin/ld` are not copied:
+
+- In an overlay, an unused member of a library without a table of contents leaves its overlay in the place of its symbols.
+  `/bin/ld` gives that overlay to the next new symbol, so a later object with data can get `multiply defined`. `kld` links it.
 
 `kld` reads each object twice. Pass 1 resolves symbols and computes segment sizes. Pass 2 writes relocated text, data,
 and symbols directly to their final file offsets. The first 2048 symbols are in memory, and the later ones are in a table of

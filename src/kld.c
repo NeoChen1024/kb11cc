@@ -129,8 +129,8 @@ int enter(void)
 	y->name = tmput(&names, cur.name);
 	y->type = cur.type;
 	y->value = cur.value;
-	if (y->type == EXT + TXT)
-		y->ov = overlay;
+	/* also 0: forget() leaves the overlay of a member of before in this place, and ld keeps it there */
+	y->ov = y->type == EXT + TXT ? overlay : 0;
 	h = hash(cur.name);
 	y->mark = mark;
 	y->next = heads[h];

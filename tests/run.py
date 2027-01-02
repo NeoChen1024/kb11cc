@@ -652,6 +652,24 @@ def linker(options):
         if r != b"%d\nexit 0\n" % (count + sum(k % 3 for k in range(count))):
             return f"the program gives {r}"
 
+    def member(_):
+        """In an overlay, an unused member of a library without a table of contents leaves nothing to the next new symbol. ld
+        gives it the overlay of the member: then a later object with data is "multiply defined" there."""
+        where = place("ld-member")
+        texts = {"base": 'extern int g;\nmain() { printf("%d\\n", g); return 0; }', "unused": "int unused() { return 1; }"}
+        for n, text in {**texts, "after": "int pad = 99; int g = 1;"}.items():
+            (where / f"{n}.c").write_text(text + "\n")
+            r = kb11cc(where, "-O", "-trad", "-c", f"{n}.c")
+            if r.returncode:
+                return f"{n}.c: {(r.stdout + r.stderr).decode()[:500]}"
+        guest(["ar", "rc", "lib.a", "unused.o"], where)
+        line = ["-n", "-o", "p", f"{ROOT}/lib/crt0.o", "base.o", "-Z", "lib.a", "-Y", "after.o", f"-L{ROOT}/lib", "-lc"]
+        r = run([BUILD / "kld", *line], where)
+        if r.returncode:
+            return f"kld: exit {r.returncode}, {(r.stdout + r.stderr).decode()[:300]}"
+        r = result(guest(["./p"], where))
+        return None if r == b"1\nexit 0\n" else f"the program gives {r}"
+
     def units(overlays):
         """-U and a usual link of the units it makes give the code and the data of -lto. -F changes the assembly of each unit."""
         where = place(f"ld-units{overlays}")
@@ -685,7 +703,7 @@ def linker(options):
         if broken.returncode == 0 or list(where.glob("b[0-9]*")):
             return "a script that is not there gives no error, or some files stay"
 
-    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0), (units, False), (units, True), (objects_, 300)]
+    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0), (units, False), (units, True), (objects_, 300), (member, 0)]
 
 
 LIBTMPMEM = [HERE.parent / "src" / f for f in ("tmpmem.c", "tmstr.c")]
