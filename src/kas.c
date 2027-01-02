@@ -287,7 +287,8 @@ static u16 newsym(u16 name)
 	struct sym *s;
 	int n = nsyms++;
 
-	if (n >= 32767 - SYMBOL)	/* its token has no sign */
+	/* the header of the object has 16 bits for 8 bytes of each one; tokens also take them as numbers with a sign */
+	if (n - nfixed >= 8191)
 		fatal("too many symbols", "");
 	if (n == 0)
 		dense = (struct sym *)memory(DENSE * sizeof(struct sym));
@@ -338,11 +339,12 @@ static int symbol(char *name, int n, unsigned h, int alone)
 {
 	struct sym *s;
 	int k, t;
-	u8 mark = (u8)(h >> 8 ^ *name);
+	u8 mark;
 	u16 at;
 
+	name[n++] = 0;		/* also for an empty name of ~ */
+	mark = (u8)(h >> 8 ^ *name);
 	h = h + (h >> 7) & HASH - 1;
-	name[n++] = 0;
 	if (!alone)
 		for (k = hash[h]; k; k = s->next) {
 			s = SYM(k - 1);
@@ -719,6 +721,39 @@ static char *sourcefile(void)
 
 static int external;		/* of the last expression: the number of the symbol of another file */
 
+/*
+ * A relocation has 12 bits for the number of a symbol of another file (with -V also of a function of the text). If one of them
+ * is behind the first 4096 symbols, all of them come first in the object, in their order, and their `next`, which only the
+ * first pass needs, is 1 + the new number. /bin/as stops before so many symbols, so the other objects stay those of as.
+ */
+static int reorder;
+
+static int foreign(int type)
+{
+	return type == T_EXT || overlay && type == (T_TEXT | T_EXT);
+}
+
+static void numbers(void)
+{
+	struct sym *s;
+	int k, n = 0, last = nfixed;
+
+	for (k = nfixed; k < nsyms; k++)
+		if (foreign(SYM(k)->type))
+			last = k;
+	reorder = last - nfixed > 07777;
+	if (reorder)
+		for (k = nfixed; k < nsyms; k++) {
+			s = SYMW(k);
+			s->next = foreign(s->type) && n <= 07777 ? ++n : 0;
+		}
+}
+
+static int inround(int k, int round)	/* symbol k is in the object in this round */
+{
+	return reorder ? (SYM(k)->next != 0) == (round == 0) : round == 0;
+}
+
 static void outbyte(u16 v, int type)
 {
 	if (pass < 0) {
@@ -764,7 +799,10 @@ static void outword(u16 v, int type, int relative)
 		return;
 	if (type == T_EXT) {
 		mode = 0666;
-		r = (external - nfixed) << 4 | 010;
+		r = reorder ? SYM(external)->next - 1 : external - nfixed;
+		if (r < 0 || r > 07777)
+			error("too many symbols of other files");
+		r = r << 4 | 010;
 	} else {
 		type &= KIND;
 		if (type > T_BSS) {
@@ -1459,25 +1497,30 @@ static void symbols(void)
 	struct stream *s = &text;
 	struct sym *p;
 	i32 at = 4;
-	int k;
+	int k, round;
 	char *t;
 
-	for (k = nfixed; k < nsyms; k++) {
-		p = SYM(k);
-		word(s, (int)(at >> 16));
-		word(s, (int)at);
-		word(s, (int)p->type);
-		word(s, (int)p->value);
-		at += strlen(NAMEOF(k, p)) + 1;
-	}
+	for (round = 0; round < 2; round++)
+		for (k = nfixed; k < nsyms; k++) {
+			if (!inround(k, round))
+				continue;
+			p = SYM(k);
+			word(s, (int)(at >> 16));
+			word(s, (int)at);
+			word(s, (int)p->type);
+			word(s, (int)p->value);
+			at += strlen(NAMEOF(k, p)) + 1;
+		}
 	word(s, (int)(at >> 16));
 	word(s, (int)at);
-	for (k = nfixed; k < nsyms; k++)
-		for (t = NAMEOF(k, SYM(k)); ; t++) {
-			byte(s, *t);
-			if (*t == 0)
-				break;
-		}
+	for (round = 0; round < 2; round++)
+		for (k = nfixed; k < nsyms; k++)
+			if (inround(k, round))
+				for (t = NAMEOF(k, SYM(k)); ; t++) {
+					byte(s, *t);
+					if (*t == 0)
+						break;
+				}
 	if (at & 1)
 		byte(s, 0);
 	flush(s);
@@ -1697,6 +1740,7 @@ int main(int argc, char **argv)
 			s->type = undefined;
 		relocate(&s->type, &s->value);
 	}
+	numbers();
 	for (k = 0; k < nlabels; k++)
 		relocate(&labels[k].type, &labels[k].value);
 	object = open(output, 1 | O_CREAT | O_TRUNC, 0666);
@@ -1705,13 +1749,13 @@ int main(int argc, char **argv)
 	data.at = 16 + (i32)sizes[0];
 	textrel.at = data.at + sizes[1];
 	datarel.at = textrel.at + sizes[0];
-	at = datarel.at + sizes[1] + 8 * (nsyms - nfixed) + (namesize() + 1 & ~1);
+	at = datarel.at + sizes[1] + 8L * (nsyms - nfixed) + (namesize() + 1 & ~1);
 	partstart = at;
 	table.at = at + 12;
 	word(&text, 0407);
 	for (k = 0; k < 3; k++)
 		word(&text, (int)sizes[k]);
-	word(&text, 8 * (nsyms - nfixed));
+	word(&text, (int)(8L * (nsyms - nfixed)));
 	for (k = 0; k < 3; k++)
 		word(&text, 0);
 	begin();

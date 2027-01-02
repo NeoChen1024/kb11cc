@@ -29,6 +29,11 @@ the instructions and registers. With `-O`, the largest files of `kb11cc` need le
 libtmpmem with 4 pages of 512 bytes in memory. When that table has 64 KiB, the names of the symbols behind go to a second table
 of the same size. The other pages of these tables are in a file in `/tmp`.
 
+An object has at most 8191 symbols, because its header has 16 bits for their 8 bytes each. A relocation has 12 bits for the
+number of a symbol of another file; with `-V`, a function of the text is such a symbol too. If one of these symbols comes
+behind the first 4096 symbols, `kas` puts all of them first in the object, in their order. `/bin/as` stops before so many
+symbols, so the objects of the files that it assembles stay the same. More than 4096 of these symbols give an error.
+
 **[measured]** 2027-01-02: the assembly of `kb11cc -O0` for `ckuus5.c` of kermit has 2342 symbols, with 166 of `kas`. `kas`
 assembles the code of `k3` for the 500 small functions of the check `many` in `tests/run.py`, where `/bin/as` stops. On
 2.11BSD, it assembles the code of `kb11cc -O` for 3200 small functions with 43 bytes of names each; with 3400 the names have

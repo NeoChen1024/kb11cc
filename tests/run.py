@@ -1536,7 +1536,52 @@ def generation(options, name, compiler, table=()):
             return f"k1 for {what}: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
         return None
 
+    def fails(command, text):
+        """the command here and there stops with the message"""
+        for r in run([BUILD / command[0], *command[1:]], where), guest([f"bin/{command[0]}", *command[1:]], where):
+            if r.returncode == 0 or text not in r.stdout + r.stderr:
+                return f"{' '.join(command)}: exit {r.returncode}, {(r.stdout + r.stderr).decode()[:300]}"
+        return None
+
     def one(name):
+        if name == "limits of kas":
+            # a relocation has 12 bits for the number of a symbol of another file: behind 4096 symbols, these come first
+            (where / "ext.s").write_text("".join(f"_s{i}: nop\n" for i in range(4096)) + ".globl _extfn\njsr pc,_extfn\n")
+            here = run([BUILD / "kas", "-u", "-o", "ext.here", "ext.s"], where)
+            there = guest(["bin/kas", "-u", "-o", "ext.there", "ext.s"], where)
+            if here.returncode or there.returncode or (where / "ext.here").read_bytes() != (where / "ext.there").read_bytes():
+                return f"kas for a late symbol of another file: exit {here.returncode} and {there.returncode}"
+            b = (where / "ext.here").read_bytes()
+            head = struct.unpack("<8H", b[:16])
+            text, data, syms = head[1], head[2], head[4]
+            names = b[16 + 2 * text + 2 * data + syms :]
+            at = struct.unpack("<HH", b[16 + 2 * text + 2 * data : 20 + 2 * text + 2 * data])
+            if struct.unpack("<H", b[14 + 2 * text + data : 16 + 2 * text + data])[0] != 0o11 or not names[at[1] :].startswith(b"_extfn\0"):
+                return "the symbol of another file is not the first one, or its relocation has another number"
+            # and then a program that calls printf() behind 1400 functions works
+            text = "".join(f"int f{i}(a) int a; {{ return a + {i % 7}; }}\n" for i in range(1400))
+            (where / "late.c").write_text(text + 'int main() { printf("%d\\n", f0(1) + f1399(2)); return 0; }\n')
+            r = kb11cc(where, "-O0", "-i", "-o", "late", "late.c")
+            got = result(guest(["./late"], where)) if r.returncode == 0 else r.stdout + r.stderr
+            host = run([*HOST, "-std=gnu89", "-w", "-o", "late.host", "late.c"], where)
+            if host.returncode or got != result(run(["./late.host"], where)):
+                return f"the program with printf() behind 1400 functions gives {got[:300]}"
+            # the header has 16 bits for 8 bytes of each symbol
+            (where / "many.s").write_text("".join(f"jsr pc,_e{i}\n" for i in range(4100)))
+            (where / "syms.s").write_text("".join(f"a{i}: nop\n" for i in range(8192)))
+            error = fails(["kas", "-u", "-o", "many.o", "many.s"], b"too many symbols of other files")
+            error = error or fails(["kas", "-u", "-o", "syms.o", "syms.s"], b"too many symbols")
+            if error:
+                return error
+            # -g with more than 4096 symbols: their bytes do not fit in an int of the PDP-11
+            text = "".join(f"int f{i:04d}(a) int a; {{ return a + {i % 5}; }}\n" for i in range(2100))
+            (where / "debug.c").write_text(text + "int main() { return f0000(1) + f2099(2); }\n")
+            r = kb11cc(where, "-g", "-O", "-S", "-o", "debug.s", "debug.c")
+            here = run([BUILD / "kas", "-u", "-g", "-o", "debug.here", "debug.s"], where)
+            there = guest(["bin/kas", "-u", "-g", "-o", "debug.there", "debug.s"], where)
+            if r.returncode or here.returncode or there.returncode or (where / "debug.here").read_bytes() != (where / "debug.there").read_bytes():
+                return f"kas -g for 2100 functions: exit {r.returncode}, {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+            return None
         if name == "arrays":
             # the trees of the sizes stay no longer than their declaration
             return front(name, "".join(f"int array_{i:05d}[4] = {{ {i}, 1, 2, 3 }};\n" for i in range(1500)), "1500 arrays")
@@ -1633,7 +1678,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "functions", "names", "arrays", "definitions", "structures", "symbols", "macros"]
+    return one, [*names, "r", *tests, "many", "functions", "limits of kas", "names", "arrays", "definitions", "structures", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")
