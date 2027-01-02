@@ -1540,6 +1540,16 @@ def generation(options, name, compiler, table=()):
         if name == "arrays":
             # the trees of the sizes stay no longer than their declaration
             return front(name, "".join(f"int array_{i:05d}[4] = {{ {i}, 1, 2, 3 }};\n" for i in range(1500)), "1500 arrays")
+        if name == "functions":
+            # more symbols and names than the memory of kas on 2.11BSD had room for: the later symbols go to a table of
+            # libtmpmem, and the names behind the first 64 KiB of the table of names to a second one
+            (where / "functions.c").write_text(many_functions(1800))
+            r = kb11cc(where, "-O", "-S", "-o", "functions.s", "functions.c")
+            here = run([BUILD / "kas", "-u", "-V", "-o", "functions.here", "functions.s"], where)
+            there = guest(["bin/kas", "-u", "-V", "-o", "functions.there", "functions.s"], where)
+            if r.returncode or here.returncode or there.returncode or (where / "functions.here").read_bytes() != (where / "functions.there").read_bytes():
+                return f"kas for 1800 functions: exit {r.returncode}, {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
+            return None
         if name == "definitions":
             # finish() takes the type and the arguments of the last definition in the old style again. One function has a
             # declaration before, and one a pointer to itself: their types stay
@@ -1623,7 +1633,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "names", "arrays", "definitions", "structures", "symbols", "macros"]
+    return one, [*names, "r", *tests, "many", "functions", "names", "arrays", "definitions", "structures", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")

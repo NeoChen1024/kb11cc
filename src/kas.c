@@ -48,10 +48,20 @@ struct sym {
 	u8 type;
 	u8 mark;		/* 8 other bits of the hash. So only names that are almost certainly equal are compared */
 };
-#define PER 64			/* symbols in a block */
-static struct sym *blocks[256];
+
+/*
+ * The first DENSE symbols are in the memory. The later ones are in a table of libtmpmem (docs/tmpmem.md), PER in a page. SYM()
+ * gives a symbol to read and SYMW() one to change; they use n two times. A later one stays up to the next SYMFRAMES calls.
+ */
+#define DENSE 2048
+#define PER 64
+#define SYMFRAMES 8
+static struct sym *dense;
+static struct tmpmem *latersyms;	/* with its frames, from the first symbol there */
 static int nsyms, nfixed;	/* all, and those that are there from the start */
-#define SYM(n) (&blocks[(n) >> 6][(n) & PER - 1])
+static struct sym *latersym(int n, int changes);
+#define SYM(n) ((unsigned)(n) < DENSE ? &dense[n] : latersym(n, 0))
+#define SYMW(n) ((unsigned)(n) < DENSE ? &dense[n] : latersym(n, 1))
 #define HASH 1024
 static u16 hash[HASH];
 
@@ -262,51 +272,74 @@ static int character(void)
 	return c;
 }
 
+static struct sym *latersym(int n, int changes)
+{
+	char *p;
+
+	n -= DENSE;
+	if ((p = tmpmem_get(latersyms, (unsigned long)(n / PER), changes)) == 0)
+		fatal("cannot use a file in /tmp for the symbols", "");
+	return (struct sym *)p + n % PER;
+}
+
 static u16 newsym(u16 name)
 {
 	struct sym *s;
 	int n = nsyms++;
 
-	if (blocks[n >> 6] == 0) {
-		if (n >= 256 * PER - PER)
-			fatal("too many symbols", "");
-		blocks[n >> 6] = (struct sym *)memory(PER * sizeof(struct sym));
+	if (n >= 32767 - SYMBOL)	/* its token has no sign */
+		fatal("too many symbols", "");
+	if (n == 0)
+		dense = (struct sym *)memory(DENSE * sizeof(struct sym));
+	if (n == DENSE) {
+		latersyms = (struct tmpmem *)memory(sizeof(struct tmpmem) + SYMFRAMES * PER * sizeof(struct sym));
+		tmpmem_init(latersyms, (char *)(latersyms + 1), PER * sizeof(struct sym), SYMFRAMES);
 	}
-	s = SYM(n);
+	s = SYMW(n);
 	s->name = name;
 	return n;
 }
 
 /*
  * The names of the first symbols are in the memory, with those from the start that each instruction needs. If a file has more
- * names, those of the later symbols are in a table of libtmpmem (docs/tmpmem.md), with its file in /tmp.
+ * names, those of the later symbols are in a table of libtmpmem (docs/tmpmem.md), with its file in /tmp. If that one has 64 KiB,
+ * the names of the symbols behind go to a second table.
  */
 #define NAMES 8192		/* the names of the largest files of kb11cc fit */
 static char *room;
 static u16 roomat;
-static unsigned laterfrom = ~0U;	/* the first symbol with a name in `later` */
-static struct tmstr later;
+static unsigned laterfrom[2] = {~0U, ~0U};	/* the first symbol with a name in later[k] */
+static struct tmstr later[2];
 #define NAMEPAGE 512
 #define NAMEFRAMES 4
 
-static char *othername(u16 n)
+static char *othername(int k, u16 n)
 {
-	char *s = tmstr_get(&later, n);
+	char *s = tmstr_get(&later[k], n);
 
 	if (s == 0)
 		fatal("cannot use a file in /tmp for the names", "");
 	return s;
 }
-#define NAMEOF(k, s) ((unsigned)(k) < laterfrom ? room + (s)->name : othername((s)->name))
+#define NAMEOF(k, s) ((unsigned)(k) < laterfrom[0] ? room + (s)->name : othername((unsigned)(k) >= laterfrom[1], (s)->name))
+
+static void startnames(int k)	/* the symbol behind the last one starts to use later[k] */
+{
+	char *p;
+
+	laterfrom[k] = nsyms;
+	if ((p = malloc(NAMEFRAMES * NAMEPAGE)) == 0)
+		fatal("no memory", "");
+	tmstr_init(&later[k], p, NAMEPAGE, NAMEFRAMES);
+}
 
 /* The symbol with this name of n characters. `alone`: always a new one, which nothing finds. */
 static int symbol(char *name, int n, unsigned h, int alone)
 {
 	struct sym *s;
-	int k;
+	int k, t;
 	u8 mark = (u8)(h >> 8 ^ *name);
 	u16 at;
-	char *p;
 
 	h = h + (h >> 7) & HASH - 1;
 	name[n++] = 0;
@@ -316,24 +349,26 @@ static int symbol(char *name, int n, unsigned h, int alone)
 			if (s->mark == mark && strcmp(NAMEOF(k - 1, s), name) == 0)
 				return k - 1;
 		}
-	if (laterfrom == ~0U && n <= NAMES - roomat) {
+	if (laterfrom[0] == ~0U && n <= NAMES - roomat) {
 		memcpy(room + roomat, name, n);
 		at = roomat;
 		roomat += n;
 	} else {
-		if (laterfrom == ~0U) {
-			laterfrom = nsyms;
-			if ((p = malloc(NAMEFRAMES * NAMEPAGE)) == 0)
-				fatal("no memory", "");
-			tmstr_init(&later, p, NAMEPAGE, NAMEFRAMES);
+		t = laterfrom[1] != ~0U;
+		if (laterfrom[t] == ~0U)
+			startnames(t);
+		if ((at = (u16)tmstr_put(&later[t], name)) == TMSTR_NONE && !t && !later[0].mem.err) {
+			startnames(t = 1);
+			at = (u16)tmstr_put(&later[1], name);
 		}
-		if ((at = (u16)tmstr_put(&later, name)) == TMSTR_NONE)
-			fatal(later.mem.err ? "cannot use a file in /tmp for the names" : "the names have more than 64 KiB", "");
+		if (at == TMSTR_NONE)
+			fatal(later[t].mem.err ? "cannot use a file in /tmp for the names" : "the names have more than 128 KiB", "");
 	}
 	k = newsym(at);
-	SYM(k)->mark = mark;
+	s = SYMW(k);
+	s->mark = mark;
 	if (!alone) {
-		SYM(k)->next = hash[h];
+		s->next = hash[h];
 		hash[h] = k + 1;
 	}
 	return k;
@@ -803,7 +838,8 @@ static void expression(void)
 
 	for (;; next()) {
 		if (tok >= SYMBOL) {
-			s = SYM(tok - SYMBOL);
+			k = tok - SYMBOL;
+			s = SYM(k);
 			t = s->type;
 			b = s->value;
 			if (pass >= 0) {
@@ -812,7 +848,7 @@ static void expression(void)
 				if (overlay && t == (T_TEXT | T_EXT))
 					t = T_EXT;
 				if (t == T_EXT) {
-					external = tok - SYMBOL;
+					external = k;
 					b = 0;
 				}
 			}
@@ -1169,7 +1205,7 @@ static void keyword(int type, u16 op)
 		return;
 	case T_GLOBL:
 		while (tok >= SYMBOL) {
-			SYM(tok - SYMBOL)->type |= T_EXT;
+			SYMW(tok - SYMBOL)->type |= T_EXT;
 			next();
 			if (!comma())
 				break;
@@ -1183,10 +1219,11 @@ static void keyword(int type, u16 op)
 			error("a name is missing");
 			return;
 		}
-		s = SYM(tok - SYMBOL);
+		k = tok - SYMBOL;
 		next();
 		comma();
 		newexpression();
+		s = SYMW(k);	/* the expression can take its frame */
 		if (pass < 0)
 			s->type |= T_EXT;
 		else if ((s->type & KIND) == 0) {
@@ -1263,7 +1300,7 @@ static void label(int t)
 		error("a wrong label");
 		return;
 	}
-	s = SYM(t - SYMBOL);
+	s = SYMW(t - SYMBOL);
 	if (pass == 1) {
 		if (s->value != dot->value)
 			error("a label has another value than before");
@@ -1287,7 +1324,7 @@ static void assignment(int t)
 		error("a wrong assignment");
 		return;
 	}
-	s = SYM(t - SYMBOL);
+	s = SYMW(t - SYMBOL);
 	if (s == dot) {
 		if ((etype & ~T_EXT) != dot->type || pass >= 0 && dot->type != T_BSS && (i16)(evalue - dot->value) < 0)
 			error("a wrong value for .");
@@ -1322,9 +1359,10 @@ static void dopass(void)
 		next();
 		if (!isend(tok)) {
 			if (skipping) {
-				if (tok >= SYMBOL && SYM(tok - SYMBOL)->type == T_IF)
+				k = tok - SYMBOL;
+				if (tok >= SYMBOL && SYM(k)->type == T_IF)
 					skipping++;
-				else if (tok >= SYMBOL && SYM(tok - SYMBOL)->type == T_ENDIF)
+				else if (tok >= SYMBOL && SYM(k)->type == T_ENDIF)
 					skipping--;
 				continue;
 			}
@@ -1346,7 +1384,8 @@ static void dopass(void)
 				goto end;
 			}
 			if (first >= SYMBOL) {
-				s = SYM(first - SYMBOL);
+				k = first - SYMBOL;
+				s = SYM(k);
 				k = s->type;
 				if (k > T_BSS && k <= T_JCC && k != T_REG && k != T_TEXT_ && k != T_DATA_) {
 					keyword(k, s->value);
@@ -1582,8 +1621,8 @@ static void prepare(void)
 				h += h + *t;
 			}
 			k = symbol(name_, n, h, 0);
-			SYM(k)->type = type;
-			SYM(k)->value = value;
+			SYMW(k)->type = type;
+			SYMW(k)->value = value;
 			value += step;
 			s = *t ? t + 1 : t;
 		}
@@ -1632,7 +1671,7 @@ int main(int argc, char **argv)
 
 	pass = 0;
 	for (k = nfixed; k < nsyms; k++) {
-		s = SYM(k);
+		s = SYMW(k);
 		if ((s->type & KIND) == T_TEXT || (s->type & KIND) == T_DATA)
 			s->type = (s->type & KIND) - T_TEXT + T_TEXT_;
 		else
@@ -1653,7 +1692,7 @@ int main(int argc, char **argv)
 	segment[1] = sizes[0];
 	segment[2] = sizes[0] + sizes[1];
 	for (k = nfixed; k < nsyms; k++) {
-		s = SYM(k);
+		s = SYMW(k);
 		if (s->type == T_UNDEF)
 			s->type = undefined;
 		relocate(&s->type, &s->value);

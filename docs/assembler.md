@@ -23,11 +23,16 @@ A branch is short when its target lies within -254 to +256 bytes in pass 0. For 
 offset shrinks by the cumulative displacement of preceding labels. This relaxation rule matches `/bin/as` exactly so
 object outputs stay identical.
 
-Each symbol takes 8 bytes of memory. The first 8 KiB of names are in memory too, with the names of the instructions and
-registers. The largest files of `kb11cc` need less. The names of later symbols go to a table of libtmpmem
-([`tmpmem.md`](tmpmem.md)): 4 pages of 512 bytes are in memory, and the others in a file in `/tmp`. So `kas` assembles the
-code of `k3` for the 500 small functions of the check `many` in `tests/run.py`, where `/bin/as` stops **[measured]**
-(2027-01-02).
+Each symbol has 8 bytes. The first 2048 symbols are in memory, and the later ones are in a table of libtmpmem
+([`tmpmem.md`](tmpmem.md)) with 8 pages of 512 bytes in memory. The first 8 KiB of names are in memory too, with the names of
+the instructions and registers. With `-O`, the largest files of `kb11cc` need less. The names of later symbols go to a table of
+libtmpmem with 4 pages of 512 bytes in memory. When that table has 64 KiB, the names of the symbols behind go to a second table
+of the same size. The other pages of these tables are in a file in `/tmp`.
+
+**[measured]** 2027-01-02: the assembly of `kb11cc -O0` for `ckuus5.c` of kermit has 2342 symbols, with 166 of `kas`. `kas`
+assembles the code of `k3` for the 500 small functions of the check `many` in `tests/run.py`, where `/bin/as` stops. On
+2.11BSD, it assembles the code of `kb11cc -O` for 3200 small functions with 43 bytes of names each; with 3400 the names have
+more than 128 KiB.
 
 ## Differences from `/bin/as`
 

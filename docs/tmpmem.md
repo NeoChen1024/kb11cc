@@ -92,12 +92,13 @@ of `tmpmem.o` is 1850 bytes, and the text of `tmstr.o` is 634 bytes.
 first 2048, `kld` has 6 frames of 512 bytes. For the places of the functions and objects, 4 bytes for each one, `klto` has 2
 frames of 512 bytes. Small pages give more frames in the same buffer, so more pages that the linker uses often stay in memory.
 
-`k1` and `kas` have 4 frames of 512 bytes, only for a file with more than 8 KiB of names. For the members of the structures, 10
-bytes for each one, `k1` has 8 frames of 512 bytes. `kcpp` has 8 frames of 512 bytes, only for a file with more than 24 KiB of
-macros. For the marks of the labels of a large function, `k2` has 2 frames of 512 bytes in its work area. For its small
-functions, `k2` has 2 frames of 512 bytes. It keeps two records for each small function: its numbers with its name, and its
-items. Each record fits in a page. Before `k2` reads the items of a function in the place of a call, it copies them. Thus the
-pages do not have to stay in memory while `k2` reads other functions in that one.
+`k1` and `kas` have 4 frames of 512 bytes, only for a file with more than 8 KiB of names. After 64 KiB of names, `kas` has a
+second table with 4 frames. For the symbols behind the first 2048, `kas` has 8 frames of 512 bytes. For the members of the
+structures, 10 bytes for each one, `k1` has 8 frames of 512 bytes. `kcpp` has 8 frames of 512 bytes, only for a file with more
+than 24 KiB of macros. For the marks of the labels of a large function, `k2` has 2 frames of 512 bytes in its work area. For its
+small functions, `k2` has 2 frames of 512 bytes. It keeps two records for each small function: its numbers with its name, and
+its items. Each record fits in a page. Before `k2` reads the items of a function in the place of a call, it copies them. Thus
+the pages do not have to stay in memory while `k2` reads other functions in that one.
 
 ## Build and use
 
