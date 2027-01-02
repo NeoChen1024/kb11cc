@@ -582,6 +582,24 @@ def linker(options):
         if out[0] != out[1]:
             return f"the program and its table are the same: {[a == b for a, b in zip(*out)]}"
 
+    def objects_(count):
+        """The command links more objects than it had room for before: only exec() of 2.11BSD has a limit."""
+        where = place("ld-objects")
+        for k in range(count):
+            (where / f"o{k}.c").write_text(f"int f{k}(x) {{ return x + {k % 3}; }}\n")
+        calls = " + ".join(f"f{k}(1)" for k in range(count))
+        (where / "main.c").write_text(f'main() {{ printf("%d\\n", {calls}); return 0; }}\n')
+        with ThreadPoolExecutor(8) as pool:
+            for r in pool.map(lambda k: kb11cc(where, "-O", "-c", f"o{k}.c"), range(count)):
+                if r.returncode:
+                    return (r.stdout + r.stderr).decode()[:500]
+        r = kb11cc(where, "-O", "-o", "p", "main.c", *(f"o{k}.o" for k in range(count)))
+        if r.returncode:
+            return (r.stdout + r.stderr).decode()[:500]
+        r = result(guest(["./p"], where))
+        if r != b"%d\nexit 0\n" % (count + sum(k % 3 for k in range(count))):
+            return f"the program gives {r}"
+
     def units(overlays):
         """-U and a usual link of the units it makes give the code and the data of -lto. -F changes the assembly of each unit."""
         where = place(f"ld-units{overlays}")
@@ -615,7 +633,7 @@ def linker(options):
         if broken.returncode == 0 or list(where.glob("b[0-9]*")):
             return "a script that is not there gives no error, or some files stay"
 
-    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0), (units, False), (units, True)]
+    return lambda job: job[0](job[1]), [(one, line) for line in LINKS] + [(twice, 0), (units, False), (units, True), (objects_, 300)]
 
 
 LIBTMPMEM = [HERE.parent / "src" / f for f in ("tmpmem.c", "tmstr.c")]

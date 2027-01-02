@@ -28,11 +28,11 @@
 #define LIBCP "-lc_p"
 #endif
 
-#define MAXARG 200
 #define TEMPS 4
-static char *arg[MAXARG + 1];		/* of the command to run */
-static int nargs;
-static char *defs[MAXARG], *files[MAXARG], *objects[MAXARG];
+#define OWN 40			/* arguments of a pass that do not come from the command */
+static char **arg;		/* of the command to run */
+static int nargs, maxargs;
+static char **defs, **files, **objects;
 static char temp[TEMPS][30];		/* the files between the passes */
 static char *passes = PASSES;
 static int failed, verbose;
@@ -87,7 +87,7 @@ static char *join(char *a, char *b)
 
 static void add(char *s)
 {
-	if (nargs >= MAXARG)
+	if (nargs >= maxargs)
 		fatal("too many arguments", "");
 	arg[nargs++] = s;
 }
@@ -475,8 +475,14 @@ int main(int argc, char **argv)
 	s = strrchr(argv[0], '/');
 	iscc = old = strcmp(s ? s + 1 : argv[0], "cc") == 0;
 	argv = options(&argc, argv);
-	if (argc > MAXARG)
-		fatal("too many arguments", "");
+	/* each argument of the command is at most one of a pass; only exec() of 2.11BSD has a limit for them */
+	maxargs = argc + OWN;
+	arg = (char **)calloc((unsigned)maxargs + 1, sizeof(char *));
+	defs = (char **)calloc((unsigned)argc + 1, sizeof(char *));
+	files = (char **)calloc((unsigned)argc + 1, sizeof(char *));
+	objects = (char **)calloc((unsigned)argc + 1, sizeof(char *));
+	if (arg == 0 || defs == 0 || files == 0 || objects == 0)
+		fatal("no memory", "");
 	arguments(argc, argv);
 	/*
 	 * The Makefiles of the system do not know -lto. They leave -O away where the optimizer of cc had no room, and the code of such
