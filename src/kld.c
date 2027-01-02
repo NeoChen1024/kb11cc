@@ -9,7 +9,9 @@
 #include <sys/stat.h>
 #include "kld.h"
 
-struct sym sym[MAXSYM];
+struct sym sym[DENSE];
+static struct tmpmem *later;		/* the later symbols, with its frames, from the first of them */
+#define PER (NAMEPAGE / (int)sizeof(struct sym))	/* in a page of `later` */
 int nsym, last;
 struct symbol cur;
 #define NAMEPAGES 12			/* in the memory */
@@ -84,13 +86,31 @@ static u16 add(u16 a, u16 b, char *text)
 
 /* ---- Symbols ---- */
 
+struct sym *latersym(int n, int changes)
+{
+	char *p;
+
+	n -= DENSE;
+	if (later == 0) {
+		if ((later = (struct tmpmem *)malloc(sizeof(struct tmpmem) + SYMFRAMES * NAMEPAGE)) == 0)
+			error(FATAL, "no memory");
+		tmpmem_init(later, (char *)(later + 1), NAMEPAGE, SYMFRAMES);
+	}
+	if ((p = tmpmem_get(later, (unsigned long)(n / PER), changes)) == 0)
+		error(FATAL, "cannot use the file for a large table");
+	return (struct sym *)p + n % PER;
+}
+
 int find(char *name)
 {
+	struct sym *y;
 	int n;
 
-	for (n = heads[hash(name)]; n; n = sym[n - 1].next)
-		if (sym[n - 1].mark == mark && strcmp(tmget(&names, sym[n - 1].name), name) == 0)
+	for (n = heads[hash(name)]; n; n = y->next) {
+		y = symof(n - 1, 0);
+		if (y->mark == mark && strcmp(tmget(&names, y->name), name) == 0)
 			return n - 1;
+	}
 	return -1;
 }
 
@@ -105,7 +125,7 @@ int enter(void)
 	if (nsym == MAXSYM)
 		error(FATAL, "symbol table overflow");
 	last = nsym++;
-	y = &sym[last];
+	y = symof(last, 1);
 	y->name = tmput(&names, cur.name);
 	y->type = cur.type;
 	y->value = cur.value;
@@ -120,13 +140,16 @@ int enter(void)
 
 void forget(int n)
 {
+	struct sym *y;
+
 	if (nsym <= n)
 		return;
 	while (nsym > n) {
 		nsym--;
-		heads[hash(tmget(&names, sym[nsym].name))] = sym[nsym].next;
+		y = symof(nsym, 0);
+		heads[hash(tmget(&names, y->name))] = y->next;
 	}
-	tmstr_back(&names, sym[n].name);
+	tmstr_back(&names, symof(n, 0)->name);
 }
 
 static int undefined(char *name)	/* the program needs this symbol */
@@ -169,7 +192,7 @@ static int scan(int library, i32 at)
 			lean = 1;
 		if (enter())
 			continue;
-		y = &sym[last];
+		y = symof(last, 1);
 		if (y->type != EXT + UNDEF)
 			continue;
 		if (cur.type == EXT + UNDEF) {
@@ -225,7 +248,7 @@ static int scantable(void)
 	startcontents();
 	while (nextentry(name, place)) {
 		k = find(name);
-		if (k >= 0 && sym[k].type == EXT + UNDEF)
+		if (k >= 0 && symof(k, 0)->type == EXT + UNDEF)
 			scanmember(place = entryplace);
 	}
 	return nmembers != before;
@@ -273,15 +296,18 @@ static i32 page(i32 n)			/* the next multiple of 8 KiB */
 /* A symbol of the linker, if the program uses it. */
 static void own(int n, u16 value, int type)
 {
+	struct sym *y;
+
 	if (n < 0)
 		return;
-	if (sym[n].type != EXT + UNDEF || sym[n].value) {
-		printf("%s: ", tmget(&names, sym[n].name));
+	y = symof(n, 1);
+	if (y->type != EXT + UNDEF || y->value) {
+		printf("%s: ", tmget(&names, y->name));
 		error(WRONG, "attempt to redefine loader-defined symbol");
 		return;
 	}
-	sym[n].type = type;
-	sym[n].value = value;
+	y->type = type;
+	y->value = value;
 }
 
 /* The addresses of all symbols, and the places of all parts of the output. */
@@ -295,7 +321,7 @@ static void addresses(struct header *h)
 	/* a program without all of its functions keeps its relocation, so that it can be completed later */
 	if (!rflag && !noverlays)
 		for (n = 0; n < nsym; n++)
-			if (sym[n].type == EXT + UNDEF && sym[n].value == 0 && n != etext && n != edata && n != end) {
+			if ((y = symof(n, 0))->type == EXT + UNDEF && y->value == 0 && n != etext && n != edata && n != end) {
 				rflag = 1;
 				dflag = 0;
 				break;
@@ -306,8 +332,8 @@ static void addresses(struct header *h)
 		own(etext, tsize, EXT + TXT);
 		own(edata, dsize, EXT + DAT);
 		own(end, bsize, EXT + BSS);
-		for (n = 0, y = sym; n < nsym; n++, y++)
-			if (y->type == EXT + UNDEF && y->value) {
+		for (n = 0; n < nsym; n++)
+			if ((y = symof(n, 1))->type == EXT + UNDEF && y->value) {
 				k = y->value + 1 & ~1;
 				y->value = common;
 				y->type = EXT + COMMON;
@@ -316,8 +342,8 @@ static void addresses(struct header *h)
 	}
 	/* the address of a function in an overlay is that of its thunk in the base */
 	if (noverlays)
-		for (n = 0, y = sym; n < nsym; n++, y++)
-			if (y->ov && y->type == EXT + TXT) {
+		for (n = 0; n < nsym; n++)
+			if ((y = symof(n, 1))->ov && y->type == EXT + TXT) {
 				y->place = y->value;
 				y->value = tsize;
 				tsize = add(tsize, (u16)8, "text");
@@ -327,8 +353,8 @@ static void addresses(struct header *h)
 	endtext = tsize;
 	if (noverlays) {
 		baseline = (u16)page((i32)tsize);
-		for (n = 0, y = sym; n < nsym; n++, y++)
-			if (y->ov && y->type == EXT + TXT)
+		for (n = 0; n < nsym; n++)
+			if ((y = symof(n, 1))->ov && y->type == EXT + TXT)
 				y->place += baseline;
 		for (k = 1; k <= MAXOV; k++) {
 			ovhead[k] = ovhead[k] + 63 & ~63;
@@ -342,8 +368,8 @@ static void addresses(struct header *h)
 		adata = 0;
 	acommon = adata + dsize;
 	abss = acommon + common;
-	for (n = 0, y = sym; n < nsym; n++, y++)
-		switch (y->type) {
+	for (n = 0; n < nsym; n++)
+		switch ((y = symof(n, 1))->type) {
 		case EXT + UNDEF:
 			if (!rgiven)
 				errors |= 1;
@@ -381,12 +407,13 @@ static void addresses(struct header *h)
 	h->unused = 0;
 	h->flag = !rflag;
 	if (entry >= 0) {
-		if (sym[entry].type != EXT + TXT)
+		y = symof(entry, 0);
+		if (y->type != EXT + TXT)
 			error(WRONG, "entry point not in text");
-		else if (sym[entry].ov)
+		else if (y->ov)
 			error(WRONG, "entry point in overlay");
 		else
-			h->entry = sym[entry].value | 1;
+			h->entry = y->value | 1;
 	}
 
 	at = noverlays ? 48 : 16;
@@ -482,11 +509,11 @@ static void thunks(void)
 			printf("%s: ", handler);
 			error(FATAL, "undefined");
 		}
-		address[k] = sym[n].value;
+		address[k] = symof(n, 0)->value;
 	}
 	if (noverlays)
-		for (n = 0, y = sym; n < nsym; n++, y++)
-			if (y->ov && y->type == EXT + TXT) {
+		for (n = 0; n < nsym; n++)
+			if ((y = symof(n, 0))->ov && y->type == EXT + TXT) {
 				outword(&out[OTEXT], (u16)012701);	/* mov $~name+4,r1: behind the call of csv */
 				outword(&out[OTEXT], (u16)(y->place + 4));
 				outword(&out[OTEXT], (u16)004537);	/* jsr r5,ovhndlr */
@@ -640,6 +667,7 @@ next:		;
 int main(int argc, char **argv)
 {
 	static struct header h;
+	struct sym *y;
 	int k;
 	i32 all;
 	char **files = argv;	/* -lto links others */
@@ -669,8 +697,10 @@ int main(int argc, char **argv)
 	thunks();
 	filename = 0;
 	if (!sflag)
-		for (k = 0; k < nsym; k++)
-			outsymbol(tmget(&names, sym[k].name), (int)sym[k].type, (int)sym[k].ov, sym[k].value);
+		for (k = 0; k < nsym; k++) {
+			y = symof(k, 0);
+			outsymbol(tmget(&names, y->name), (int)y->type, (int)y->ov, y->value);
+		}
 	outend(&h, noverlays ? ovhead : (u16 *)0);
 	if (rgiven ? !sflag : hastypes) {
 		nextone = 0;

@@ -5,7 +5,8 @@
 #include "port.h"
 #include "tmpmem.h"
 
-#define MAXSYM 2300		/* symbols that more than one file can see */
+#define MAXSYM 32000		/* symbols that more than one file can see. The 64 KiB of names hold fewer */
+#define DENSE 2048		/* of them in the memory. The later ones are in a table of libtmpmem */
 #define MAXNAME 32		/* longer names are cut, as as and ld do */
 #define MAXMEMBER 450		/* files that come from libraries */
 #define MAXOV 15
@@ -107,7 +108,11 @@ struct sym {
 	u16 next;		/* with the same hash */
 	u8 type, ov, mark;
 };
-extern struct sym sym[MAXSYM];
+extern struct sym sym[DENSE];
+struct sym *latersym(int n, int changes);
+/* symbol n, up to the next SYMFRAMES calls of latersym(); changes: the caller writes it. n is evaluated two times */
+#define symof(n, changes) ((n) < DENSE ? &sym[n] : latersym(n, changes))
+#define SYMFRAMES 6
 extern int nsym;
 struct symbol {			/* the last symbol of a file */
 	char name[MAXNAME + 1];

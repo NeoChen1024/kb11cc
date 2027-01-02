@@ -2,10 +2,10 @@
 
 libtmpmem gives a 2.11BSD program more memory than its 64 KiB of data. The program gives a buffer for some pages. The other
 pages go to a file in `/tmp`. `k1` and `kas` keep the names of the later symbols of a large file in libtmpmem
-([`design.md`](design.md), [`assembler.md`](assembler.md)). `kld` and `klto` keep the names of the symbols, and `klto` the
-places of the functions in the IR ([`linker.md`](linker.md)). `k2` keeps the small functions of a file for their calls and the
-labels of a large function ([`design.md`](design.md)). Other programs can use it too, because `make install` installs
-`libtmpmem.a` and `tmpmem.h`.
+([`design.md`](design.md), [`assembler.md`](assembler.md)). `kld` and `klto` keep the names of the symbols, `kld` the later
+symbols, and `klto` the places of the functions in the IR ([`linker.md`](linker.md)). `k2` keeps the small functions of a file
+for their calls and the labels of a large function ([`design.md`](design.md)). Other programs can use it too, because
+`make install` installs `libtmpmem.a` and `tmpmem.h`.
 
 The library is C89 without `stdio` and `malloc`. The 2.11BSD `cc`, `kb11cc`, and a host compiler compile it. It has two objects:
 
@@ -87,8 +87,9 @@ programs need no file.
 **[measured]** 2027-01-02, with the 2.11BSD `cc -O`: `struct tmpmem` has 250 bytes, and `struct tmstr` has 252 bytes. The text
 of `tmpmem.o` is 1850 bytes, and the text of `tmstr.o` is 634 bytes.
 
-`kld` has 12 frames of 512 bytes, and `klto` has 10. A name has at most 33 bytes with its 0 byte. For the places of the
-functions and objects, 4 bytes for each one, `klto` has 2 frames of 512 bytes. Small pages give more frames in the same buffer,
+`kld` has 12 frames of 512 bytes, and `klto` has 10. A name has at most 33 bytes with its 0 byte. For the symbols behind the
+first 2048, `kld` has 6 frames of 512 bytes. For the places of the functions and objects, 4 bytes for each one, `klto` has 2
+frames of 512 bytes. Small pages give more frames in the same buffer,
 so more pages that the linker uses often stay in memory.
 
 `k1` and `kas` have 4 frames of 512 bytes, only for a file with more than 8 KiB of names. For the marks of the labels of a large

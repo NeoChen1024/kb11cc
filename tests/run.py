@@ -1527,6 +1527,23 @@ def generation(options, name, compiler, table=()):
         shutil.copy(f, where / f"{name}.c")
 
     def one(name):
+        if name == "symbols":
+            # more symbols than the memory of kld on 2.11BSD had room for: the later ones go to a table of libtmpmem
+            files = [f"s{i:02d}" for i in range(64)]
+            for i, f in enumerate(files):
+                text = "".join(f"int {f}_{k:02d}(x) int x; {{ return x + {k}; }}\n" for k in range(40))
+                (where / f"{f}.c").write_text(text + f"int {f}() {{ return {f}_00(1); }}\n")
+            (where / "main.c").write_text(f"int main() {{ return ({' + '.join(f'{f}()' for f in files)}) != {len(files)}; }}\n")
+            with ThreadPoolExecutor(8) as pool:
+                for r in pool.map(lambda f: kb11cc(where, "-O", "-c", f"{f}.c"), ["main", *files]):
+                    if r.returncode:
+                        return (r.stdout + r.stderr).decode()[:500]
+            inputs = ["main.o", *(f"{f}.o" for f in files)]
+            here = run([BUILD / "kld", "-X", "-i", "-o", "here", f"{ROOT}/lib/crt0.o", *inputs, f"-L{ROOT}/lib", "-lc"], where)
+            there = guest(["bin/kld", "-X", "-i", "-o", "there", "/lib/crt0.o", *inputs, "-lc"], where)
+            if here.returncode or there.returncode or (where / "here").read_bytes() != (where / "there").read_bytes():
+                return f"kld for 2625 symbols: exit {here.returncode} and {there.returncode}, {there.stdout.decode()[:300]}"
+            return None
         if name == "names":
             # more names than the memory of k1 on 2.11BSD had room for: their texts go to a table of libtmpmem
             text = "".join(f"extern int external_name_{i:05d}();\n" for i in range(1800))
@@ -1571,7 +1588,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "names"]
+    return one, [*names, "r", *tests, "many", "names", "symbols"]
 
 
 @Part("on 2.11BSD")

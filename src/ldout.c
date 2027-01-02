@@ -168,7 +168,7 @@ static void words(i32 from, i32 relocation, u16 n, u16 at, struct out *o, struct
 				break;
 			case 010:
 				k = external(r);
-				y = &sym[k];
+				y = symof(k, 0);
 				if (y->type == EXT + UNDEF) {
 					r = (r & 1) + (localbase + k << 4) + 010;
 					break;
@@ -448,7 +448,7 @@ void load(i32 at)
 			which[nexternals++] = k;
 			continue;
 		}
-		y = &sym[k];
+		y = symof(k, 0);
 		if (cur.type != y->type || cur.value != (y->ov ? y->place : y->value)) {
 			printf("%s: ", cur.name);
 			error(WRONG, "multiply defined");

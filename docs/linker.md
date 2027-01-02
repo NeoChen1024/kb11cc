@@ -38,29 +38,37 @@ the calling convention per function across the whole program.
 2.11BSD `/bin/ld`. Given identical input objects, `kld` writes byte-for-byte identical outputs and diagnostics.
 
 `kld` reads each object twice. Pass 1 resolves symbols and computes segment sizes. Pass 2 writes relocated text, data,
-and symbols directly to their final file offsets. Its symbol table holds up to 2300 symbols and 64 KiB of names; the largest
-2.11BSD program has 996 symbols **[measured]**.
+and symbols directly to their final file offsets. The first 2048 symbols are in memory, and the later ones are in a table of
+libtmpmem ("Tables outside of memory"). The 64 KiB of names limit the number of symbols. The largest 2.11BSD program has 996
+symbols **[measured]**.
 
 Objects are assembled with `as -V`, like those of `cc`. A reference to a global function then always names its symbol, also
 inside the file that defines the function. For a function in an overlay, `kld` resolves an address to the thunk in the base
 segment, so a table of function pointers works whichever overlay is mapped.
 
-### Names outside of memory
+### Tables outside of memory
 
 The names of all symbols are a large part of the tables of `kld` and `klto`. They are texts of libtmpmem
-([`tmpmem.md`](tmpmem.md)) in pages of 512 bytes. `kld` has 12 pages in memory, and `klto` has 10. If the names need more
-pages, the other pages go to an unlinked file in `/tmp`. Small programs never create the file. If the file has an error,
-`kld` stops with `cannot use the file for a large table`. Each symbol has 8 more bits of the hash of its name in memory, so
-`kld` reads only names that are almost certainly equal for a comparison.
+([`tmpmem.md`](tmpmem.md)) in pages of 512 bytes. `kld` has 12 pages in memory, and `klto` has 10. Each symbol has 8 more bits
+of the hash of its name, so `kld` reads only names that are almost certainly equal for a comparison.
+
+The symbols behind the first 2048 are in a table of libtmpmem, 42 in a page of 512 bytes. This table has 6 frames, which `kld`
+allocates with the first symbol in it. If a table needs more pages than its frames, the other pages go to an unlinked file in
+`/tmp`. Small programs never create the file. If the file has an error, `kld` stops with `cannot use the file for a large
+table`.
+
+**[measured]** 2027-01-02, `kld` compiled with `kb11cc -O -priv`: the data and the bss have 51890 bytes, and the table of the
+later symbols allocates 3322 bytes. 72 objects with 41 global functions each, from `kb11cc -O`, and `-lc` give 2953 global
+functions. `kld` links them in 18.72 million instructions. With 73 objects, the names have more than 64 KiB.
 
 **[measured]** 2027-01-02, instructions executed in `neokb11-exec` (`kld` compiled with `kb11cc -O -priv`, objects from the
 2.11BSD `cc -O`, linked with `-X -i` and `-lc`). The outputs of `/bin/ld` and `kld` are the same:
 
 | Program | `/bin/ld` | `kld` |
 |---|---|---|
-| Small `printf` program | 2.03 million | 1.35 million |
-| `k2` (17 objects) | 7.95 million | 5.09 million |
-| 31 generated objects with 1831 global names, with the file | 1106.65 million | 14.48 million |
+| Small `printf` program | 2.03 million | 1.36 million |
+| `k2` (17 objects) | 7.95 million | 5.13 million |
+| 31 generated objects with 1831 global names, with the file | 1106.65 million | 14.72 million |
 
 When cross-linking on a host, `kld` searches libraries under `KB11_ROOT`.
 
