@@ -431,7 +431,7 @@ static void addresses(struct header *h)
 	}
 	if (!sflag) {
 		outplace(OSYMS, at);
-		outplace(ONAMES, at + 8 * (i32)(locals + empties + nsym) + 4);
+		outplace(ONAMES, at + 8 * ((i32)locals + empties + nsym) + 4);
 	}
 }
 

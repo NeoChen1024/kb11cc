@@ -76,6 +76,8 @@ void outsymbol(char *name, int type, int ov, u16 value)
 {
 	struct out *o = &out[OSYMS];
 
+	if (written == 8191)	/* the header has 16 bits for 8 bytes of each one */
+		error(FATAL, "too many symbols for the output");
 	outword(o, (u16)(namesize >> 16));
 	outword(o, (u16)namesize);
 	outword(o, (u16)(type | ov << 8));
@@ -170,6 +172,8 @@ static void words(i32 from, i32 relocation, u16 n, u16 at, struct out *o, struct
 				k = external(r);
 				y = symof(k, 0);
 				if (y->type == EXT + UNDEF) {
+					if (localbase + k > 07777)	/* a relocation has 12 bits for it */
+						error(FATAL, "too many symbols before an undefined one");
 					r = (r & 1) + (localbase + k << 4) + 010;
 					break;
 				}

@@ -40,7 +40,8 @@ the calling convention per function across the whole program.
 `kld` reads each object twice. Pass 1 resolves symbols and computes segment sizes. Pass 2 writes relocated text, data,
 and symbols directly to their final file offsets. The first 2048 symbols are in memory, and the later ones are in a table of
 libtmpmem ("Tables outside of memory"). The 64 KiB of names limit the number of symbols. The largest 2.11BSD program has 996
-symbols **[measured]**.
+symbols **[measured]**. The output has at most 8191 symbols, and a relocation names an undefined symbol only among the first
+4096 of them; `kld` stops with an error behind these limits.
 
 Objects are assembled with `as -V`, like those of `cc`. A reference to a global function then always names its symbol, also
 inside the file that defines the function. For a function in an overlay, `kld` resolves an address to the thunk in the base

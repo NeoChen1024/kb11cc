@@ -1582,6 +1582,18 @@ def generation(options, name, compiler, table=()):
             if r.returncode or here.returncode or there.returncode or (where / "debug.here").read_bytes() != (where / "debug.there").read_bytes():
                 return f"kas -g for 2100 functions: exit {r.returncode}, {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
             return None
+        if name == "limits of kld":
+            # the same limits in the output of the linker
+            (where / "d1.s").write_text(".data\n" + "".join(f".globl _a{i}\n_a{i}: 0\n" for i in range(2100)))
+            (where / "d2.s").write_text(".data\n" + "".join(f".globl _b{i}\n_b{i}: 0\n" for i in range(2100)) + ".text\n.globl _target\njsr pc,_target\n")
+            for k in range(3):
+                (where / f"l{k}.s").write_text("".join(f"x{k}_{i}: nop\n" for i in range(2800)))
+            for n in "d1", "d2", "l0", "l1", "l2":
+                r = run([BUILD / "kas", "-u", "-o", f"{n}.o", f"{n}.s"], where)
+                if r.returncode:
+                    return f"kas for {n}.s: {(r.stdout + r.stderr).decode()[:300]}"
+            error = fails(["kld", "-r", "-o", "d.out", "d1.o", "d2.o"], b"too many symbols before an undefined one")
+            return error or fails(["kld", "-r", "-o", "l.out", "l0.o", "l1.o", "l2.o"], b"too many symbols for the output")
         if name == "arrays":
             # the trees of the sizes stay no longer than their declaration
             return front(name, "".join(f"int array_{i:05d}[4] = {{ {i}, 1, 2, 3 }};\n" for i in range(1500)), "1500 arrays")
@@ -1678,7 +1690,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "functions", "limits of kas", "names", "arrays", "definitions", "structures", "symbols", "macros"]
+    return one, [*names, "r", *tests, "many", "functions", "limits of kas", "limits of kld", "names", "arrays", "definitions", "structures", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")
