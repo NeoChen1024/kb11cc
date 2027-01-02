@@ -9,7 +9,9 @@
 #include <string.h>
 #include <signal.h>
 #ifdef pdp11
+#ifndef PASSES			/* the Makefile has the place */
 #define PASSES "/usr/local/lib/kb11cc/"
+#endif
 #define CRT0 "/lib/crt0.o"
 #define MCRT0 "/lib/mcrt0.o"
 #define GCRT0 "/usr/lib/gcrt0.o"

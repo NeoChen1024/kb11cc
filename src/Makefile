@@ -1,4 +1,5 @@
 # The compiler on 2.11BSD. `make` builds it with cc, `sh three.sh` lets it compile itself, and `make install` installs it.
+# The passes know their directory, so DEST must be the same for `make` and for `make install`.
 CC=	cc
 CFLAGS=	-O
 DEST=	/usr/local
@@ -40,6 +41,11 @@ kb11cc:	kb11cc.o
 .c.o:
 	${CC} ${CFLAGS} -c $*.c
 
+kb11cc.o:	kb11cc.c
+	${CC} ${CFLAGS} -DPASSES='"${DEST}/lib/kb11cc/"' -c kb11cc.c
+ldlto.o:	ldlto.c
+	${CC} ${CFLAGS} -DPASSES='"${DEST}/lib/kb11cc/"' -c ldlto.c
+
 ${KCPP}:	kcpp.h port.h
 ${K1}:	k1.h irfile.h port.h
 ${K2}:	k2.h ir.h read.h irin.h irfile.h port.h
@@ -52,16 +58,17 @@ kas.o kb11cc.o:	port.h
 
 install: all
 	-mkdir ${DEST} ${DEST}/bin ${DEST}/lib ${DEST}/lib/kb11cc
-	install -c -s -m 755 kcpp ${DEST}/lib/kb11cc
-	install -c -s -m 755 k1 ${DEST}/lib/kb11cc
-	install -c -s -m 755 k2 ${DEST}/lib/kb11cc
-	install -c -s -m 755 k3 ${DEST}/lib/kb11cc
-	install -c -s -m 755 k4 ${DEST}/lib/kb11cc
-	install -c -s -m 755 kas ${DEST}/lib/kb11cc
-	install -c -s -m 755 kld ${DEST}/lib/kb11cc
-	install -c -s -m 755 klto ${DEST}/lib/kb11cc
-	install -c -s -m 755 kb11cc ${DEST}/bin
-	install -c -s -m 755 kdb ${DEST}/bin
+	for i in kcpp k1 k2 k3 k4 kas kld klto; do \
+		install -c -s -m 755 $$i ${DEST}/lib/kb11cc || exit 1; done
+	for i in kb11cc kdb; do \
+		install -c -s -m 755 $$i ${DEST}/bin || exit 1; done
+
+# kb11cc as the compiler of the system, after `make install` with the same DEST. Keep the old /bin/cc first, if it has a use.
+system: all
+	install -c -s -m 755 kcpp /lib/cpp
+	install -c -s -m 755 kas /bin/as
+	install -c -s -m 755 kld /bin/ld
+	install -c -s -m 755 kb11cc /bin/cc
 
 clean:
 	rm -rf *.o ${ALL} two three

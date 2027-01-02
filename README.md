@@ -57,7 +57,10 @@ From a directory containing the files in `src/`:
 make            # builds with system cc
 sh three.sh     # 3-stage self-hosting check (generations 2 and 3 must match)
 make install    # installs into /usr/local
+make system     # optional: takes the places of cc, cpp, as, and ld
 ```
+
+`DEST` selects another directory than `/usr/local`. It must be the same for `make` and `make install`.
 
 ## Usage
 

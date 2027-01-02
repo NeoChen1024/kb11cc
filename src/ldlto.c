@@ -10,7 +10,9 @@
 #include "kld.h"
 
 #ifdef pdp11
+#ifndef PASSES			/* the Makefile has the place */
 #define PASSES "/usr/local/lib/kb11cc/"
+#endif
 #define TEMP "/tmp/"
 #else
 #define PASSES ""
