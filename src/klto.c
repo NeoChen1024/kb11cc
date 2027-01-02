@@ -261,9 +261,9 @@ static int isfile(i32 end)
 }
 
 /* The size of an object, or the end of a function: then the result is the size of its lines, which -g gives */
-static u16 pass(int c, i32 end)
+static i32 pass(int c, i32 end)
 {
-	u16 n = 0;
+	i32 n = 0;
 	i32 here;
 
 	if (c == X_FUNC) {
@@ -271,12 +271,12 @@ static u16 pass(int c, i32 end)
 			here = place();
 			skip(c);
 			if (c == X_LINE || c == X_TYPE || c == X_PLACE)
-				n += (u16)(place() - here) + 1;
+				n += place() - here + 1;
 		}
 		here = place();
 		while (isfile(end))
 			skip(X_FILE);
-		return n + (u16)(place() - here);
+		return n + place() - here;
 	}
 	while (place() < end) {
 		c = next();
@@ -298,7 +298,7 @@ static void addmodule(i32 at, i32 len, int ov)
 	char *s;
 	int c, m, n;
 	u16 size;
-	i32 here;
+	i32 here, all;
 
 	if (nmods == MAXMOD)
 		full();
@@ -349,8 +349,9 @@ static void addmodule(i32 at, i32 len, int ov)
 		if (c == X_DATA)
 			pass(c, at + len);
 		else if (c == X_FUNC) {
-			size = pass(c, at + len);
-			size = place() - here - size;	/* so that the units are the same without -g */
+			all = pass(c, at + len);
+			all = place() - here - all;	/* so that the units are the same without -g */
+			size = all > 0177777 ? 0177777 : (u16)all;	/* it fills a unit (FULL) anyway */
 		}
 		if (c == X_COMMON) {
 			if (d->flags & DEFINED && !(d->kind & COMMON_) || size == 0)
@@ -600,6 +601,7 @@ static void units(void)
 {
 	int k, n, u, ov;
 	struct def *d;
+	i32 all;
 
 	for (k = 0; k < norder; k++) {
 		n = order[k];
@@ -615,12 +617,13 @@ static void units(void)
 			unitov[u] = ov;
 		}
 		if (d) {
-			bytes_[u] += d->flags & FUNC ? d->size : 20;
+			all = (i32)bytes_[u] + (d->flags & FUNC ? d->size : 20);
 			d->unit = u;
 		} else {
-			bytes_[u] += 20;
+			all = (i32)bytes_[u] + 20;
 			noneunit[n - NONE] = u;
 		}
+		bytes_[u] = all > 0177777 ? 0177777 : (u16)all;	/* a unit is full (FULL) before its 16 bits are */
 	}
 }
 
@@ -982,6 +985,8 @@ static void writefiles(char *prefix)
 	static char buffer[512], name[40];
 	int k;
 
+	if (strlen(prefix) > sizeof name - 4)	/* the number of a unit (MAXUNIT) and the 0 behind */
+		fatal("the name of the files is too long");
 	for (unit = 0; unit <= nunits; unit++) {
 		sprintf(name, unit < nunits ? "%s%d" : "%sp", prefix, unit);
 		xout = fopen(name, "w");
