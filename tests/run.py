@@ -1526,12 +1526,12 @@ def generation(options, name, compiler, table=()):
     for name, f in tests.items():
         shutil.copy(f, where / f"{name}.c")
 
-    def front(name, text, what):
+    def front(name, text, what, *options):
         """k1 for 2.11BSD gives the output of k1 here, for a file that needs more memory than it had"""
         (where / f"{name}.c").write_text(text)
         (where / f"{name}.i").write_bytes(run([BUILD / "kcpp", "-S", f"{ROOT}/usr/include", f"{name}.c"], where).stdout)
         with open(where / f"{name}.i") as f, open(where / f"{name}.i") as g:
-            here, there = run([BUILD / "k1"], where, stdin=f), guest(["bin/k1"], where, stdin=g)
+            here, there = run([BUILD / "k1", *options], where, stdin=f), guest(["bin/k1", *options], where, stdin=g)
         if here.returncode or there.returncode or here.stdout != there.stdout:
             return f"k1 for {what}: exit {here.returncode} and {there.returncode}, {there.stderr.decode()[:300]}"
         return None
@@ -1540,6 +1540,13 @@ def generation(options, name, compiler, table=()):
         if name == "arrays":
             # the trees of the sizes stay no longer than their declaration
             return front(name, "".join(f"int array_{i:05d}[4] = {{ {i}, 1, 2, 3 }};\n" for i in range(1500)), "1500 arrays")
+        if name == "structures":
+            # more members than the memory of k1 on 2.11BSD had room for: they go to a table of libtmpmem. -g shows the members
+            # of the inner structures of `both` while it shows those of `both`
+            text = "".join(f"struct type_{i:05d} {{ int a, b; char c[4]; long d; struct type_{i:05d} *next; }};\n" for i in range(600))
+            text += "struct both { struct type_00001 x; struct type_00598 y; int f : 3, g : 5; };\n"
+            text += 'struct both v = { { 1, 2, "ab", 3L, 0 }, { 4, 5, "cd", 6L, 0 }, 1, 2 };\n'
+            return front(name, text + "int f(p) struct both *p; { return p->x.b + p->y.b + p->f + v.g; }\n", "600 structures", "-g")
         if name == "macros":
             # more macros than the memory of kcpp on 2.11BSD had room for: the later ones go to a table of libtmpmem. BIG and F
             # use so many macros of other pages that their own page leaves its frame before kcpp is at the end of their text
@@ -1607,7 +1614,7 @@ def generation(options, name, compiler, table=()):
                     if here != there or (b"klin\0\0" in here) != (option != ["-slim"]):
                         return f"kas {table} for {name}.c: not the same objects here and there"
 
-    return one, [*names, "r", *tests, "many", "names", "arrays", "symbols", "macros"]
+    return one, [*names, "r", *tests, "many", "names", "arrays", "structures", "symbols", "macros"]
 
 
 @Part("on 2.11BSD")

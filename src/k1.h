@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "port.h"
+#include "tmpmem.h"
 
 /* The tokens. One character is its own token. */
 enum {
@@ -61,13 +62,22 @@ struct sym {
 	u8 sc, level, flags;
 	/* not for variables, functions, types and words of the complete file */
 	i16 off;		/* a slot, an offset, a label, the value of an enum; the size of a structure */
-	struct sym *outer;	/* the one with the same name outside of this block; of a member: the last member before it */
+	struct sym *outer;	/* the one with the same name outside of this block */
 	/* only for tags */
-	struct sym *mem;	/* the members of a structure */
+	u16 mem;		/* the first member of a structure, or 0: see memberof() */
 };
 #define word_ level		/* of a word of the language: its token - T_ASM */
-#define bits_ flags		/* of a member: the number of bits, or 0 */
+#define bits_ flags		/* of a field (fieldsym()): the number of bits */
 #define bit_ level		/* and the lowest one */
+
+/* A member of a structure with a name. The members are in a table of libtmpmem (docs/tmpmem.md), in the order of their start. */
+struct member {
+	struct name *name;
+	struct type *type;
+	i16 off;
+	u16 next;		/* the next member of the structure, or 0 */
+	u8 bits, bit;		/* of a field: the number of bits, or 0, and the lowest one */
+};
 
 struct name {
 	struct name *link;
@@ -165,7 +175,10 @@ void enter(void);
 void leave(void);
 struct sym *filenames(void);	/* the names that the complete file sees */
 extern struct sym *inner;	/* the structures of the blocks that ended in this function */
-extern struct sym *members;	/* of all structures, the last one first */
+extern unsigned nmembers;	/* of all structures. A smaller number forgets the later ones */
+struct member *memberof(unsigned k, int changes);	/* member k from 1, up to the next call; changes: the caller writes it */
+unsigned newmember(struct member *m);	/* a copy of m; the result is its number */
+struct sym *fieldsym(struct member *m);	/* a symbol with the field m, in the memory of the trees */
 struct type *wider(struct type *t);	/* the type of the value of a small integer */
 
 /* expr.c */

@@ -161,7 +161,55 @@ int class(struct type *t)
 /* ---- The blocks ---- */
 
 int level;
-struct sym *members;
+unsigned nmembers;
+
+/* ---- The members of the structures ---- */
+
+#define MEMBERPAGE 512
+#define MEMBERFRAMES 8
+#define PER (MEMBERPAGE / (int)sizeof(struct member))	/* in a page */
+static struct tmpmem *table;	/* with its frames, from the first member */
+
+struct member *memberof(unsigned k, int changes)
+{
+	static unsigned page = 0177777;
+	static char *frame;
+
+	/* the frame of the last call stays until the next call: only a change needs tmpmem_get() for it again */
+	k--;
+	if (k / PER != page || changes) {
+		if ((frame = tmpmem_get(table, (unsigned long)(k / PER), changes)) == 0)
+			fatal("cannot use the file for the members");
+		page = k / PER;
+	}
+	return (struct member *)frame + k % PER;
+}
+
+unsigned newmember(struct member *m)
+{
+	if (table == 0) {
+		if ((table = (struct tmpmem *)malloc(sizeof(struct tmpmem) + MEMBERFRAMES * MEMBERPAGE)) == 0)
+			fatal("no memory");
+		tmpmem_init(table, (char *)(table + 1), MEMBERPAGE, MEMBERFRAMES);
+	}
+	if (nmembers == 0177777)
+		fatal("too many members");
+	*memberof(++nmembers, 1) = *m;
+	return nmembers;
+}
+
+struct sym *fieldsym(struct member *m)
+{
+	struct sym *s = (struct sym *)nalloc((int)sizeof(struct sym));
+
+	s->name = m->name;
+	s->type = m->type;
+	s->sc = C_MEMBER;
+	s->off = m->off;
+	s->bits_ = m->bits;
+	s->bit_ = m->bit;
+	return s;
+}
 static struct sym *block;	/* the names of this block */
 static struct sym *tags[16];	/* the last one first, in 16 lists */
 #define TAGS(n) (&tags[(unsigned)((char *)(n) - (char *)0) >> 1 & 15])

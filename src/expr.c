@@ -484,42 +484,48 @@ static struct node *call(struct node *f)
 	return n;
 }
 
-/* The old C: a member of any structure, if it is at the same place in all structures that have it. */
-static struct sym *anymember(struct name *name)
+/* The old C: a member of any structure, if it is at the same place in all structures that have it. The last one is in *first. */
+static unsigned anymember(struct name *name, struct member *first)
 {
-	struct sym *m, *first = 0;
+	struct member *m;
+	unsigned k, found = 0;
 
-	for (m = members; m; m = m->outer)
-		if (m->name != name)
+	for (k = nmembers; k; k--)
+		if ((m = memberof(k, 0))->name != name)
 			continue;
-		else if (first == 0)
-			first = m;
-		else if (m->off != first->off || m->bits_ != first->bits_ || m->bits_ && m->bit_ != first->bit_ || !same(m->type, first->type))
+		else if (found == 0) {
+			*first = *m;
+			found = k;
+		} else if (m->off != first->off || m->bits != first->bits || m->bits && m->bit != first->bit || !same(m->type, first->type))
 			error("not the same in each structure: ", textof(name));
-	return first;
+	return found;
 }
 
 static struct node *member(struct node *n, struct name *name)
 {
-	struct sym *m = 0;
+	struct member m, *r;
 	struct node *p;
 	struct type *t;
+	unsigned k = 0;
 
 	if (n->t->k == K_STRUCT)
-		for (m = n->t->u.tag->mem; m && m->name != name; m = m->next)
-			;
-	if (m == 0 && traditional && (n->t->k == K_STRUCT || isobject(n)))
-		m = anymember(name);
-	if (m == 0) {
+		for (k = n->t->u.tag->mem; k; k = r->next)
+			if ((r = memberof(k, 0))->name == name) {
+				m = *r;
+				break;
+			}
+	if (k == 0 && traditional && (n->t->k == K_STRUCT || isobject(n)))
+		k = anymember(name, &m);
+	if (k == 0) {
 		error(n->t->k == K_STRUCT ? "no member " : "this has no member ", textof(name));
 		return con((i32)0, &tint);
 	}
 	if (n->t->k == K_STRUCT)
 		n->t->u.tag->flags |= F_SHOW;
-	t = m->type;
+	t = m.type;
 	if (n->t->q & 3) {
 		t = newtype(t->k, t->to);
-		*t = *m->type;
+		*t = *m.type;
 		t->ptr = 0;
 		t->q |= n->t->q & 3;
 	}
@@ -527,18 +533,18 @@ static struct node *member(struct node *n, struct name *name)
 		p = mk(O_CAST, ptrto(t), n, (struct node *)0);	/* the value of a structure is its address */
 	else
 		p = addressof(n, ptrto(t));
-	if (m->off) {
+	if (m.off) {
 		if (p->op == O_CAST && p->l->op == O_ADD && p->l->t->k == K_PTR && p->l->r->op == O_CON)
-			p = mk(O_ADD, p->t, p->l->l, con(p->l->r->v + m->off, &tint));
+			p = mk(O_ADD, p->t, p->l->l, con(p->l->r->v + m.off, &tint));
 		else if (p->op == O_CON)
-			p = con(p->v + m->off, p->t);
+			p = con(p->v + m.off, p->t);
 		else
-			p = mk(O_ADD, p->t, p, con((i32)m->off, &tint));
+			p = mk(O_ADD, p->t, p, con((i32)m.off, &tint));
 	}
 	n = mk(O_DEREF, t, p, (struct node *)0);
-	if (m->bits_) {
+	if (m.bits) {
 		n = mk(O_FIELD, t, n, (struct node *)0);
-		n->s = m;
+		n->s = fieldsym(&m);
 	}
 	return n;
 }

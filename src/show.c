@@ -39,21 +39,24 @@ static void start(int kind)
 
 static void type(struct type *t);
 
-static void fields(struct sym *m)
+static void fields(unsigned k)
 {
-	for (; m; m = m->next) {
+	struct member m;	/* type() can take other members from the table */
+
+	for (; k; k = m.next) {
+		m = *memberof(k, 0);
 		start('m');
-		number((u16)m->off);
-		if (m->bits_) {
+		number((u16)m.off);
+		if (m.bits) {
 			out(':');
-			number(m->bit_);
+			number(m.bit);
 			out(':');
-			number(m->bits_);
+			number(m.bits);
 		}
 		out(' ');
-		text(textof(m->name));
+		text(textof(m.name));
 		out(' ');
-		type(m->type);
+		type(m.type);
 		out(0);
 	}
 }

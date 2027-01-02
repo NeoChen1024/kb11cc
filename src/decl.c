@@ -11,11 +11,13 @@ static int inside;		/* a structure: `struct x;` is then no new tag */
 
 static struct type *structure(int isunion)
 {
-	struct sym *tag = 0, *m, **last;
+	struct sym *tag = 0;
+	struct member m;
 	struct name *n = 0;
 	struct type *t, *s;
 	i32 bits;
 	u16 off = 0, most = 0, sz;
+	unsigned k, last = 0;
 	int bit = 0, small;
 
 	if (tok == T_NAME) {
@@ -45,7 +47,6 @@ static struct type *structure(int isunion)
 		error("the second definition of ", n ? textof(n) : "a structure");
 	next();
 	inside++;
-	last = &tag->mem;
 	while (tok != '}' && tok != T_EOF) {
 		s = specs((int *)0);
 		do {
@@ -53,9 +54,9 @@ static struct type *structure(int isunion)
 			t = tok == ':' ? s : declarator(s, &n);
 			if (t->k == K_FUNC)
 				error("a member cannot be a function: ", n ? textof(n) : "");
-			m = newsym(n, t, C_MEMBER);
-			m->outer = members;
-			members = m;
+			memset((char *)&m, 0, (int)sizeof(m));
+			m.name = n;
+			m.type = t;
 			if (isunion)
 				off = bit = 0;
 			if (accept(':')) {
@@ -63,7 +64,7 @@ static struct type *structure(int isunion)
 				small = align(t) == 1;
 				if (!isint(t) || bits < 0 || bits > (small ? 8 : 16) || bits == 0 && n)
 					error("a wrong bit field", (char *)0);
-				m->type = t->q ? t : &tuint;
+				m.type = t->q ? t : &tuint;
 				/* as cc: a field of a character is in one byte, and all others in one word */
 				if (bits == 0 || bit + (int)bits > (small ? 8 : 16) || off & 1 && !small) {
 					off += (bit + 7) >> 3;
@@ -71,9 +72,9 @@ static struct type *structure(int isunion)
 						off = (off + 1) & ~1;
 					bit = 0;
 				}
-				m->off = off & ~1;
-				m->bit_ = off & 1 ? bit + 8 : bit;
-				m->bits_ = (u8)bits;
+				m.off = off & ~1;
+				m.bit = off & 1 ? bit + 8 : bit;
+				m.bits = (u8)bits;
 				bit += (int)bits;
 				sz = small ? bit != 0 : bit ? 2 : 0;
 			} else {
@@ -82,20 +83,25 @@ static struct type *structure(int isunion)
 				bit = 0;
 				if (align(t) == 2)
 					off = (off + 1) & ~1;
-				m->off = off;
+				m.off = off;
 				sz = size(t);
 				if (sz == 0) {
 					error("a member without a size: ", n ? textof(n) : "");
-					m->type = &tint;	/* a structure must not contain itself */
+					m.type = &tint;	/* a structure must not contain itself */
 				}
 				off += sz;
 				sz = 0;
 			}
 			if (off + sz > most)
 				most = off + sz;
+			/* the members of an inner structure can be between them: the numbers go from one to the next */
 			if (n) {
-				*last = m;
-				last = &m->next;
+				k = newmember(&m);
+				if (last)
+					memberof(last, 1)->next = k;
+				else
+					tag->mem = k;
+				last = k;
 			}
 		} while (accept(','));
 		/* a header of 2.11BSD has no `;` after its last member */
@@ -662,8 +668,9 @@ static void place(struct type *t, u16 off)
 /* The values for an object of the type t at the distance `off`. The braces of an inner object can be missing. */
 static void initial(struct type *t, struct sym *field, u16 off)
 {
-	struct sym *s;
+	struct member mb;
 	struct mark m;
+	unsigned k;
 	int brace, i, mine = 0;
 	u16 n = 0, most = 0;
 
@@ -733,26 +740,29 @@ static void initial(struct type *t, struct sym *field, u16 off)
 			error("this needs {", (char *)0);
 			return;
 		}
-		for (s = t->u.tag->mem; tok != '}' && tok != T_EOF; ) {
+		/* the inner values take other members from the table: the member is a copy */
+		for (k = t->u.tag->mem; tok != '}' && tok != T_EOF; ) {
 			if (tok == '.') {
 				mine |= collect();
 				next();
-				for (s = t->u.tag->mem; s && s->name != tokname; s = s->next)
+				for (k = t->u.tag->mem; k && memberof(k, 0)->name != tokname; k = memberof(k, 0)->next)
 					;
-				if (tok != T_NAME || s == 0) {
+				if (tok != T_NAME || k == 0) {
 					error("this needs a member", (char *)0);
 					break;
 				}
 				next();
 				if (t->u.tag->flags & F_UNION)
 					drop(off, size(t));
-				place(s->type, off + s->off);
+				mb = *memberof(k, 0);
+				place(mb.type, off + mb.off);
 			}
-			if (s == 0)
+			if (k == 0)
 				break;
-			initial(s->type, s->bits_ ? s : (struct sym *)0, off + s->off);
-			s = t->u.tag->flags & F_UNION ? 0 : s->next;
-			if (!brace && (s == 0 || tok == ',' && isplace(peek())))
+			mb = *memberof(k, 0);
+			initial(mb.type, mb.bits ? fieldsym(&mb) : (struct sym *)0, off + mb.off);
+			k = t->u.tag->flags & F_UNION ? 0 : mb.next;
+			if (!brace && (k == 0 || tok == ',' && isplace(peek())))
 				return;
 			if (!accept(','))
 				break;
@@ -932,7 +942,7 @@ static void function(struct sym *f, struct type *t)
 	struct param *p;
 	struct name *n;
 	struct type *base, *u;
-	struct sym *before = members;
+	unsigned before = nmembers;	/* the structures of the function end with it */
 	int off = 0, sc;
 
 	if (f->flags & F_DEFINED)
@@ -983,7 +993,7 @@ static void function(struct sym *f, struct type *t)
 	if (t->q & Q_OLD)
 		t->u.arg = 0;	/* the types of the old style do not check a call */
 	freeblock();
-	members = before;
+	nmembers = before;
 }
 
 void program(void)
